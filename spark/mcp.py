@@ -274,6 +274,24 @@ def _parameters(tool):
   return schema
 
 
+def find(tools, query, k=10):
+  """Searches the whole catalog by query, returning the best matches.
+
+  The complement to :func:`select`: when only a keyword-selected subset
+  is exposed as function tools, this lets the model discover any other
+  tool in the catalog by describing what it needs.
+
+  Args:
+    tools: ``(server_name, tool_dict)`` pairs from :func:`list_tools`.
+    query: Free-text description of what the tool should do.
+    k: Maximum matches returned.
+
+  Returns:
+    The top ``(server_name, tool_dict)`` pairs for the query.
+  """
+  return select(tools, query, k=k)
+
+
 def to_openai_tools(tools):
   """Converts selected MCP tools to OpenAI tool definitions.
 

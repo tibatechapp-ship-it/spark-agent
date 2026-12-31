@@ -268,6 +268,28 @@ async def _check_format(session, path):
   return problems
 
 
+async def any_on_disk(session, paths):
+  """Whether any of `paths` exists as a file in the container.
+
+  Args:
+    session: Active ``taskbridge.Session``.
+    paths: Candidate deliverable paths (strings).
+
+  Returns:
+    True when at least one path exists (even empty); False when none do
+    or the listing cannot tell (in which case callers should not nag).
+  """
+  if not paths:
+    return False
+  try:
+    status = await _stat(session, list(dict.fromkeys(paths)))
+  except taskbridge.Cancelled:
+    raise
+  except Exception:  # pylint: disable=broad-exception-caught
+    return True  # no evidence: stay silent rather than nag on a guess
+  return any(state in ("ok", "empty") for state, _ in status.values())
+
+
 async def _missing_anywhere(session, paths, cap=20):
   """Filters paths whose file name exists nowhere under the workdir.
 
