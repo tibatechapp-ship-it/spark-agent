@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.9] - 2027-01-01
+
+### Fixed
+- **Solver input guards revived from the closed PR #4** (they were reviewed
+  and verified there but went down with it): `steel_tension_lrfd` rejects
+  `An > Ag` and `U > 1`; `npv_euac`, `terzaghi_bearing`, `aabb_clash_check`
+  and `sim_error_metrics` reject non-finite inputs with clear messages;
+  `sim_error_metrics` returns `rel_rmse: None` with verdict
+  `no_relative_scale` instead of emitting `NaN` (which produced invalid
+  JSON in tool output). 25 regression tests (`test_solver_input_guards.py`);
+  parity re-verified on the untouched solvers; suite now 373 passed.
+
 ## [Unreleased]
 
 ### Added

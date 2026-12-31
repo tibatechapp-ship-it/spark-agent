@@ -215,6 +215,10 @@ def duct_friction_loss(a, b, L, Q, rho, mu, eps):
 def steel_tension_lrfd(Ag, An, Fu, Fy, U, Tu):
     """AISC 360-style LRFD steel tension capacity (yielding vs rupture)."""
     _pos(Ag=Ag, An=An, Fu=Fu, Fy=Fy, U=U)
+    if An > Ag:
+        raise EngineeringError("net area An must be <= gross area Ag")
+    if U > 1.0:
+        raise EngineeringError("shear-lag factor U must be <= 1")
     if Tu < 0:
         raise EngineeringError("factored demand Tu must be >= 0")
     phi_Ty = 0.90 * Fy * Ag
@@ -236,12 +240,30 @@ def aabb_clash_check(boxes, min_clearance=0.0):
 
   Each box is a dict ``{"name", "x0", "y0", "z0", "x1", "y1", "z1"}`` (in metres).
   """
-    clr = max(0.0, float(min_clearance))
+    try:
+        clr = float(min_clearance)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise EngineeringError("min_clearance must be a finite non-negative number") from exc
+    if not math.isfinite(clr) or clr < 0.0:
+        raise EngineeringError("min_clearance must be a finite non-negative number")
     norm = []
-    for b in boxes:
-        x0, x1 = sorted((float(b["x0"]), float(b["x1"])))
-        y0, y1 = sorted((float(b["y0"]), float(b["y1"])))
-        z0, z1 = sorted((float(b["z0"]), float(b["z1"])))
+    for index, b in enumerate(boxes):
+        if not isinstance(b, dict):
+            raise EngineeringError("each box must be an object")
+        try:
+            coords = [float(b[key]) for key in ("x0", "y0", "z0", "x1", "y1", "z1")]
+        except (KeyError, TypeError, ValueError, OverflowError) as exc:
+            raise EngineeringError(
+                "box %d must provide six finite numeric coordinates" % index
+            ) from exc
+        if not all(math.isfinite(value) for value in coords):
+            raise EngineeringError(
+                "box %d must provide six finite numeric coordinates" % index
+            )
+        x0, y0, z0, x1, y1, z1 = coords
+        x0, x1 = sorted((x0, x1))
+        y0, y1 = sorted((y0, y1))
+        z0, z1 = sorted((z0, z1))
         norm.append((str(b.get("name", "?")), x0, y0, z0, x1, y1, z1))
     clashes = []
     min_gap = float("inf")
@@ -336,6 +358,8 @@ def feeder_losses(I, L, R_p, V_LL, pf):
 
 def npv_euac(C0, A, S, r, n):
     """Lifecycle present worth (cost) and equivalent uniform annual cost."""
+    if not all(math.isfinite(float(value)) for value in (C0, A, S)):
+        raise EngineeringError("C0, A, and S must be finite numbers")
     if C0 < 0 or A < 0 or S < 0:
         raise EngineeringError("C0, A, and S must be non-negative")
     if not (0.0 <= r < 1.0):
@@ -416,11 +440,13 @@ def terzaghi_bearing(c, q_sur, gamma, B, phi_deg, q_applied):
     approximation ``N_gamma = 2*(Nq+1)*tan(phi)``. Retained under the
     ``terzaghi_bearing`` tool name for API compatibility.
     """
-    if phi_deg < 0.0 or phi_deg >= 45.0:
+    if not math.isfinite(float(phi_deg)) or phi_deg < 0.0 or phi_deg >= 45.0:
         raise EngineeringError(
-            "phi_deg must be in [0, 45) for the Terzaghi solution"
+            "phi_deg must be finite and in [0, 45) for the Terzaghi solution"
         )
     _pos(gamma=gamma, B=B, q_applied=q_applied)
+    if not all(math.isfinite(float(value)) for value in (c, q_sur)):
+        raise EngineeringError("c and q_sur must be finite numbers")
     if c < 0.0 or q_sur < 0.0:
         raise EngineeringError("c and q_sur must be >= 0")
     if phi_deg < 1e-12:
@@ -485,9 +511,13 @@ def cable_ampacity(I_load, I_base, f_cont, f_temp, f_adj):
   ``required = f_cont*I_load`` and ``available = I_base*f_temp*f_adj``;
   the margin and utilization decide whether the conductor is adequate.
   """
-    _pos(I_load=I_load, I_base=I_base)
-    if f_cont <= 0.0 or f_temp <= 0.0 or f_adj <= 0.0:
-        raise EngineeringError("derating factors must be positive")
+    _pos(
+        I_load=I_load,
+        I_base=I_base,
+        f_cont=f_cont,
+        f_temp=f_temp,
+        f_adj=f_adj,
+    )
     required = f_cont * I_load
     available = I_base * f_temp * f_adj
     return {
@@ -504,9 +534,7 @@ def short_circuit_current(V_LL, Z, xr):
   ``I_sc = V_LL/(sqrt(3)*Z)``; the peak includes the DC-offset decay
   ``i_peak = sqrt(2)*I_sc*(1+exp(-pi/(X/R)))``.
   """
-    _pos(V_LL=V_LL, Z=Z)
-    if xr <= 0.0:
-        raise EngineeringError("xr (X/R) must be positive")
+    _pos(V_LL=V_LL, Z=Z, xr=xr)
     i_sc = V_LL / (math.sqrt(3.0) * Z)
     i_peak = math.sqrt(2.0) * i_sc * (1.0 + math.exp(-math.pi / xr))
     return {"I_sc": i_sc, "I_peak": i_peak}
@@ -516,7 +544,9 @@ def sim_error_metrics(observed, predicted):
     """Convergence/error metrics for paired simulation runs (CFD/FDS grids).
 
   Returns RMSE, bias (mean predicted minus mean observed), MAE, the max
-  absolute error, the count, and a relative RMSE verdict. The invariants
+  absolute error, the count, and a relative RMSE verdict. If the mean
+  absolute observed value is zero, relative RMSE is undefined and is returned
+  as ``None`` with verdict ``no_relative_scale``. The invariants
   ``RMSE >= |bias|`` (Jensen) and ``max_abs >= RMSE`` are checked before
   returning, so a corrupted metric can never leave the function silently.
   """
@@ -528,7 +558,14 @@ def sim_error_metrics(observed, predicted):
     n = len(observed)
     if n < 2:
         raise EngineeringError("at least 2 paired samples are required")
-    err = [float(p) - float(o) for o, p in zip(observed, predicted)]
+    try:
+        obs = [float(value) for value in observed]
+        pred = [float(value) for value in predicted]
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise EngineeringError("observed and predicted values must be finite numbers") from exc
+    if not all(math.isfinite(value) for value in obs + pred):
+        raise EngineeringError("observed and predicted values must be finite numbers")
+    err = [p - o for o, p in zip(obs, pred)]
     abs_err = [abs(e) for e in err]
     rmse = math.sqrt(sum(e * e for e in err) / n)
     bias = sum(err) / n
@@ -536,9 +573,11 @@ def sim_error_metrics(observed, predicted):
     max_abs = max(abs_err)
     if rmse < abs(bias) - 1e-9 or max_abs < rmse - 1e-9:
         raise EngineeringError("metric invariants violated")
-    mean_abs_obs = sum(abs(float(o)) for o in observed) / n
-    rel = rmse / mean_abs_obs if mean_abs_obs > 0.0 else float("nan")
-    if not (rel == rel):  # NaN: observation mean is zero
+    mean_abs_obs = sum(abs(o) for o in obs) / n
+    if not all(math.isfinite(value) for value in (rmse, bias, mae, max_abs, mean_abs_obs)):
+        raise EngineeringError("error metrics overflowed the finite numeric range")
+    rel = rmse / mean_abs_obs if mean_abs_obs > 0.0 else None
+    if rel is None:
         verdict = "no_relative_scale"
     elif rel < 0.05:
         verdict = "converged"
