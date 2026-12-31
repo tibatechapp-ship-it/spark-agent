@@ -44,7 +44,7 @@ Ready-to-use presets live under `configs/models/` (root `submission.yaml` remain
 
 ## Repository Readiness Snapshot
 
-- Verified offline suite: **307+ passed** on Python 3.12 (v0.3.5).
+- Verified offline suite: **330+ passed** on Python 3.12 (v0.3.6).
 - Deterministic engineering catalog: **25 solvers + `aabb_clash_check` + `sim_error_metrics`** (`docs/TOOL_GAP_ANALYSIS.md`).
 - Visual & deliverable verification: PDF region `crop` zoom up to `300 DPI` (`read_file` 10 MB path), standalone Office ZIP/CRC/XLSX/DOCX forensics, optional headless LibreOffice formula recalculation, and hard-constraint gate (`G=0/G=1`).
 - Actual measured dev score: **`0/29` (awaiting owner Docker run)**.

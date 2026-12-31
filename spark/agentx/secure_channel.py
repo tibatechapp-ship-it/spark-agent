@@ -157,15 +157,18 @@ class SecureInbox:
         if ns != self.namespace:
             return VerifyResult(False, REASON_NAMESPACE)
         try:
-            if len(canonical_bytes(payload)) > MAX_PAYLOAD_BYTES:
+            payload_bytes = canonical_bytes(payload)
+            if len(payload_bytes) > MAX_PAYLOAD_BYTES:
                 return VerifyResult(False, REASON_SIZE)
+            body = (
+                b'{"ns":' + canonical_bytes(ns)
+                + b',"payload":' + payload_bytes
+                + b',"sender":' + canonical_bytes(sender)
+                + b',"seq":' + canonical_bytes(seq) + b'}'
+            )
         except (TypeError, ValueError):
             return VerifyResult(False, REASON_SHAPE)
-        expected = hmac.new(
-            self._key,
-            canonical_bytes({"ns": ns, "sender": sender, "seq": seq, "payload": payload}),
-            hashlib.sha256,
-        ).hexdigest()
+        expected = hmac.new(self._key, body, hashlib.sha256).hexdigest()
         if not hmac.compare_digest(expected, mac):
             return VerifyResult(False, REASON_MAC, seq)
         last = self._last.get(sender, 0)

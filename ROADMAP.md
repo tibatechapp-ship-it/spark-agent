@@ -17,7 +17,7 @@ The four properties the competition actually scores, in priority order:
 | O3 | Numerical correctness | key values recomputed by an independent method (verified tools, verifier role) with units intact |
 | O4 | Budget efficiency | token spend per task within the competition allowance; no context exhaustion |
 
-## Baseline (v0.3.5)
+## Baseline (v0.3.6)
 
 - 16 deterministic engineering tools plus `aabb_clash_check`, each
   independently verified with hand-checked golden values (structural,

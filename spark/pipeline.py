@@ -262,19 +262,7 @@ async def solve(session):
         session, f"orient: {len(paths)} files, discipline {discipline}, "
                  f"language {task_language}"
     )
-    # AgentX trace (opt-in via SPARK_TRACE_PATH): one JSONL record per solve;
-    # the task id is deterministic (instruction hash) so runs stay comparable.
-    agentx_trace.record(
-        str((getattr(session, "task", None) or {}).get("id")
-            or hashlib.sha256(task.encode("utf-8")).hexdigest()[:12]),
-        language=task_language,
-        discipline=discipline,
-        stages=["orient"],
-        verify_pass=False,
-        fix_rounds=-1,
-        delivered_files=list(paths[:20]),
-        extra={"files_found": len(paths)},
-    )
+
     files_note = (
         "\n\n## Project files\n" + "\n".join(paths[:80])
         if paths
@@ -343,6 +331,38 @@ async def solve(session):
             until, time_for,
         )
     finally:
+        try:
+            fix_rounds = state.get("fix_rounds") or []
+            stages = ["orient"]
+            if state.get("planned"):
+                stages.append("plan")
+            if state.get("worked"):
+                stages.append("work")
+            if fix_rounds:
+                stages.append("verify")
+                if any(r.get("disposition") == "fix_dispatched" for r in fix_rounds):
+                    stages.append("fix")
+            verify_pass = bool(
+                fix_rounds and fix_rounds[-1].get("disposition") == "pass"
+            )
+            task_id = str(
+                (getattr(session, "task", None) or {}).get("id")
+                or hashlib.sha256(task.encode("utf-8")).hexdigest()[:12]
+            )
+            agentx_trace.record(
+                task_id,
+                language=task_language,
+                discipline=discipline,
+                stages=stages,
+                verify_pass=verify_pass,
+                fix_rounds=len(fix_rounds),
+                delivered_files=sorted(state.get("files") or [])[:20],
+                extra={"files_found": len(paths)},
+            )
+        except taskbridge.Cancelled:
+            raise
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            await _safe_log(session, _exc_note("trace: skipped", exc))
         mcp.cleanup_session(session)
         discovery.cleanup_session(session)
         vision.clear_cache()
@@ -366,6 +386,8 @@ async def _run_pipeline(
         except Exception as exc:  # pylint: disable=broad-exception-caught
             plan = ""
             await _safe_log(session, _exc_note("plan: failed", exc))
+    if plan:
+        state["planned"] = True
     await _safe_log(session, f"plan: {plan[:1000] or '(none)'}")
 
     # Rank the project files for the worker when the project is large.
@@ -480,6 +502,7 @@ async def _run_pipeline(
     heartbeat = make_heartbeat() if client is not None else None
     if client is not None:
         try:
+            state["worked"] = True
             summary = await run_role(
                 session, client, work_ctx, TOOLS + extra_tools,
                 until(CHECK_SHARE), final=True, mcp_map=mcp_map, ledger=lg,
