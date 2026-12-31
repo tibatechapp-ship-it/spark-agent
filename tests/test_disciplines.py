@@ -124,7 +124,7 @@ def test_guidance_packs_are_compact_and_substantive():
     expectations = {
         "civil": ("Terzaghi", "Manning", "qult", "kN/m³"),
         "structural": ("ASCE 7", "AISC", "L/360", "kN"),
-        "electrical": ("215.2", "310.15", "2·L·R·I", "kVA"),
+        "electrical": ("215.2", "310.15", "R·cosφ+X·sinφ", "kVA"),
         "mechanical": ("cp", "ASHRAE", "D*", "kW"),
     }
     for discipline, keys in expectations.items():
