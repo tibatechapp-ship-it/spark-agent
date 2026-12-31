@@ -372,3 +372,36 @@ def test_duct_verifier_catches_sabotaged_deq():
     checks, ok_bad = engverify.verify("duct_friction_loss", inp, out)
     assert not ok_bad
     assert any(c["name"] == "huebscher_deq" and not c["passed"] for c in checks)
+
+
+def test_footer_surfaces_source_conflicts_and_caps_at_five():
+    from spark.ledger import FactLedger
+
+    state = {"files": {"/app/report.md"}, "solves": []}
+    lg = FactLedger()
+    for i in range(6):
+        lg.add("10", f"a{i}.md", unit="m", quantity=f"span_{i}")
+        lg.add("12", f"b{i}.md", unit="m", quantity=f"span_{i}")
+    footer = agent._evidence_footer(state, conflicts=lg.conflicts())
+    assert "Unresolved source conflicts (review required):" in footer
+    assert "span_0 (10 m [a0.md] vs 12 m [b0.md])" in footer
+    assert "(+1 more)" in footer
+
+
+def test_footer_reports_verification_status():
+    state_pass = {
+        "files": {"/app/out.md"},
+        "solves": [],
+        "fix_rounds": [{"disposition": "fix_dispatched", "deduped": 1},
+                       {"disposition": "pass", "deduped": 0}],
+    }
+    f_pass = agent._evidence_footer(state_pass)
+    assert "Verification: passed (after 1 fix round(s))" in f_pass
+
+    state_open = {
+        "files": {"/app/out.md"},
+        "solves": [],
+        "fix_rounds": [{"disposition": "budget_exhausted", "deduped": 2}],
+    }
+    f_open = agent._evidence_footer(state_open)
+    assert "Verification: 2 open gap(s) remaining" in f_open

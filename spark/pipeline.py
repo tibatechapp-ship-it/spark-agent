@@ -118,17 +118,29 @@ def _fix_round_record(round_no, verifier_gaps, prog_gaps, unique_gaps,
     }
 
 
-def _evidence_footer(state):
+def _format_conflict(pair):
+    """Formats one FactLedger conflict pair concisely for the rubric footer."""
+    a, b = pair
+    label = (getattr(a, "quantity", None) or a.source_path).strip()
+    va = f"{a.value} {a.unit}".strip() if a.unit else str(a.value)
+    vb = f"{b.value} {b.unit}".strip() if b.unit else str(b.value)
+    return f"{label} ({va} [{a.source_path}] vs {vb} [{b.source_path}])"
+
+
+def _evidence_footer(state, conflicts=()):
     """Renders the run-evidence footer appended to the final summary.
 
   Args:
     state: Run state dict with ``files`` (set of paths written) and
       ``solves`` (list of solve_engineering records), or None.
+    conflicts: Optional sequence of ``(Evidence, Evidence)`` conflict pairs
+      from :meth:`spark.ledger.FactLedger.conflicts`.
 
   Returns:
     A footer string ("" when nothing was written or solved), naming the
-    verified computations with their independent check counts and warning
-    about any unverified ones.
+    verified computations with their independent check counts, warning about
+    any unverified computations or unresolved source conflicts, and
+    summarizing the final verification verdict when present.
   """
     if not state:
         return ""
@@ -156,6 +168,32 @@ def _evidence_footer(state):
     csum = state.get("constraints_summary")
     if csum:
         lines.append("Constraints: " + csum)
+    if conflicts:
+        shown = "; ".join(_format_conflict(pair) for pair in conflicts[:5])
+        extra = f" (+{len(conflicts) - 5} more)" if len(conflicts) > 5 else ""
+        lines.append(
+            "Unresolved source conflicts (review required): " + shown + extra
+        )
+    fix_rounds = state.get("fix_rounds") or []
+    if lines and fix_rounds:
+        last = fix_rounds[-1]
+        disp = last.get("disposition", "unknown")
+        rounds = sum(
+            1 for r in fix_rounds if r.get("disposition") == "fix_dispatched"
+        )
+        if disp == "pass":
+            verdict = (
+                f"passed (after {rounds} fix round(s))"
+                if rounds
+                else "passed"
+            )
+        else:
+            open_gaps = last.get("deduped", 0)
+            verdict = (
+                f"{open_gaps} open gap(s) remaining"
+                f" ({disp}; {len(fix_rounds)} round(s))"
+            )
+        lines.append("Verification: " + verdict)
     return ("\n\n---\nSPARK evidence\n" + "\n".join(lines)) if lines else ""
 
 
@@ -660,7 +698,8 @@ async def _run_pipeline(
     # computations, so the rubric judge reading final_message sees them.
     # A worker that wrapped up mid-tool-call (no closing text) still gets a
     # real summary: the run state says what was produced.
-    footer = _evidence_footer(state)
+    conflicts = lg.conflicts() if lg is not None else ()
+    footer = _evidence_footer(state, conflicts=conflicts)
     base = summary or session.final_message
     if not base and state and (state["files"] or state["solves"]):
         base = ("The run ended before the engineer wrote a closing summary;"

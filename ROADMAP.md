@@ -17,9 +17,9 @@ The four properties the competition actually scores, in priority order:
 | O3 | Numerical correctness | key values recomputed by an independent method (verified tools, verifier role) with units intact |
 | O4 | Budget efficiency | token spend per task within the competition allowance; no context exhaustion |
 
-## Baseline (v0.3.6)
+## Baseline (v0.3.8)
 
-- 16 deterministic engineering tools plus `aabb_clash_check`, each
+- 25 deterministic engineering solvers plus `aabb_clash_check` and `sim_error_metrics`, each
   independently verified with hand-checked golden values (structural,
   civil, electrical, and mechanical disciplines).
 - Multimodal visual inspection (`spark/vision.py`) transporting PDF

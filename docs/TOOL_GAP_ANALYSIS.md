@@ -1,4 +1,4 @@
-# Tool-Gap Analysis (29 Public PLE Dev Tasks — v0.3.6)
+# Tool-Gap Analysis (29 Public PLE Dev Tasks — v0.3.8)
 
 > **Scope note:** This tabulation is derived from the official 29-task
 > metadata in `scripts/ple_29_tasks_manifest.json` (`tasks_revision: a10b6d1b5653`, dataset `v0.4.8`). Exact per-equation counts inside
@@ -6,7 +6,7 @@
 > `HF_TOKEN` during the Docker dev-set run.
 
 
-> **v0.3.6 Catalog Update:** The deterministic catalog now contains **25 solvers** (adding `npv_euac`, `rankine_earth_pressure`, `weir_discharge`, `fds_mesh_ratio`, `terzaghi_bearing`, `consolidation_settlement`, `diaphragm_force`, `cable_ampacity`, and `short_circuit_current`) plus `aabb_clash_check` and `sim_error_metrics`. The v0.3.0 baseline table below is retained for historical gap-tracking reference.
+> **v0.3.8 Catalog Update:** The deterministic catalog now contains **25 solvers** (adding `npv_euac`, `rankine_earth_pressure`, `weir_discharge`, `fds_mesh_ratio`, `terzaghi_bearing`, `consolidation_settlement`, `diaphragm_force`, `cable_ampacity`, and `short_circuit_current`) plus `aabb_clash_check` and `sim_error_metrics`. The v0.3.0 baseline table below is retained for historical gap-tracking reference.
 
 ## Historical Baseline — SPARK v0.3.0 Deterministic Catalog
 
@@ -57,7 +57,7 @@
 | 28 | `backfeed-energization-reply` | Electrical engineering | `rubric` | `three_phase_power` (partial) | Energization readiness & relay/protection prerequisite check |
 | 29 | `lv-cable-sizing` | Electrical engineering | `checks-judge` | `voltage_drop`, `feeder_losses`, `three_phase_power` | NEC/duct-bank ampacity derating & conductor sizing |
 
-## Top-Priority New Tools for M2 (16 → 24 Solvers)
+## Historical M2 Expansion Plan (16 → 24 Solvers; 25 Shipped)
 
 Ordered by frequency across the 29 dev tasks:
 
