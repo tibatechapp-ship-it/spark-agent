@@ -147,3 +147,13 @@ def _probe_instruction(discipline):
     }
     assert detect(probes[discipline]) == discipline
     return probes[discipline]
+
+
+def test_prompt_and_guidance_include_clash_tool_and_unit_labels():
+    from spark import disciplines, prompts
+
+    assert "check_aabb_clash" in prompts.WORKER
+    civil = disciplines.guidance_for("drainage channel sizing")
+    assert "1/n" in civil and "US customary" in civil
+    elec = disciplines.guidance_for("feeder voltage drop sizing")
+    assert "X·sinφ" in elec
