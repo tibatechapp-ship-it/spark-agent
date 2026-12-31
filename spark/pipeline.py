@@ -116,11 +116,14 @@ def _false_gap_rate(true_gaps, false_gaps):
 
     Definition: ``false_gaps / (true_gaps + false_gaps)``, or ``0.0`` when
     no gaps were reported. The target is below ``FALSE_GAP_RATE_LIMIT``.
+    Negative counts are rejected instead of producing a misleading ratio.
     """
     true_gaps = int(true_gaps)
     false_gaps = int(false_gaps)
+    if true_gaps < 0 or false_gaps < 0:
+        raise ValueError("gap counts must be non-negative")
     total = true_gaps + false_gaps
-    if total <= 0:
+    if total == 0:
         return 0.0
     return false_gaps / total
 

@@ -9,12 +9,14 @@ on a clean control. ``false_gap_rate = false_gaps / (true_gaps + false_gaps)``
 (``FALSE_GAP_RATE_LIMIT``).
 
 This covers the programmatic gap producer (``verify_deliverables``) on an
-offline reference set: the 18 labeled defect cases plus three clean controls
-(valid formats, instruction input-context mention, long design-review
+offline reference set ONLY: the 18 labeled defect cases plus three clean
+controls (valid formats, instruction input-context mention, long design-review
 narrative). The narrative control deliberately keeps the word "design" in its
 instruction, which trips the conservative unit-discipline keyword check and
 supplies one measured false gap; the aggregate rate is still below the 10%
-target. LLM-verifier gaps on the 29-task dev set still need the Docker run.
+target, and the exact reference tallies are pinned in the tests below.
+LLM-verifier gaps on the 29-task dev set are a separate measurement and still
+need the Docker run; their false-gap rate remains pending.
 """
 
 import json
@@ -202,6 +204,14 @@ async def _measure(root):
     }
 
 
+_REFERENCE_TALLIES = {
+    "true_gaps": 22,
+    "false_gaps": 1,
+    "total_gaps": 23,
+    "clean_cases": 3,
+}
+
+
 def test_false_gap_rate_formula_and_limit():
     assert FALSE_GAP_RATE_LIMIT == 0.10
     assert agent.FALSE_GAP_RATE_LIMIT == FALSE_GAP_RATE_LIMIT
@@ -212,26 +222,42 @@ def test_false_gap_rate_formula_and_limit():
     assert _false_gap_rate(9, 1) == pytest.approx(0.10)
 
 
+@pytest.mark.parametrize(
+    "true_gaps,false_gaps",
+    [(-1, 0), (0, -1), (-3, -4), ("-1", 0), (0, "-2")],
+)
+def test_false_gap_rate_rejects_negative_counts(true_gaps, false_gaps):
+    with pytest.raises(ValueError, match="non-negative"):
+        _false_gap_rate(true_gaps, false_gaps)
+
+
 @pytest.mark.asyncio
-async def test_labeled_reference_set_false_gap_rate_below_limit(tmp_path):
+async def test_labeled_reference_set_false_gap_rate_is_exact(tmp_path):
     assert {c[0] for c in _defect_cases()} == set(_DEFECT_CATEGORIES)
     result = await _measure(tmp_path)
     assert result["missing_expected"] == {}
-    assert result["true_gaps"] >= len(_DEFECT_CATEGORIES)
-    assert result["clean_cases"] == 3
-    assert result["false_gaps"] <= 1, result["false_details"]
-    assert all(
-        name == "clean_narrative_design_review"
-        for name, _ in result["false_details"]
-    ), result["false_details"]
+    false_cases = [name for name, _ in result["false_details"]]
+    false_categories = [
+        _gap_category(problem) for _, problem in result["false_details"]
+    ]
+    assert false_cases == ["clean_narrative_design_review"]
+    assert false_categories == ["content"]
+    assert "without any unit" in result["false_details"][0][1]
+    assert result["true_gaps"] == _REFERENCE_TALLIES["true_gaps"]
+    assert result["false_gaps"] == _REFERENCE_TALLIES["false_gaps"]
+    assert result["total_gaps"] == _REFERENCE_TALLIES["total_gaps"]
+    assert result["clean_cases"] == _REFERENCE_TALLIES["clean_cases"]
+    assert result["false_gap_rate"] == pytest.approx(1 / 23)
     assert result["false_gap_rate"] < FALSE_GAP_RATE_LIMIT
 
 
 @pytest.mark.asyncio
-async def test_reference_false_gap_measurement_is_reproducible(tmp_path):
+async def test_reference_false_gap_measurement_matches_pinned_tallies(tmp_path):
     first = await _measure(tmp_path / "run1")
     second = await _measure(tmp_path / "run2")
-    keys = ("true_gaps", "false_gaps", "total_gaps", "false_gap_rate")
-    assert {key: first[key] for key in keys} == {
-        key: second[key] for key in keys
-    }
+    keys = ("true_gaps", "false_gaps", "total_gaps", "clean_cases")
+    for result in (first, second):
+        assert {key: result[key] for key in keys} == _REFERENCE_TALLIES
+        assert result["false_gap_rate"] == pytest.approx(1 / 23)
+        assert result["missing_expected"] == {}
+    assert first["false_gap_rate"] == second["false_gap_rate"]
