@@ -83,7 +83,7 @@ GOLD = {
                                   "strain": 0.037071844011722366}),
     "diaphragm_force": ({"wpx": 2e6, "SDS": 0.6, "Ie": 1.0, "C_sd": 0.18},
                         {"Fpx": 360000.0, "Cp": 0.18, "Cp_min": 0.12,
-                         "Cp_max": 0.48}),
+                         "Cp_max": 0.24}),
     "cable_ampacity": ({"I_load": 100.0, "I_base": 200.0, "f_cont": 1.25,
                         "f_temp": 0.91, "f_adj": 0.8},
                        {"required": 125.0, "available": 145.6,
@@ -285,7 +285,8 @@ def test_diaphragm_envelope_governing():
     out = engineering.TOOLS["diaphragm_force"]["fn"](
         wpx=2e6, SDS=0.6, Ie=1.0, C_sd=0.60)
     assert out["governing"] == "max_envelope"
-    assert math.isclose(out["Fpx"], 960000.0, rel_tol=1e-9)
+    assert math.isclose(out["Cp_max"], 0.24, rel_tol=1e-9)
+    assert math.isclose(out["Fpx"], 480000.0, rel_tol=1e-9)
     with pytest.raises(EngineeringError):
         engineering.TOOLS["diaphragm_force"]["fn"](
             wpx=2e6, SDS=0.6, Ie=1.0, C_sd=0.0)
@@ -322,3 +323,40 @@ async def test_sim_error_metrics_tool_dispatch():
     call = _fn("sim_error_metrics", observed_json="[]",
                predicted_json="[1, 2]")
     assert "error" in await agent.run_tool(session, call)
+
+
+def test_terzaghi_phi_zero_continuous_with_prandtl_limit():
+    zero = engineering.terzaghi_bearing(
+        c=1e4, q_sur=2e4, gamma=18000.0, B=2.0, phi_deg=0.0, q_applied=5e4)
+    tiny = engineering.terzaghi_bearing(
+        c=1e4, q_sur=2e4, gamma=18000.0, B=2.0, phi_deg=1e-6, q_applied=5e4)
+    assert math.isclose(zero["N_c"], math.pi + 2.0, rel_tol=1e-9)
+    assert math.isclose(zero["N_c"], tiny["N_c"], rel_tol=1e-5)
+    checks, ok = engverify.verify(
+        "terzaghi_bearing",
+        {"c": 1e4, "q_sur": 2e4, "gamma": 18000.0, "B": 2.0,
+         "phi_deg": 0.0, "q_applied": 5e4},
+        zero,
+    )
+    assert ok, checks
+
+
+def test_npv_euac_zero_discount_rate():
+    inp = {"C0": 100000.0, "A": 10000.0, "S": 20000.0, "r": 0.0, "n": 10}
+    out = engineering.npv_euac(**inp)
+    assert math.isclose(out["pv_factor"], 10.0, rel_tol=1e-9)
+    assert math.isclose(out["crf"], 0.1, rel_tol=1e-9)
+    assert math.isclose(out["npv_cost"], 180000.0, rel_tol=1e-9)
+    assert math.isclose(out["euac"], 18000.0, rel_tol=1e-9)
+    checks, ok = engverify.verify("npv_euac", inp, out)
+    assert ok, checks
+
+
+def test_fds_mesh_ratio_warns_on_probable_wrong_units():
+    warned = engineering.fds_mesh_ratio(
+        Q_kW=2500.0, dx=0.1, rho=1.204, cp=1.005, T_inf=20.0)
+    assert "warning" in warned
+    assert "Kelvin" in warned["warning"] and "J/(kg*K)" in warned["warning"]
+    clean = engineering.fds_mesh_ratio(
+        Q_kW=2500.0, dx=0.1, rho=1.204, cp=1005.0, T_inf=293.15)
+    assert "warning" not in clean

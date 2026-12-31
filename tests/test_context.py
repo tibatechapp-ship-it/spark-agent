@@ -1,6 +1,8 @@
 """Tests for spark.context: clipping, cache marks, and shortening."""
 
 import sys
+
+import pytest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -109,3 +111,31 @@ def test_shorten_nothing_to_cut():
     ctx = Context("sys", "hello")
     ctx.add_tool("c1", "short result")
     assert ctx.shorten() is False
+
+
+@pytest.mark.asyncio
+async def test_compact_propagates_cancelled():
+    import taskbridge
+
+    class _CancelClient:
+        async def chat(self, *args, **kwargs):
+            raise taskbridge.Cancelled("cancelled mid-compact")
+
+    ctx = Context("sys", "user task")
+    for i in range(12):
+        ctx.add({"role": "assistant", "content": f"step {i}"})
+        ctx.add_tool(f"id{i}", "short")
+    with pytest.raises(taskbridge.Cancelled):
+        await ctx.compact(client=_CancelClient(), force=True, threshold=1)
+
+
+def test_runner_reads_compact_at_tokens_env(monkeypatch):
+    import importlib
+    from spark import context as ctx_mod, runner
+
+    monkeypatch.setenv("SPARK_COMPACT_AT_TOKENS", "175000")
+    monkeypatch.delenv("SPARK_COMPACT_TOKENS", raising=False)
+    importlib.reload(ctx_mod)
+    importlib.reload(runner)
+    assert ctx_mod.COMPACT_AT_TOKENS == 175000
+    assert runner.COMPACT_TOKENS == 175000

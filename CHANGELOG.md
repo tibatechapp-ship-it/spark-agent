@@ -6,6 +6,48 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.3] — 2026-12-31
+
+### Fixed
+- **Critical ASCE 7 §12.10.1.1 upper-bound bug in `diaphragm_force`:**
+  corrected the maximum seismic diaphragm force envelope from
+  `0.8 * SDS * Ie` to `0.4 * SDS * Ie` (Eq. 12.10-3) in
+  `spark/engineering.py`, the independent verifier `spark/engverify.py`,
+  and golden tests in `tests/test_engineering.py`.
+- **`terzaghi_bearing` `phi = 0` discontinuity:** updated the zero-friction
+  limit from `5.7` to the continuous Prandtl/Reissner limit `pi + 2`
+  (`~5.1416`) and explicitly documented that the solver uses
+  Prandtl/Reissner `Nc`/`Nq` and Vesic `N_gamma` (with a matching verifier
+  check in `spark/engverify.py`).
+- **Context compaction env-var mismatch & cancellation safety:** unified
+  `spark/runner.py` and `spark/context.py` to honor
+  `SPARK_COMPACT_AT_TOKENS` (falling back to `SPARK_COMPACT_TOKENS`),
+  re-raised `taskbridge.Cancelled` inside `Context.compact()`, and
+  replaced the one-shot `compacted` flag in `run_role()` so long tasks can
+  compact again after substantial context growth.
+- **`npv_euac` zero discount rate:** added exact `r == 0.0` handling
+  (`PVF = n`, `CRF = 1/n`).
+
+### Changed
+- `spark/tools.py`: updated `solve_engineering` description to advertise
+  all 25 solvers instead of the original 16.
+- `spark/engineering.py`: added non-fatal unit-sanity warnings in
+  `fds_mesh_ratio` when `T_inf < 150` (likely Celsius) or `cp < 100`
+  (likely `kJ/(kg*K)`).
+- `spark/ledger.py`: made `FactLedger.conflicts()` unit-aware via
+  `spark.units` when both facts carry convertible units (`1000 W` ==
+  `1 kW`; `10 m` != `10 ft`), while preserving raw comparison fallback.
+- `spark/vision.py`: enabled native `pdftoppm -x -y -W -H` region
+  cropping on unrotated PDFs (avoiding full-page 300 DPI PIL raster
+  overhead) with PIL fallback for rotated pages.
+- `scripts/ple_29_tasks_manifest.json`: synced dataset revision, version
+  (`0.4.8`), file counts, byte sizes, and SHA-256 hashes from the live
+  Hugging Face `release.json` metadata.
+- `SECURITY.md`, `docs/TOOL_GAP_ANALYSIS.md`, and `CHANGELOG.md`:
+  aligned supported version (`0.3.x`), refreshed the catalog count
+  (25 solvers), and removed a duplicate `### Changed` heading under
+  `0.3.2`.
+
 ## [0.3.2] — 2026-12-31
 
 ### Added

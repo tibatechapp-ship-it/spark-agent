@@ -1,12 +1,14 @@
-# W1 Tool-Gap Analysis (29 Public PLE Dev Tasks)
+# Tool-Gap Analysis (29 Public PLE Dev Tasks — v0.3.3)
 
 > **Scope note:** This tabulation is derived from the official 29-task
-> metadata in `scripts/ple_29_tasks_manifest.json` (`tasks_revision:
-> b3857a3fea39`). Exact per-equation counts inside
+> metadata in `scripts/ple_29_tasks_manifest.json` (`tasks_revision: a10b6d1b5653`, dataset `v0.4.8`). Exact per-equation counts inside
 > gated task prompts require fetching the Hugging Face dataset with
 > `HF_TOKEN` during the Docker dev-set run.
 
-## Current SPARK v0.3.0 Deterministic Catalog
+
+> **v0.3.3 Catalog Update:** The deterministic catalog now contains **25 solvers** (adding `npv_euac`, `rankine_earth_pressure`, `weir_discharge`, `fds_mesh_ratio`, `terzaghi_bearing`, `consolidation_settlement`, `diaphragm_force`, `cable_ampacity`, and `short_circuit_current`) plus `aabb_clash_check` and `sim_error_metrics`. The v0.3.0 baseline table below is retained for historical gap-tracking reference.
+
+## Historical Baseline — SPARK v0.3.0 Deterministic Catalog
 
 - **Structural (5):** `beam_udl`, `cantilever_udl`, `beam_point`, `column_buckling`, `steel_tension_lrfd`
 - **Civil (3):** `manning_channel`, `concrete_takeoff`, `hydrostatic_wall`
