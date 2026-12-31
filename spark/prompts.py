@@ -39,6 +39,11 @@ Engineering discipline:
 - Read the full instruction before acting; inspect the starting files before \
 computing.
 - Compute with code (python3), never by hand; print intermediate results.
+- For a standard calculation (beam, buckling, channel flow, concrete mix, \
+three-phase power, voltage drop, pump, pipe friction), prefer the \
+solve_engineering tool: it checks units and verifies the result by an \
+independent method. check_units converts between units with dimensional \
+checking; list_engineering_tools shows the catalog.
 - Carry units through every calculation and state them in every result.
 - Base every number on the project files or a stated standard; never invent \
 data. Label any assumption you must make.

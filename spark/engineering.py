@@ -1,0 +1,255 @@
+"""Deterministic engineering tools across the four PLE disciplines.
+
+Every function computes in SI from validated inputs and returns a dict of
+SI outputs; ``TOOLS`` registers each one with the dimensions of its
+parameters, example units for the model, its output dimensions, the named
+formulas, and the assumptions the result rests on. The worker exposes
+these through the ``solve_engineering`` tool, and every result is checked
+by an independent method in :mod:`spark.engverify` before it is labeled
+``verified``.
+
+Golden values for all eight tools (hand-checked) live in
+``tests/test_engineering.py``.
+"""
+
+import math
+
+
+class EngineeringError(ValueError):
+  """Raised for physically invalid inputs (non-positive, out of range)."""
+
+
+G = 9.81  # standard gravity, m/s^2
+
+# Dimension tuples over (L, M, T, A) — see spark.units.
+LEN = (1, 0, 0, 0)
+FORCE = (1, 1, -2, 0)
+STRESS = (-1, 1, -2, 0)
+MOMENT = (2, 1, -2, 0)
+POWER = (2, 1, -3, 0)
+VOLUME = (3, 0, 0, 0)
+FLOW = (3, 0, -1, 0)
+VEL = (1, 0, -1, 0)
+DIMLESS = (0, 0, 0, 0)
+MASS = (0, 1, 0, 0)
+VOLT = (2, 1, -3, -1)
+AMP = (0, 0, 0, 1)
+RHO = (-3, 1, 0, 0)
+MU = (-1, 1, -1, 0)
+RES_PER_LEN = (1, 1, -3, -2)
+
+
+def _pos(**kw):
+  """Validates that every named argument is positive and finite.
+
+  Args:
+    **kw: Parameter names mapped to values.
+
+  Raises:
+    EngineeringError: Naming the first offending parameter.
+  """
+  for k, v in kw.items():
+    if not (v > 0) or math.isnan(v) or math.isinf(v):
+      raise EngineeringError(
+          "parameter %s must be positive finite, got %r" % (k, v)
+      )
+
+
+def beam_udl(w, L, E, I):
+  """Simply supported beam under a uniformly distributed load."""
+  _pos(w=w, L=L, E=E, I=I)
+  R = w * L / 2.0
+  return {
+      "R_A": R,
+      "R_B": R,
+      "M_max": w * L ** 2 / 8.0,
+      "delta_max": 5.0 * w * L ** 4 / (384.0 * E * I),
+  }
+
+
+def column_buckling(E, I, L, K):
+  """Euler critical load of an elastic column with effective length K·L."""
+  _pos(E=E, I=I, L=L, K=K)
+  Le = K * L
+  return {"P_cr": math.pi ** 2 * E * I / Le ** 2, "L_eff": Le}
+
+
+def manning_channel(b, y, n, S):
+  """Uniform flow in a rectangular channel by Manning's equation."""
+  _pos(b=b, y=y, n=n, S=S)
+  A = b * y
+  P = b + 2.0 * y
+  Rh = A / P
+  Q = A * Rh ** (2.0 / 3.0) * math.sqrt(S) / n
+  v = Q / A
+  return {"Q": Q, "v": v, "R_h": Rh, "Fr": v / math.sqrt(G * y)}
+
+
+def concrete_takeoff(L, W, t, waste):
+  """Concrete quantities for a slab: volumes and a 1:2:4 nominal mix."""
+  _pos(L=L, W=W, t=t)
+  if not (0.0 <= waste < 1.0):
+    raise EngineeringError("waste fraction must be in [0,1)")
+  Vwet = L * W * t * (1.0 + waste)
+  Vdry = 1.54 * Vwet
+  cv = Vdry / 7.0
+  ckg = cv * 1440.0
+  return {
+      "V_wet": Vwet,
+      "V_dry": Vdry,
+      "cement_m3": cv,
+      "sand_m3": 2.0 * Vdry / 7.0,
+      "aggregate_m3": 4.0 * Vdry / 7.0,
+      "cement_kg": ckg,
+      "cement_bags_50kg": float(math.ceil(ckg / 50.0)),
+  }
+
+
+def three_phase_power(V_LL, I, pf):
+  """Balanced three-phase apparent/active/reactive power."""
+  _pos(V_LL=V_LL, I=I)
+  if not (0.0 < pf <= 1.0):
+    raise EngineeringError("pf must be in (0,1]")
+  S = math.sqrt(3.0) * V_LL * I
+  return {"P": S * pf, "Q": S * math.sin(math.acos(pf)), "S": S}
+
+
+def voltage_drop(V_LL, I, pf, L, R_p, X_p):
+  """Three-phase voltage drop over a feeder with per-length impedances."""
+  _pos(V_LL=V_LL, I=I, L=L)
+  if not (0.0 < pf <= 1.0):
+    raise EngineeringError("pf must be in (0,1]")
+  if R_p < 0 or X_p < 0:
+    raise EngineeringError("R_p/X_p must be >= 0")
+  Zr, Zi = R_p * L, X_p * L
+  dV = math.sqrt(3.0) * I * (Zr * pf + Zi * math.sqrt(1.0 - pf * pf))
+  return {"dV": dV, "drop_frac": dV / V_LL}
+
+
+def pump_power(Q, H, rho, eta):
+  """Hydraulic and shaft power of a pump moving an incompressible fluid."""
+  _pos(Q=Q, H=H, rho=rho)
+  if not (0.0 < eta <= 1.0):
+    raise EngineeringError("eta must be in (0,1]")
+  Ph = rho * G * Q * H
+  return {"P_hydraulic": Ph, "P_shaft": Ph / eta}
+
+
+def pipe_headloss(D, L, Q, rho, mu, eps):
+  """Darcy friction head loss in a full circular pipe."""
+  _pos(D=D, L=L, Q=Q, rho=rho, mu=mu)
+  if eps < 0:
+    raise EngineeringError("eps must be >= 0")
+  A = math.pi * D * D / 4.0
+  v = Q / A
+  Re = rho * v * D / mu
+  if Re < 2300.0:
+    f = 64.0 / Re
+    regime = "laminar"
+  else:
+    f = 0.25 / (math.log10(eps / (3.7 * D) + 5.74 / Re ** 0.9)) ** 2
+    regime = "turbulent"
+  return {
+      "v": v,
+      "Re": Re,
+      "f": f,
+      "h_f": f * (L / D) * v * v / (2.0 * G),
+      "regime": regime,
+  }
+
+
+TOOLS = {
+    "beam_udl": {
+        "discipline": "structural",
+        "fn": beam_udl,
+        "params": {"w": (0, 1, -2, 0), "L": LEN, "E": STRESS,
+                   "I": (4, 0, 0, 0)},
+        "example_units": {"w": "kN/m", "L": "m", "E": "GPa", "I": "m^4"},
+        "outputs": {"R_A": FORCE, "R_B": FORCE, "M_max": MOMENT,
+                    "delta_max": LEN},
+        "formulas": ["R=wL/2", "M_max=wL^2/8", "delta_max=5wL^4/(384EI)"],
+        "assumptions": ["simply supported beam",
+                        "uniform load over full span",
+                        "linear elastic, small deflection", "Euler-Bernoulli"],
+    },
+    "column_buckling": {
+        "discipline": "structural",
+        "fn": column_buckling,
+        "params": {"E": STRESS, "I": (4, 0, 0, 0), "L": LEN, "K": DIMLESS},
+        "example_units": {"E": "GPa", "I": "m^4", "L": "m", "K": ""},
+        "outputs": {"P_cr": FORCE, "L_eff": LEN},
+        "formulas": ["P_cr=pi^2 EI/(KL)^2"],
+        "assumptions": ["ideal elastic Euler column",
+                        "K effective length factor"],
+    },
+    "manning_channel": {
+        "discipline": "civil",
+        "fn": manning_channel,
+        "params": {"b": LEN, "y": LEN, "n": DIMLESS, "S": DIMLESS},
+        "example_units": {"b": "m", "y": "m", "n": "", "S": "m/km"},
+        "outputs": {"Q": FLOW, "v": VEL, "R_h": LEN, "Fr": DIMLESS},
+        "formulas": ["Q=(1/n) A R^(2/3) S^(1/2)"],
+        "assumptions": ["rectangular prismatic channel",
+                        "steady uniform flow", "n empirical in SI",
+                        "S slope as fraction (m/m)"],
+    },
+    "concrete_takeoff": {
+        "discipline": "civil",
+        "fn": concrete_takeoff,
+        "params": {"L": LEN, "W": LEN, "t": LEN, "waste": DIMLESS},
+        "example_units": {"L": "m", "W": "m", "t": "m", "waste": "%"},
+        "outputs": {"V_wet": VOLUME, "V_dry": VOLUME, "cement_m3": VOLUME,
+                    "sand_m3": VOLUME, "aggregate_m3": VOLUME,
+                    "cement_kg": MASS, "cement_bags_50kg": DIMLESS},
+        "formulas": ["V_dry=1.54 V_wet", "mix 1:2:4 by volume",
+                     "cement 1440 kg/m3, 50 kg bags"],
+        "assumptions": ["nominal mix 1:2:4", "dry volume factor 1.54",
+                        "waste as fraction of wet volume"],
+    },
+    "three_phase_power": {
+        "discipline": "electrical",
+        "fn": three_phase_power,
+        "params": {"V_LL": VOLT, "I": AMP, "pf": DIMLESS},
+        "example_units": {"V_LL": "V", "I": "A", "pf": ""},
+        "outputs": {"P": POWER, "Q": POWER, "S": POWER},
+        "formulas": ["S=sqrt(3) V_LL I", "P=S pf", "Q=S sin(acos(pf))"],
+        "assumptions": ["balanced three phase", "sinusoidal"],
+    },
+    "voltage_drop": {
+        "discipline": "electrical",
+        "fn": voltage_drop,
+        "params": {"V_LL": VOLT, "I": AMP, "pf": DIMLESS, "L": LEN,
+                   "R_p": RES_PER_LEN, "X_p": RES_PER_LEN},
+        "example_units": {"V_LL": "V", "I": "A", "pf": "", "L": "m",
+                          "R_p": "ohm/km", "X_p": "ohm/km"},
+        "outputs": {"dV": VOLT, "drop_frac": DIMLESS},
+        "formulas": ["dV=sqrt(3) I (R cosphi + X sinphi) L"],
+        "assumptions": ["balanced three phase",
+                        "approximate in-phase drop",
+                        "R_p, X_p per metre per phase"],
+    },
+    "pump_power": {
+        "discipline": "mechanical",
+        "fn": pump_power,
+        "params": {"Q": FLOW, "H": LEN, "rho": RHO, "eta": DIMLESS},
+        "example_units": {"Q": "m^3/s", "H": "m", "rho": "kg/m^3",
+                          "eta": ""},
+        "outputs": {"P_hydraulic": POWER, "P_shaft": POWER},
+        "formulas": ["P_h=rho g Q H", "P_shaft=P_h/eta"],
+        "assumptions": ["incompressible fluid",
+                        "eta overall pump efficiency"],
+    },
+    "pipe_headloss": {
+        "discipline": "mechanical",
+        "fn": pipe_headloss,
+        "params": {"D": LEN, "L": LEN, "Q": FLOW, "rho": RHO, "mu": MU,
+                   "eps": LEN},
+        "example_units": {"D": "m", "L": "m", "Q": "m^3/s",
+                          "rho": "kg/m^3", "mu": "cP", "eps": "mm"},
+        "outputs": {"v": VEL, "Re": DIMLESS, "f": DIMLESS, "h_f": LEN},
+        "formulas": ["Re=rho v D/mu", "f=64/Re (laminar)",
+                     "Swamee-Jain (turbulent)", "h_f=f (L/D) v^2/(2g)"],
+        "assumptions": ["circular full pipe", "Darcy friction factor",
+                        "steady flow"],
+    },
+}

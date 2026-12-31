@@ -200,7 +200,7 @@ async def test_full_pipeline_completes(tmp_path, monkeypatch):
 
   summary = await solve(session)
 
-  assert summary == "Done: report.md holds the total load 42 kW."
+  assert summary.startswith("Done: report.md holds the total load 42 kW.")
   assert session.final_message == summary
   assert (tmp_path / "report.md").read_text() == "Total load: 42 kW"
   assert any("cat loads.csv" in c for c in session.commands)
@@ -237,7 +237,7 @@ async def test_planner_failure_degrades_to_planless_work(tmp_path, monkeypatch):
 
   summary = await solve(session)
 
-  assert summary == "Done: notes.txt written."
+  assert summary.startswith("Done: notes.txt written.")
   worker_user = model.calls[1]["messages"][1]["content"]
   assert "## Plan" not in worker_user  # instruction + files only
   assert "Write notes.txt" in worker_user
@@ -287,9 +287,12 @@ async def test_worker_failure_keeps_final_message_and_verifies(
 
   summary = await solve(session)
 
-  # the last recorded summary survives and the partial work is kept
-  assert summary == "Drafting report.md now"
-  assert session.final_message == "Drafting report.md now"
+  # the last recorded summary survives and the partial work is kept; the
+  # evidence footer names the file written before the failure
+  assert summary.startswith("Drafting report.md now")
+  assert "SPARK evidence" in summary
+  assert "Deliverables written: report.md" in summary
+  assert session.final_message == summary
   assert (tmp_path / "report.md").read_text() == "draft"
   # the programmatic verify still ran (the preflight checked report.md)
   assert any(c.startswith("for f in") for c in session.commands)
@@ -315,8 +318,9 @@ async def test_worker_failure_fix_round_recovers(tmp_path, monkeypatch):
 
   summary = await solve(session)
 
-  assert summary == "Fixed: report.md complete"
-  assert session.final_message == "Fixed: report.md complete"
+  assert summary.startswith("Fixed: report.md complete")
+  assert "SPARK evidence" in summary
+  assert session.final_message == summary
 
 
 @pytest.mark.asyncio
@@ -356,7 +360,8 @@ async def test_solve_survives_inventory_failure(tmp_path, monkeypatch):
 
   summary = await solve(session)
 
-  assert summary == "Done: report.md written."
+  assert summary.startswith("Done: report.md written.")
+  assert "Deliverables written: report.md" in summary
   # The failure is absorbed one way or another: either inventory raised and
   # solve caught it ("inventory failed"), or the discovery layer returned an
   # empty listing without raising ("orient: 0 files").
