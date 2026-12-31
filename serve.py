@@ -9,4 +9,4 @@ import spark.agent
 import taskbridge
 
 if __name__ == "__main__":
-  taskbridge.run(spark.agent.solve)
+    taskbridge.run(spark.agent.solve)

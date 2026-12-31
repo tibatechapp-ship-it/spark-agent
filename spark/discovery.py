@@ -44,7 +44,7 @@ _PROBE_CACHE = {}
 
 
 def _session_key(session):
-  """Returns a stable cache key for the session.
+    """Returns a stable cache key for the session.
 
   Args:
     session: Active session object.
@@ -53,16 +53,16 @@ def _session_key(session):
     The protocol session id when the task message carries one, else the
     object identity.
   """
-  task = getattr(session, "task", None)
-  if isinstance(task, dict):
-    sid = task.get("session")
-    if isinstance(sid, str) and sid:
-      return sid
-  return "id:" + str(id(session))
+    task = getattr(session, "task", None)
+    if isinstance(task, dict):
+        sid = task.get("session")
+        if isinstance(sid, str) and sid:
+            return sid
+    return "id:" + str(id(session))
 
 
 def _find_command(sized):
-  """Builds the recursive project-listing find command.
+    """Builds the recursive project-listing find command.
 
   Args:
     sized: Whether to emit "size<TAB>path" lines (GNU find) or bare paths.
@@ -70,13 +70,13 @@ def _find_command(sized):
   Returns:
     The bash command string.
   """
-  prune = " ".join(f"-name {d} -prune -o" for d in sorted(SKIP_DIRS))
-  listing = _PRINT_FORMAT if sized else "-print"
-  return f"find . {prune} -type f {listing} 2>/dev/null | head -n 500"
+    prune = " ".join(f"-name {d} -prune -o" for d in sorted(SKIP_DIRS))
+    listing = _PRINT_FORMAT if sized else "-print"
+    return f"find . {prune} -type f {listing} 2>/dev/null | head -n 500"
 
 
 def _parse_find(output):
-  """Parses find output into (path, size or None) pairs.
+    """Parses find output into (path, size or None) pairs.
 
   Args:
     output: Raw find output; sized lines are "size<TAB>path".
@@ -84,25 +84,25 @@ def _parse_find(output):
   Returns:
     A list of (path, size) tuples with "./" stripped and .git skipped.
   """
-  entries = []
-  for line in output.splitlines():
-    line = line.rstrip("\r")
-    if not line or line.startswith("find:"):
-      continue  # blank or a find error ("find: '/x': No such file...")
-    size, tab, path = line.partition("\t")
-    if tab and size.isdigit():
-      entry_size = int(size)
-    else:
-      path, entry_size = line, None
-    if path.startswith("./"):
-      path = path[2:]
-    if path and not path.startswith(".git/"):
-      entries.append((path, entry_size))
-  return entries
+    entries = []
+    for line in output.splitlines():
+        line = line.rstrip("\r")
+        if not line or line.startswith("find:"):
+            continue  # blank or a find error ("find: '/x': No such file...")
+        size, tab, path = line.partition("\t")
+        if tab and size.isdigit():
+            entry_size = int(size)
+        else:
+            path, entry_size = line, None
+        if path.startswith("./"):
+            path = path[2:]
+        if path and not path.startswith(".git/"):
+            entries.append((path, entry_size))
+    return entries
 
 
 async def inventory_detailed(session):
-  """Lists the project files with their sizes.
+    """Lists the project files with their sizes.
 
   Runs one GNU ``find -printf``; the plain ``find`` fallback is used only
   when the sized form is unsupported (a non-zero exit or an error line
@@ -116,25 +116,25 @@ async def inventory_detailed(session):
     A list of ``{"path": str, "size": int|None}`` dicts, possibly empty if
     the listing fails.
   """
-  entries = []
-  for sized in (True, False):
-    try:
-      result = await session.exec(_find_command(sized))
-    except Exception:  # pylint: disable=broad-exception-caught
-      return [{"path": p, "size": s} for p, s in sorted(entries)]
-    output = result.get("output", "")
-    entries = _parse_find(output)
-    # The plain-find fallback is only for a find that cannot -printf
-    # (non-zero exit or an error line); an empty listing is a valid
-    # result and must not cost a second request.
-    unsupported = result.get("exit_code") != 0 or "find: " in output
-    if not sized or not unsupported:
-      break
-  return [{"path": p, "size": s} for p, s in sorted(entries)]
+    entries = []
+    for sized in (True, False):
+        try:
+            result = await session.exec(_find_command(sized))
+        except Exception:  # pylint: disable=broad-exception-caught
+            return [{"path": p, "size": s} for p, s in sorted(entries)]
+        output = result.get("output", "")
+        entries = _parse_find(output)
+        # The plain-find fallback is only for a find that cannot -printf
+        # (non-zero exit or an error line); an empty listing is a valid
+        # result and must not cost a second request.
+        unsupported = result.get("exit_code") != 0 or "find: " in output
+        if not sized or not unsupported:
+            break
+    return [{"path": p, "size": s} for p, s in sorted(entries)]
 
 
 async def inventory(session):
-  """Lists the project files under ``session.workdir``.
+    """Lists the project files under ``session.workdir``.
 
   Args:
     session: Active ``taskbridge.Session``.
@@ -142,11 +142,11 @@ async def inventory(session):
   Returns:
     A list of file paths (strings), possibly empty if the listing fails.
   """
-  return [entry["path"] for entry in await inventory_detailed(session)]
+    return [entry["path"] for entry in await inventory_detailed(session)]
 
 
 async def preview(session, path, limit=4000):
-  """Returns a short text preview of one file, or a placeholder.
+    """Returns a short text preview of one file, or a placeholder.
 
   Args:
     session: Active ``taskbridge.Session``.
@@ -157,17 +157,17 @@ async def preview(session, path, limit=4000):
     The file's first `limit` characters (invalid UTF-8 replaced), a one-line
     placeholder for non-text files, or an error note.
   """
-  if not any(path.lower().endswith(ext) for ext in TEXT_EXT):
-    return f"[binary or unlisted file: {path}]"
-  try:
-    content = (await session.read_file(path)).decode("utf-8", "replace")
-  except Exception as exc:  # pylint: disable=broad-exception-caught
-    return f"[could not read {path}: {type(exc).__name__}]"
-  return content[:limit] + ("\n[...preview cut...]" if len(content) > limit else "")
+    if not any(path.lower().endswith(ext) for ext in TEXT_EXT):
+        return f"[binary or unlisted file: {path}]"
+    try:
+        content = (await session.read_file(path)).decode("utf-8", "replace")
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        return f"[could not read {path}: {type(exc).__name__}]"
+    return content[:limit] + ("\n[...preview cut...]" if len(content) > limit else "")
 
 
 async def probe_tools(session):
-  """Detects which extraction tools the task container offers.
+    """Detects which extraction tools the task container offers.
 
   Runs one exec checking binaries (``command -v``) and Python modules, and
   caches the result per session id.
@@ -178,26 +178,26 @@ async def probe_tools(session):
   Returns:
     A dict mapping every name in :data:`PROBE_KEYS` to a boolean.
   """
-  key = _session_key(session)
-  if key in _PROBE_CACHE:
-    return dict(_PROBE_CACHE[key])
-  tools = {name: False for name in PROBE_KEYS}
-  try:
-    result = await session.exec(_PROBE_COMMAND)
-    for line in result.get("output", "").splitlines():
-      kind, _, name = line.strip().partition(":")
-      if name == "PyPDF2":
-        name = "pypdf"
-      if kind in ("bin", "py") and name in tools:
-        tools[name] = True
-  except Exception:  # pylint: disable=broad-exception-caught
-    pass
-  _PROBE_CACHE[key] = tools
-  return dict(tools)
+    key = _session_key(session)
+    if key in _PROBE_CACHE:
+        return dict(_PROBE_CACHE[key])
+    tools = {name: False for name in PROBE_KEYS}
+    try:
+        result = await session.exec(_PROBE_COMMAND)
+        for line in result.get("output", "").splitlines():
+            kind, _, name = line.strip().partition(":")
+            if name == "PyPDF2":
+                name = "pypdf"
+            if kind in ("bin", "py") and name in tools:
+                tools[name] = True
+    except Exception:  # pylint: disable=broad-exception-caught
+        pass
+    _PROBE_CACHE[key] = tools
+    return dict(tools)
 
 
 def classify(paths):
-  """Groups file paths by role in an engineering project.
+    """Groups file paths by role in an engineering project.
 
   Args:
     paths: File paths (strings).
@@ -206,33 +206,33 @@ def classify(paths):
     A dict of category name to path list. Categories: drawings, tables,
     documents, specifications, mail, data, other.
   """
-  buckets = {
-      "drawings": (".dwg", ".dxf", ".ifc", ".pdf"),
-      "tables": (".xlsx", ".xls", ".csv"),
-      "documents": (".docx", ".doc", ".pptx", ".odt"),
-      "specifications": (".spec", ".specx"),
-      "mail": (".eml", ".msg"),
-      "data": (".json", ".yaml", ".yml", ".xml", ".dgn"),
-  }
-  out = {k: [] for k in buckets} | {"other": []}
-  for p in paths:
-    for name, exts in buckets.items():
-      if p.lower().endswith(exts):
-        out[name].append(p)
-        break
-    else:
-      out["other"].append(p)
-  return out
+    buckets = {
+        "drawings": (".dwg", ".dxf", ".ifc", ".pdf"),
+        "tables": (".xlsx", ".xls", ".csv"),
+        "documents": (".docx", ".doc", ".pptx", ".odt"),
+        "specifications": (".spec", ".specx"),
+        "mail": (".eml", ".msg"),
+        "data": (".json", ".yaml", ".yml", ".xml", ".dgn"),
+    }
+    out = {k: [] for k in buckets} | {"other": []}
+    for p in paths:
+        for name, exts in buckets.items():
+            if p.lower().endswith(exts):
+                out[name].append(p)
+                break
+        else:
+            out["other"].append(p)
+    return out
 
 
 def _clip(text, limit):
-  """Trims extracted text to `limit` characters with a cut marker."""
-  text = text.strip()
-  return text[:limit] + ("\n[...truncated...]" if len(text) > limit else "")
+    """Trims extracted text to `limit` characters with a cut marker."""
+    text = text.strip()
+    return text[:limit] + ("\n[...truncated...]" if len(text) > limit else "")
 
 
 async def _run(session, command):
-  """Runs one extraction command, returning "" unless it succeeds.
+    """Runs one extraction command, returning "" unless it succeeds.
 
   Args:
     session: Active session.
@@ -241,172 +241,172 @@ async def _run(session, command):
   Returns:
     The command's output, or "" on any failure.
   """
-  try:
-    result = await session.exec(command)
-  except Exception:  # pylint: disable=broad-exception-caught
-    return ""
-  if result.get("exit_code") != 0 or result.get("timed_out"):
-    return ""
-  return result.get("output", "")
+    try:
+        result = await session.exec(command)
+    except Exception:  # pylint: disable=broad-exception-caught
+        return ""
+    if result.get("exit_code") != 0 or result.get("timed_out"):
+        return ""
+    return result.get("output", "")
 
 
 async def _plain_text(session, path, limit):
-  """Reads a text-format file (IFC, DXF) directly, "" when unreadable."""
-  try:
-    content = (await session.read_file(path)).decode("utf-8", "replace")
-  except Exception:  # pylint: disable=broad-exception-caught
-    return ""
-  return _clip(content, limit)
+    """Reads a text-format file (IFC, DXF) directly, "" when unreadable."""
+    try:
+        content = (await session.read_file(path)).decode("utf-8", "replace")
+    except Exception:  # pylint: disable=broad-exception-caught
+        return ""
+    return _clip(content, limit)
 
 
 async def _pdf_text(session, path, tools, limit):
-  """Extracts PDF text with pdftotext or a Python library, else ""."""
-  qpath = shlex.quote(path)
-  cap = max(4 * limit, 8192)
-  if tools.get("pdftotext"):
-    out = await _run(
-        session,
-        f"pdftotext -layout -l 30 {qpath} - 2>/dev/null | head -c {cap}",
-    )
-    if out.strip():
-      return _clip(out, limit)
-  if tools.get("python3"):
-    if tools.get("pypdf"):
-      script = (
-          "import sys\n"
-          "try:\n"
-          "    from pypdf import PdfReader\n"
-          "except ImportError:\n"
-          "    from PyPDF2 import PdfReader\n"
-          'print("\\n".join((p.extract_text() or "")\n'
-          "                for p in PdfReader(sys.argv[1]).pages[:30]))"
-      )
-      out = await _run(
-          session,
-          f"python3 -c {shlex.quote(script)} {qpath} 2>/dev/null"
-          f" | head -c {cap}",
-      )
-      if out.strip():
-        return _clip(out, limit)
-    if tools.get("pdfminer"):
-      script = (
-          "import sys\n"
-          "from pdfminer.high_level import extract_text\n"
-          "print(extract_text(sys.argv[1], maxpages=30))"
-      )
-      out = await _run(
-          session,
-          f"python3 -c {shlex.quote(script)} {qpath} 2>/dev/null"
-          f" | head -c {cap}",
-      )
-      if out.strip():
-        return _clip(out, limit)
-  return ""
+    """Extracts PDF text with pdftotext or a Python library, else ""."""
+    qpath = shlex.quote(path)
+    cap = max(4 * limit, 8192)
+    if tools.get("pdftotext"):
+        out = await _run(
+            session,
+            f"pdftotext -layout -l 30 {qpath} - 2>/dev/null | head -c {cap}",
+        )
+        if out.strip():
+            return _clip(out, limit)
+    if tools.get("python3"):
+        if tools.get("pypdf"):
+            script = (
+                "import sys\n"
+                "try:\n"
+                "    from pypdf import PdfReader\n"
+                "except ImportError:\n"
+                "    from PyPDF2 import PdfReader\n"
+                'print("\\n".join((p.extract_text() or "")\n'
+                "                for p in PdfReader(sys.argv[1]).pages[:30]))"
+            )
+            out = await _run(
+                session,
+                f"python3 -c {shlex.quote(script)} {qpath} 2>/dev/null"
+                f" | head -c {cap}",
+            )
+            if out.strip():
+                return _clip(out, limit)
+        if tools.get("pdfminer"):
+            script = (
+                "import sys\n"
+                "from pdfminer.high_level import extract_text\n"
+                "print(extract_text(sys.argv[1], maxpages=30))"
+            )
+            out = await _run(
+                session,
+                f"python3 -c {shlex.quote(script)} {qpath} 2>/dev/null"
+                f" | head -c {cap}",
+            )
+            if out.strip():
+                return _clip(out, limit)
+    return ""
 
 
 async def _sheet_text(session, path, tools, limit, legacy):
-  """Extracts spreadsheet text via openpyxl/xlrd/pandas, else ""."""
-  if not (tools.get("python3") and (
-      tools.get("openpyxl") and not legacy
-      or tools.get("xlrd") and legacy
-      or tools.get("pandas")
-  )):
-    return ""
-  qpath = shlex.quote(path)
-  cap = max(4 * limit, 8192)
-  if not legacy and tools.get("openpyxl"):
-    script = (
-        "import sys\n"
-        "import openpyxl\n"
-        "wb = openpyxl.load_workbook(sys.argv[1], read_only=True,"
-        " data_only=True)\n"
-        "for ws in wb.worksheets[:10]:\n"
-        '    print("## sheet:", ws.title)\n'
-        "    for i, row in enumerate(ws.iter_rows(values_only=True)):\n"
-        "        if i >= 40:\n"
-        '            print("[...more rows...]")\n'
-        "            break\n"
-        '        print("\\t".join("" if c is None else str(c) for c in row))'
+    """Extracts spreadsheet text via openpyxl/xlrd/pandas, else ""."""
+    if not (tools.get("python3") and (
+        tools.get("openpyxl") and not legacy
+        or tools.get("xlrd") and legacy
+        or tools.get("pandas")
+    )):
+        return ""
+    qpath = shlex.quote(path)
+    cap = max(4 * limit, 8192)
+    if not legacy and tools.get("openpyxl"):
+        script = (
+            "import sys\n"
+            "import openpyxl\n"
+            "wb = openpyxl.load_workbook(sys.argv[1], read_only=True,"
+            " data_only=True)\n"
+            "for ws in wb.worksheets[:10]:\n"
+            '    print("## sheet:", ws.title)\n'
+            "    for i, row in enumerate(ws.iter_rows(values_only=True)):\n"
+            "        if i >= 40:\n"
+            '            print("[...more rows...]")\n'
+            "            break\n"
+            '        print("\\t".join("" if c is None else str(c) for c in row))'
+        )
+    elif legacy and tools.get("xlrd"):
+        script = (
+            "import sys\n"
+            "import xlrd\n"
+            "book = xlrd.open_workbook(sys.argv[1])\n"
+            "for sh in book.sheets()[:10]:\n"
+            '    print("## sheet:", sh.name)\n'
+            "    for r in range(min(40, sh.nrows)):\n"
+            '        print("\\t".join(str(c.value) for c in sh.row(r)))'
+        )
+    else:
+        script = (
+            "import sys\n"
+            "import pandas as pd\n"
+            "xl = pd.ExcelFile(sys.argv[1])\n"
+            "for name in xl.sheet_names[:10]:\n"
+            '    print("## sheet:", name)\n'
+            "    print(xl.parse(name, header=None).head(40)\n"
+            "          .to_string(index=False, header=False))"
+        )
+    out = await _run(
+        session,
+        f"python3 -c {shlex.quote(script)} {qpath} 2>/dev/null | head -c {cap}",
     )
-  elif legacy and tools.get("xlrd"):
-    script = (
-        "import sys\n"
-        "import xlrd\n"
-        "book = xlrd.open_workbook(sys.argv[1])\n"
-        "for sh in book.sheets()[:10]:\n"
-        '    print("## sheet:", sh.name)\n'
-        "    for r in range(min(40, sh.nrows)):\n"
-        '        print("\\t".join(str(c.value) for c in sh.row(r)))'
-    )
-  else:
-    script = (
-        "import sys\n"
-        "import pandas as pd\n"
-        "xl = pd.ExcelFile(sys.argv[1])\n"
-        "for name in xl.sheet_names[:10]:\n"
-        '    print("## sheet:", name)\n'
-        "    print(xl.parse(name, header=None).head(40)\n"
-        "          .to_string(index=False, header=False))"
-    )
-  out = await _run(
-      session,
-      f"python3 -c {shlex.quote(script)} {qpath} 2>/dev/null | head -c {cap}",
-  )
-  return _clip(out, limit) if out.strip() else ""
+    return _clip(out, limit) if out.strip() else ""
 
 
 async def _docx_text(session, path, tools, limit):
-  """Extracts Word text via python-docx, else an unzip XML strip."""
-  qpath = shlex.quote(path)
-  cap = max(4 * limit, 8192)
-  if tools.get("python3") and tools.get("docx"):
-    script = (
-        "import sys\n"
-        "import docx\n"
-        "d = docx.Document(sys.argv[1])\n"
-        "for p in d.paragraphs:\n"
-        "    if p.text.strip():\n"
-        "        print(p.text)\n"
-        "for t in d.tables:\n"
-        "    for row in t.rows:\n"
-        '        print("\\t".join(c.text for c in row.cells))'
-    )
-    out = await _run(
-        session,
-        f"python3 -c {shlex.quote(script)} {qpath} 2>/dev/null"
-        f" | head -c {cap}",
-    )
-    if out.strip():
-      return _clip(out, limit)
-  if tools.get("unzip"):
-    out = await _run(
-        session,
-        f"unzip -p {qpath} word/document.xml 2>/dev/null"
-        " | sed -e 's/<w:p[^>]*>/\\n/g' -e 's/<[^>]*>//g'"
-        f" | head -c {cap}",
-    )
-    if out.strip():
-      return _clip(out, limit)
-  return ""
+    """Extracts Word text via python-docx, else an unzip XML strip."""
+    qpath = shlex.quote(path)
+    cap = max(4 * limit, 8192)
+    if tools.get("python3") and tools.get("docx"):
+        script = (
+            "import sys\n"
+            "import docx\n"
+            "d = docx.Document(sys.argv[1])\n"
+            "for p in d.paragraphs:\n"
+            "    if p.text.strip():\n"
+            "        print(p.text)\n"
+            "for t in d.tables:\n"
+            "    for row in t.rows:\n"
+            '        print("\\t".join(c.text for c in row.cells))'
+        )
+        out = await _run(
+            session,
+            f"python3 -c {shlex.quote(script)} {qpath} 2>/dev/null"
+            f" | head -c {cap}",
+        )
+        if out.strip():
+            return _clip(out, limit)
+    if tools.get("unzip"):
+        out = await _run(
+            session,
+            f"unzip -p {qpath} word/document.xml 2>/dev/null"
+            " | sed -e 's/<w:p[^>]*>/\\n/g' -e 's/<[^>]*>//g'"
+            f" | head -c {cap}",
+        )
+        if out.strip():
+            return _clip(out, limit)
+    return ""
 
 
 async def _pptx_text(session, path, tools, limit):
-  """Extracts slide text from PowerPoint via an unzip XML strip, else ""."""
-  if not tools.get("unzip"):
-    return ""
-  qpath = shlex.quote(path)
-  cap = max(4 * limit, 8192)
-  out = await _run(
-      session,
-      f"unzip -p {qpath} 'ppt/slides/slide*.xml' 2>/dev/null"
-      " | sed -e 's|</a:t>|\\n|g' -e 's|<[^>]*>||g'"
-      f" | head -c {cap}",
-  )
-  return _clip(out, limit) if out.strip() else ""
+    """Extracts slide text from PowerPoint via an unzip XML strip, else ""."""
+    if not tools.get("unzip"):
+        return ""
+    qpath = shlex.quote(path)
+    cap = max(4 * limit, 8192)
+    out = await _run(
+        session,
+        f"unzip -p {qpath} 'ppt/slides/slide*.xml' 2>/dev/null"
+        " | sed -e 's|</a:t>|\\n|g' -e 's|<[^>]*>||g'"
+        f" | head -c {cap}",
+    )
+    return _clip(out, limit) if out.strip() else ""
 
 
 async def text_extract(session, path, limit=4000):
-  """Best-effort text extraction for one project file.
+    """Best-effort text extraction for one project file.
 
   Dispatches on the file type to the best tool the container offers (see
   :func:`probe_tools`): pdftotext or pypdf/pdfminer for PDFs, openpyxl or
@@ -422,27 +422,27 @@ async def text_extract(session, path, limit=4000):
   Returns:
     Extracted text, a preview, or a "[...]" placeholder string.
   """
-  ext = os.path.splitext(str(path))[1].lower()
-  try:
-    tools = await probe_tools(session)
-    text = ""
-    if ext == ".pdf":
-      text = await _pdf_text(session, path, tools, limit)
-    elif ext in (".xlsx", ".xlsm"):
-      text = await _sheet_text(session, path, tools, limit, legacy=False)
-    elif ext == ".xls":
-      text = await _sheet_text(session, path, tools, limit, legacy=True)
-    elif ext == ".docx":
-      text = await _docx_text(session, path, tools, limit)
-    elif ext == ".pptx":
-      text = await _pptx_text(session, path, tools, limit)
-    elif ext in (".ifc", ".dxf"):
-      text = await _plain_text(session, path, limit)
-    if text:
-      return text
-    return await preview(session, path, limit)
-  except Exception:  # pylint: disable=broad-exception-caught
+    ext = os.path.splitext(str(path))[1].lower()
     try:
-      return await preview(session, path, limit)
+        tools = await probe_tools(session)
+        text = ""
+        if ext == ".pdf":
+            text = await _pdf_text(session, path, tools, limit)
+        elif ext in (".xlsx", ".xlsm"):
+            text = await _sheet_text(session, path, tools, limit, legacy=False)
+        elif ext == ".xls":
+            text = await _sheet_text(session, path, tools, limit, legacy=True)
+        elif ext == ".docx":
+            text = await _docx_text(session, path, tools, limit)
+        elif ext == ".pptx":
+            text = await _pptx_text(session, path, tools, limit)
+        elif ext in (".ifc", ".dxf"):
+            text = await _plain_text(session, path, limit)
+        if text:
+            return text
+        return await preview(session, path, limit)
     except Exception:  # pylint: disable=broad-exception-caught
-      return f"[could not extract {path}]"
+        try:
+            return await preview(session, path, limit)
+        except Exception:  # pylint: disable=broad-exception-caught
+            return f"[could not extract {path}]"

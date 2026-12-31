@@ -100,7 +100,7 @@ _BOUNDARY = {}
 
 
 def _matches(term, text, flat):
-  """Whether `term` occurs in `text` under the term's matching rule.
+    """Whether `term` occurs in `text` under the term's matching rule.
 
   Args:
     term: Signal term (lowercase).
@@ -111,24 +111,24 @@ def _matches(term, text, flat):
   Returns:
     True when the term is present.
   """
-  if any(ch in term for ch in " -0123456789."):
-    return term.replace("-", " ") in flat
-  if len(term) <= 4:
-    pattern = _BOUNDARY.get(term)
-    if pattern is None:
-      # An optional plural "s" is allowed unless the term ends in one
-      # (so "les" never matches "less").
-      plural = "" if term.endswith("s") else "s?"
-      pattern = re.compile(
-          r"(?<![a-z0-9])" + re.escape(term) + plural + r"(?![a-z0-9])"
-      )
-      _BOUNDARY[term] = pattern
-    return pattern.search(text) is not None
-  return term in text
+    if any(ch in term for ch in " -0123456789."):
+        return term.replace("-", " ") in flat
+    if len(term) <= 4:
+        pattern = _BOUNDARY.get(term)
+        if pattern is None:
+            # An optional plural "s" is allowed unless the term ends in one
+            # (so "les" never matches "less").
+            plural = "" if term.endswith("s") else "s?"
+            pattern = re.compile(
+                r"(?<![a-z0-9])" + re.escape(term) + plural + r"(?![a-z0-9])"
+            )
+            _BOUNDARY[term] = pattern
+        return pattern.search(text) is not None
+    return term in text
 
 
 def detect(instruction, paths=()):
-  """Guesses the discipline of a task from its instruction and files.
+    """Guesses the discipline of a task from its instruction and files.
 
   Args:
     instruction: The task instruction text.
@@ -137,15 +137,15 @@ def detect(instruction, paths=()):
   Returns:
     One of :data:`DISCIPLINES`, or "general" when nothing matches.
   """
-  text = " ".join((instruction,) + tuple(paths)).lower()
-  flat = text.replace("-", " ")
-  scores = {d: 0 for d in DISCIPLINES}
-  for discipline, signals in _SIGNALS:
-    scores[discipline] = sum(
-        weight for term, weight in signals if _matches(term, text, flat)
-    )
-  best = max(DISCIPLINES, key=lambda d: scores[d])
-  return best if scores[best] > 0 else "general"
+    text = " ".join((instruction,) + tuple(paths)).lower()
+    flat = text.replace("-", " ")
+    scores = {d: 0 for d in DISCIPLINES}
+    for discipline, signals in _SIGNALS:
+        scores[discipline] = sum(
+            weight for term, weight in signals if _matches(term, text, flat)
+        )
+    best = max(DISCIPLINES, key=lambda d: scores[d])
+    return best if scores[best] > 0 else "general"
 
 
 _PACKS = {
@@ -210,7 +210,7 @@ _PACKS = {
 
 
 def guidance_for(instruction, paths=()):
-  """Renders the discipline guidance fragment for the worker prompt.
+    """Renders the discipline guidance fragment for the worker prompt.
 
   Args:
     instruction: The task instruction text.
@@ -219,4 +219,4 @@ def guidance_for(instruction, paths=()):
   Returns:
     A short guidance string for the detected discipline, or "".
   """
-  return _PACKS.get(detect(instruction, paths), "")
+    return _PACKS.get(detect(instruction, paths), "")

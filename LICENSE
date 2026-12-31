@@ -13,11 +13,12 @@ transfers ownership of any kind.
 
 2. NO LICENSE BY VIEWING
 
-Making this repository viewable does not grant any license to it. No right
-is granted to clone, copy, fork, mirror, download (except as strictly
-required for the permitted purposes in Section 3), distribute, publish,
-sublicense, sell, rent, host, modify, adapt, translate, or create derivative
-works of the Software, in whole or in part.
+Apart from the platform rights GitHub's Terms of Service grant to users of
+public repositories (Section 3c), making this repository viewable grants no
+license to it. No right is granted to clone, copy, mirror, download (except
+as strictly required for the permitted purposes in Section 3), distribute,
+publish, sublicense, sell, rent, host, modify, adapt, translate, or create
+derivative works of the Software, in whole or in part.
 
 Any use of the Software outside the permitted purposes in Section 3 requires
 the prior written permission of the Owner, obtained through the contact
@@ -36,6 +37,12 @@ constitutes copyright infringement.
   b. Platform operations. GitHub and its systems may perform the routine
      storage, display, and continuous-integration operations of this
      repository.
+
+  c. Public-repository platform rights. Because the repository is public,
+     viewing and forking it within GitHub are governed by, and limited to,
+     GitHub's Terms of Service. Those platform rights do not extend outside
+     GitHub and do not include any right to use, run, or redistribute the
+     Software or any derivative of it.
 
 4. THIRD-PARTY CODE
 

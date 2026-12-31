@@ -8,7 +8,7 @@ trim_trailing_whitespace = true
 
 [*.py]
 indent_style = space
-indent_size = 2
+indent_size = 4
 
 [*.{yml,yaml,json,toml}]
 indent_style = space
