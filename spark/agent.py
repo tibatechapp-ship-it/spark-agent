@@ -15,17 +15,42 @@ fix rounds   4 minutes remain (``WRAP_UP_SEC``), at most 2 rounds
 
 A step only starts if at least ``MIN_STEP_SEC`` seconds remain before its
 wrap-up, so the harness never starts a turn it cannot finish. The orient
-stage is programmatic (no model): one file inventory plus discipline
-detection feed the planner's and worker's prompts.
+stage is programmatic (no model): a file inventory plus discipline
+detection feed the planner's and worker's prompts, and a relevance
+ranking (:mod:`spark.retrieval`) highlights the files most likely to
+matter when the project is large.
+
+Every stage degrades instead of raising, so :func:`solve` always returns
+a summary for the grader: a failed planner leaves the worker the
+instruction and the file list; a failed worker keeps its last recorded
+``session.final_message`` and still gets verified and repaired; a
+conversation that no longer fits the context window returns the best
+answer so far; and a model client that cannot be built yields a
+best-effort summary of the files in the container. The worker can pin
+engineering values it takes from the project files in an evidence ledger
+(:mod:`spark.ledger`) through the ``record_fact`` tool; the verifier
+sees the recorded values with their sources, and disagreements between
+records are flagged for it to check.
 """
 
 import asyncio
+import inspect
 import json
 import os
 
 import taskbridge
 
-from . import context, discovery, disciplines, llm, mcp, prompts, verify
+from . import (
+    context,
+    discovery,
+    disciplines,
+    ledger,
+    llm,
+    mcp,
+    prompts,
+    retrieval,
+    verify,
+)
 
 WRAP_UP_SEC = 240  # a fix round wraps up this long before the time limit
 MIN_STEP_SEC = 120  # a step needs this much room before its wrap-up
@@ -38,12 +63,14 @@ CHECK_SHARE = float(os.environ.get("SPARK_CHECK_SHARE", "0.25"))
 MAX_FIX_ROUNDS = int(os.environ.get("SPARK_MAX_FIX_ROUNDS", "2"))
 
 
-def _tool(name, description, **params):
+def _tool(name, description, *, required=None, **params):
   """Builds an OpenAI function-tool definition.
 
   Args:
     name: Tool function name.
     description: Human-readable tool description.
+    required: Parameter names the model must send (defaults to all of
+      them).
     **params: Parameter names mapped to JSON Schema type strings.
 
   Returns:
@@ -57,7 +84,7 @@ def _tool(name, description, **params):
           "parameters": {
               "type": "object",
               "properties": {k: {"type": v} for k, v in params.items()},
-              "required": list(params),
+              "required": list(required) if required else list(params),
           },
       },
   }
@@ -77,15 +104,70 @@ TOOLS = [
         path="string",
         content="string",
     ),
+    _tool(
+        "record_fact",
+        "Record a key engineering value you took from a project file, so"
+        " your numbers can be traced and checked. Use it for every number"
+        " your deliverables rely on: the value, the source file path,"
+        " where in the file it is (page, sheet, cell, revision), and its"
+        " unit; optionally a short key naming the quantity, such as"
+        " feeder_load_kw.",
+        value="string",
+        source="string",
+        detail="string",
+        unit="string",
+        quantity="string",
+        required=("value", "source"),
+    ),
 ]
 READ_ONLY = TOOLS[:2]
 
 
-async def run_tool(session, fn, mcp_map=None):
+async def _safe_log(session, text):
+  """Logs `text`, ignoring transport failures so no stage is lost."""
+  try:
+    await session.log(text)
+  except Exception:  # pylint: disable=broad-exception-caught
+    pass
+
+
+def _ranked_files(index, queries, k=12):
+  """Ranks indexed files against `queries`, fusing cues when supported.
+
+  Args:
+    index: A ``retrieval.ProjectIndex`` already loaded with file text.
+    queries: Retrieval cues (task instruction, plan text, ...).
+    k: Maximum number of files returned.
+
+  Returns:
+    Up to `k` file paths, best first; empty when ranking fails. Tolerates
+    hits returned as ``(score, path)`` or ``(path, score)``.
+  """
+  queries = [q for q in queries if q and q.strip()]
+  if not queries:
+    return []
+  try:
+    if hasattr(index, "search_many"):
+      hits = index.search_many(queries, k=k)
+    else:
+      hits = index.search(" ".join(queries), k=k)
+  except Exception:  # pylint: disable=broad-exception-caught
+    return []
+  out = []
+  for hit in hits or []:
+    parts = hit if isinstance(hit, (tuple, list)) else (None, hit)
+    path = next((p for p in reversed(parts) if isinstance(p, str)), None)
+    if path and path not in out:
+      out.append(path)
+  return out
+
+
+async def run_tool(session, fn, mcp_map=None, ledger=None):
   """Executes one tool call in the task container and returns its output.
 
   Rewrites ``fn["arguments"]`` as canonical JSON (or ``"{}"`` if invalid) so
-  the conversation history stays valid for strict endpoints. Any tool
+  the conversation history stays valid for strict endpoints. A
+  ``record_fact`` call appends to `ledger` when one is active. Any tool
   failure is returned as an error string for the model, never raised.
 
   Args:
@@ -93,6 +175,8 @@ async def run_tool(session, fn, mcp_map=None):
     fn: Function-call dict with ``name`` and ``arguments``.
     mcp_map: Optional mapping of exposed MCP tool name to ``(server,
       tool_dict)``.
+    ledger: Optional :class:`spark.ledger.FactLedger` that receives
+      ``record_fact`` calls.
 
   Returns:
     The clipped tool output or an error string.
@@ -122,22 +206,44 @@ async def run_tool(session, fn, mcp_map=None):
           f"wrote {await session.write_file(args['path'], args['content'])}"
           f" bytes to {args['path']}"
       )
+    if name == "record_fact":
+      if ledger is None:
+        return "error: no fact ledger is active in this step"
+      kwargs = {
+          "detail": str(args.get("detail") or ""),
+          "unit": str(args["unit"]) if args.get("unit") else None,
+      }
+      # `quantity` is an optional ledger extension: pass it only when the
+      # active ledger implementation understands it.
+      if args.get("quantity"):
+        params = inspect.signature(ledger.add).parameters
+        if "quantity" in params:
+          kwargs["quantity"] = str(args["quantity"])
+      item = ledger.add(str(args["value"]), str(args["source"]), **kwargs)
+      note = f"recorded: {item.value}"
+      if item.unit:
+        note += f" {item.unit}"
+      note += f" from {item.source_path}"
+      return f"{note} ({item.detail})" if item.detail else note
     if mcp_map and name in mcp_map:
       server, _ = mcp_map[name]
       return context.clip(await mcp.call(session, server, name, args))
     return f"error: there is no tool named {name}"
   # ValueError also covers content with an unpaired surrogate.
-  except (taskbridge.TaskError, KeyError, ValueError) as exc:
+  except (taskbridge.TaskError, KeyError, ValueError, TypeError) as exc:
     return f"error: {type(exc).__name__}: {exc}"
 
 
-async def run_role(session, client, ctx, tools, until, final=False):
+async def run_role(session, client, ctx, tools, until, final=False,
+                   mcp_map=None, ledger=None):
   """Runs the tool-calling loop on `ctx` until the model answers.
 
   Prompts the model to wrap up once fewer than `until` seconds remain on
   the task clock; a wrap-up call gets at most :data:`WRAP_UP_SEC`. When
   `final` is True, records every non-empty response in
-  ``session.final_message``.
+  ``session.final_message``. When the context window overflows and
+  nothing can be shortened anymore, returns the best answer so far
+  instead of raising.
 
   Args:
     session: Active ``taskbridge.Session``.
@@ -146,11 +252,16 @@ async def run_role(session, client, ctx, tools, until, final=False):
     tools: OpenAI tool definitions for this role.
     until: Remaining-seconds threshold at which this step wraps up.
     final: Whether responses update ``session.final_message``.
+    mcp_map: Optional mapping of exposed MCP tool name to ``(server,
+      tool_dict)``; passed through to :func:`run_tool`.
+    ledger: Optional :class:`spark.ledger.FactLedger` that receives
+      ``record_fact`` calls; passed through to :func:`run_tool`.
 
   Returns:
-    The role's final text response (possibly empty).
+    The role's final text response (possibly empty; a best-effort answer
+    rather than an error when the context cannot be shortened).
   """
-  nudges, head = 0, ""
+  nudges, head, best = 0, "", ""
   while True:
     left = session.time_left()  # None when the task has no time limit
     wrap_up = left is not None and left < until
@@ -174,13 +285,15 @@ async def run_role(session, client, ctx, tools, until, final=False):
       )
     except asyncio.TimeoutError:
       if wrap_up:
-        return head
+        return best or head
       continue
     except llm.ContextFullError:
       if ctx.shorten():
         continue
-      raise
+      return best or head  # nothing left to shorten: answer so far
     text = head + reply.text
+    if text:
+      best = text
     if final and text:
       session.final_message = text
     turn = reply.turn
@@ -205,18 +318,50 @@ async def run_role(session, client, ctx, tools, until, final=False):
     ctx.add(turn)
     for call in turn["tool_calls"]:
       fn = call["function"]
-      await session.log(f"{fn['name']} {fn['arguments'][:200]}")
-      content = await run_tool(session, fn)
+      await _safe_log(
+          session, f"{fn['name']} {str(fn['arguments'] or '')[:200]}"
+      )
+      content = await run_tool(session, fn, mcp_map, ledger)
       ctx.add_tool(call["id"], content)
     if left is not None:
       ctx.messages[-1]["content"] += (
-          f"\n[{int((session.time_left() - until) // 60)} minutes left for"
-          " this step]"
+          f"\n[{int(max(0.0, session.time_left() - until) // 60)} minutes"
+          " left for this step]"
       )
+
+
+async def _best_effort(session, reason):
+  """Builds a fallback summary when no stage produced an answer.
+
+  Args:
+    session: Active ``taskbridge.Session``.
+    reason: Short human-readable cause of the fallback.
+
+  Returns:
+    A summary naming `reason` and listing the files currently in the work
+    directory, so the grader can find deliverables written before the
+    failure.
+  """
+  try:
+    paths = await discovery.inventory(session)
+  except Exception:  # pylint: disable=broad-exception-caught
+    paths = []
+  listing = "\n".join(f"- {p}" for p in paths[:50]) or "- (no files found)"
+  return (
+      f"The run was interrupted before a final summary was written"
+      f" ({reason}). Any deliverables written so far are in the task"
+      f" container; the files now present are:\n{listing}"
+  )
 
 
 async def solve(session):
   """Runs the SPARK pipeline for one task session.
+
+  Every stage degrades instead of raising, so the grader always gets a
+  final message: a planner failure proceeds without a plan, a worker
+  failure keeps its last recorded summary and still runs the programmatic
+  checks (and fix rounds), and a model client that cannot be built
+  returns a best-effort listing of the container's files.
 
   Args:
     session: Active ``taskbridge.Session``.
@@ -224,12 +369,25 @@ async def solve(session):
   Returns:
     The final summary message for the grader.
   """
-  client = llm.make_client()
+  client = None
+  try:
+    client = llm.make_client()
+  except Exception as exc:  # pylint: disable=broad-exception-caught
+    await _safe_log(
+        session, f"model: unavailable ({type(exc).__name__}: {exc})"
+    )
 
   async def report(model, input_tokens, output_tokens, cached):
     await session.usage(model, input_tokens, output_tokens, cached)
 
-  client.on_usage = report
+  async def note_error(text):
+    await _safe_log(session, text)
+
+  if client is not None:
+    client.on_usage = report
+    client.on_error = note_error  # transport problems reach the run log
+    client.time_left = session.time_left  # retry sleeps stop at the deadline
+
   total = session.time_left()
 
   def until(share):
@@ -248,9 +406,11 @@ async def solve(session):
     paths = await discovery.inventory(session)
   except Exception as exc:  # pylint: disable=broad-exception-caught
     paths = []
-    await session.log(f"orient: inventory failed ({type(exc).__name__})")
+    await _safe_log(session, f"orient: inventory failed ({type(exc).__name__})")
   discipline = disciplines.detect(task, paths)
-  await session.log(f"orient: {len(paths)} files, discipline {discipline}")
+  await _safe_log(
+      session, f"orient: {len(paths)} files, discipline {discipline}"
+  )
   files_note = (
       "\n\n## Project files\n" + "\n".join(paths[:80])
       if paths
@@ -264,48 +424,132 @@ async def solve(session):
       selected = mcp.select(pairs, task)
       extra_tools = mcp.to_openai_tools(selected)
       mcp_map = {t["name"]: (server, t) for server, t in selected}
-      await session.log(f"mcp: {len(pairs)} tools, {len(selected)} exposed")
+      await _safe_log(
+          session, f"mcp: {len(pairs)} tools, {len(selected)} exposed"
+      )
     except Exception as exc:  # pylint: disable=broad-exception-caught
-      await session.log(f"mcp: unavailable ({type(exc).__name__}: {exc})")
+      await _safe_log(
+          session, f"mcp: unavailable ({type(exc).__name__}: {exc})"
+      )
 
-  # Plan.
-  plan_ctx = context.Context(
-      prompts.PLANNER.format(workdir=session.workdir),
-      task + files_note,
-  )
-  plan = await run_role(session, client, plan_ctx, READ_ONLY,
-                        until(1 - PLAN_SHARE))
-  await session.log(f"plan: {plan[:1000]}")
+  # The evidence ledger receives the worker's record_fact calls.
+  lg = None
+  try:
+    lg = ledger.FactLedger()
+  except Exception as exc:  # pylint: disable=broad-exception-caught
+    await _safe_log(session, f"ledger: unavailable ({type(exc).__name__})")
 
-  # Work.
+  # Plan (a failed planner degrades to planless work).
+  plan = ""
+  if client is not None:
+    try:
+      plan_ctx = context.Context(
+          prompts.PLANNER.format(workdir=session.workdir),
+          task + files_note,
+      )
+      plan = await run_role(session, client, plan_ctx, READ_ONLY,
+                            until(1 - PLAN_SHARE))
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+      plan = ""
+      await _safe_log(session, f"plan: failed ({type(exc).__name__}: {exc})")
+  await _safe_log(session, f"plan: {plan[:1000] or '(none)'}")
+
+  # Rank the project files for the worker when the project is large.
+  relevant = []
+  try:
+    text_paths = [
+        p for p in paths
+        if p.lower().endswith(tuple(discovery.TEXT_EXT))
+    ]
+    if len(paths) > 15 and text_paths:
+      index = retrieval.ProjectIndex()
+      for p in text_paths[:40]:
+        index.add_doc(p, await discovery.preview(session, p, limit=1500))
+      relevant = _ranked_files(index, [task, plan[:1500]], k=12)
+  except Exception as exc:  # pylint: disable=broad-exception-caught
+    relevant = []
+    await _safe_log(session, f"retrieval: skipped ({type(exc).__name__})")
+
+  # Work (a failed worker keeps its last summary; verification still runs).
   guidance = disciplines.guidance_for(task, paths)
+  work_prompt = task
+  if guidance:
+    work_prompt += "\n\n## Discipline guidance\n" + guidance
+  if relevant:
+    work_prompt += "\n\n## Files most relevant to this task\n" + "\n".join(
+        relevant
+    )
+  work_prompt += files_note
+  if plan:
+    work_prompt += "\n\n## Plan\n" + plan
+  summary = ""
   work_ctx = context.Context(
-      prompts.WORKER.format(workdir=session.workdir),
-      task
-      + ("\n\n## Discipline guidance\n" + guidance if guidance else "")
-      + files_note
-      + "\n\n## Plan\n"
-      + plan,
+      prompts.WORKER.format(workdir=session.workdir), work_prompt
   )
-  summary = await run_role(session, client, work_ctx, TOOLS + extra_tools,
-                           until(CHECK_SHARE), final=True)
+  if client is not None:
+    try:
+      summary = await run_role(
+          session, client, work_ctx, TOOLS + extra_tools,
+          until(CHECK_SHARE), final=True, mcp_map=mcp_map, ledger=lg,
+      )
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+      await _safe_log(
+          session,
+          f"work: failed after partial work ({type(exc).__name__}: {exc})",
+      )
+  if lg is not None and lg.all():
+    line = f"ledger: {len(lg.all())} facts recorded"
+    try:
+      conflicts = lg.conflicts()
+    except Exception:  # pylint: disable=broad-exception-caught
+      conflicts = []
+    if conflicts:
+      line += f", {len(conflicts)} disagreements"
+    await _safe_log(session, line)
+    if callable(getattr(lg, "to_dict", None)):
+      try:
+        await _safe_log(
+            session, "ledger: " + json.dumps(lg.to_dict())[:2000]
+        )
+      except Exception:  # pylint: disable=broad-exception-caught
+        pass
 
   # Verify and fix.
   for _ in range(MAX_FIX_ROUNDS):
     try:
-      if not time_for(until(CHECK_SHARE / 2)):
+      if client is None or not time_for(until(CHECK_SHARE / 2)):
         break
       review = (
-          f"## Task\n{task}\n\n## Plan\n{plan}\n\n## The engineer's"
-          f" summary\n{summary}"
+          f"## Task\n{task}\n\n## Plan\n{plan or '(no plan)'}\n\n"
+          f"## The engineer's summary\n"
+          f"{summary or session.final_message or '(none)'}"
       )
+      if lg is not None:
+        rendered = lg.render()
+        if rendered:
+          review += "\n\n## Recorded engineering values\n" + rendered
+        try:
+          lines = [
+              f"- {a.value} vs {b.value} {a.unit or ''}"
+              f" ({a.source_path} {a.detail or ''})".rstrip()
+              for a, b in lg.conflicts()
+          ]
+        except Exception:  # pylint: disable=broad-exception-caught
+          lines = []
+        if lines:
+          review += (
+              "\n\nRecorded values disagree, check the sources:\n"
+              + "\n".join(lines)
+          )
       verdict_ctx = context.Context(
           prompts.VERIFIER.format(workdir=session.workdir), review
       )
       verdict = await run_role(session, client, verdict_ctx, READ_ONLY,
                                until(CHECK_SHARE / 2))
-      await session.log(f"verifier: {verdict[:1000]}")
-      problems = await verify.verify_deliverables(session, plan, summary)
+      await _safe_log(session, f"verifier: {verdict[:1000]}")
+      problems = await verify.verify_deliverables(
+          session, plan, summary or session.final_message
+      )
       # PASS alone in any letter case (emphasis marks and spaces aside),
       # or an empty reply, names no gaps.
       gaps = []
@@ -325,10 +569,16 @@ async def solve(session):
       })
       summary = (
           await run_role(session, client, work_ctx, TOOLS + extra_tools,
-                         WRAP_UP_SEC, final=True)
+                         WRAP_UP_SEC, final=True, mcp_map=mcp_map, ledger=lg)
           or summary
       )
     except Exception as exc:  # pylint: disable=broad-exception-caught
-      await session.log(f"verify: skipped ({type(exc).__name__}: {exc})")
+      await _safe_log(session, f"verify: skipped ({type(exc).__name__}: {exc})")
       break
-  return summary or session.final_message
+  if summary or session.final_message:
+    return summary or session.final_message
+  reason = (
+      "the model could not be reached" if client is None
+      else "no stage produced a summary"
+  )
+  return await _best_effort(session, reason)
