@@ -22,6 +22,7 @@ reliably across 6-hour tasks:
 
 import asyncio
 import inspect
+import json
 import os
 import re
 
@@ -90,6 +91,22 @@ class ContextFullError(Exception):
 
 class EmptyReplyError(RuntimeError):
   """The model answered with no choices or an incomplete stream."""
+
+
+_SECRET_RX = re.compile(
+    r"(?:Bearer\s+[A-Za-z0-9._\-+/=]{8,}"
+    r"|ghp_[A-Za-z0-9]{10,}"
+    r"|github_pat_[A-Za-z0-9_]{10,}"
+    r"|AIza[A-Za-z0-9_\-]{15,}"
+    r"|sk-[A-Za-z0-9_\-]{15,}"
+    r"|api[_-]?key[\"']?\s*[:=]\s*[\"']?[A-Za-z0-9._\-]{8,})",
+    re.I,
+)
+
+
+def _redact_secrets(text):
+  """Redacts credential-like substrings before writing logs."""
+  return _SECRET_RX.sub("[REDACTED]", str(text or ""))
 
 
 class StreamCutError(RuntimeError):
@@ -210,7 +227,7 @@ class ModelClient:
     self._drop_stream_options = False
     base_url = os.environ.get("OPENAI_BASE_URL") or os.environ.get("MODEL_BASE_URL")
     api_key = os.environ.get("OPENAI_API_KEY") or os.environ.get("MODEL_API_KEY") or None
-    kwargs = {"max_retries": 0, "timeout": 1800}
+    kwargs = {"max_retries": 0, "timeout": 900}
     if base_url:
       kwargs["base_url"] = base_url
     if api_key:
@@ -219,7 +236,7 @@ class ModelClient:
 
   async def _note(self, text):
     if self.on_error:
-      result = self.on_error(text)
+      result = self.on_error(_redact_secrets(text))
       if inspect.isawaitable(result):
         await result
 
@@ -265,7 +282,11 @@ class ModelClient:
     if "max_completion_tokens" in lower and not self._use_max_tokens_field:
       self._use_max_tokens_field = True
       return True
-    if "reasoning_effort" in lower and UNSUPPORTED.search(err_text):
+    if "reasoning_effort" in lower and (
+        UNSUPPORTED.search(err_text)
+        or "invalid value" in lower
+        or "must be one of" in lower
+    ):
       if self.effort == "xhigh":
         self.effort = "high"
         return True
@@ -293,8 +314,17 @@ class ModelClient:
       _collect_stream_chunk(chunk, state)
     if state["finish_reason"] is None and not state["calls"] and not state["text"]:
       raise EmptyReplyError("the model returned an empty stream")
-    if state["finish_reason"] is None and not state["calls"]:
-      raise StreamCutError("stream ended without a finish_reason")
+    if state["finish_reason"] is None:
+      if not state["calls"]:
+        raise StreamCutError("stream ended without a finish_reason")
+      for call in state["calls"].values():
+        raw_args = (call.get("function") or {}).get("arguments") or "{}"
+        try:
+          json.loads(raw_args)
+        except ValueError as exc:
+          raise StreamCutError(
+              "stream ended mid tool-call JSON arguments"
+          ) from exc
     text = "".join(state["text"])
     tool_calls = [state["calls"][k] for k in sorted(state["calls"])]
     turn = {"role": "assistant", "content": text}

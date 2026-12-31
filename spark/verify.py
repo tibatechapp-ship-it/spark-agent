@@ -48,6 +48,9 @@ PDF_MAGIC = b"%PDF"
 # protocol's own write path tops out at 10 MB per call, and graders only
 # list larger files by name and size).
 MAX_DELIVERABLE_BYTES = 95 * 1024 * 1024
+MAX_ZIP_ENTRIES = 5000
+MAX_ZIP_UNCOMPRESSED_BYTES = 256 * 1024 * 1024
+MAX_ZIP_RATIO = 100
 
 _PATH_RE = re.compile(
     r"[\w./-]+\.(?:md|txt|csv|json|ya?ml|py|xlsx?|docx?|pptx?|pdf|ifc|dxf"
@@ -130,12 +133,17 @@ async def _stat(session, paths):
   quoted = " ".join(_shq(p) for p in paths)
   result = await session.exec(
       f"for f in {quoted}; do if [ -f \"$f\" ]; then"
-      " if [ -s \"$f\" ]; then echo \"size $f $(wc -c < \"$f\")\";"
+      " if [ -s \"$f\" ]; then printf 'size\\t%s\\t%s\\n' \"$(wc -c < \"$f\")\" \"$f\";"
       " else echo \"empty: $f\"; fi;"
       " else echo \"missing: $f\"; fi; done"
   )
   for line in result.get("output", "").splitlines():
     line = line.strip()
+    if line.startswith("size\t"):
+      tparts = line.split("\t", 2)
+      if len(tparts) == 3 and tparts[1].isdigit():
+        status[tparts[2]] = ("ok", int(tparts[1]))
+      continue
     parts = line.split(" ")
     if len(parts) == 3 and parts[0] == "size" and parts[2].isdigit():
       status[parts[1]] = ("ok", int(parts[2]))
@@ -233,16 +241,32 @@ async def _check_format(session, path):
     else:
       try:
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
-          names = zf.namelist()
+          infos = zf.infolist()
           if ext == ".zip":
-            if not names:
+            if not infos:
               problems.append(f"format: {path} is an empty zip archive")
+            elif len(infos) > MAX_ZIP_ENTRIES:
+              problems.append(
+                  f"format: {path} has too many zip entries ({len(infos)})"
+              )
             else:
-              bad = zf.testzip()
-              if bad is not None:
+              total_uncomp = sum(i.file_size for i in infos)
+              suspicious = any(
+                  i.file_size > 10 * 1024 * 1024
+                  and i.file_size > max(1, i.compress_size) * MAX_ZIP_RATIO
+                  for i in infos
+              )
+              if total_uncomp > MAX_ZIP_UNCOMPRESSED_BYTES or suspicious:
                 problems.append(
-                    f"format: {path} has corrupt zip entry {bad}"
+                    f"format: {path} skipped in-memory CRC (uncompressed size"
+                    f" {total_uncomp} bytes exceeds safety cap)"
                 )
+              else:
+                bad = zf.testzip()
+                if bad is not None:
+                  problems.append(
+                      f"format: {path} has corrupt zip entry {bad}"
+                  )
       except Exception as exc:  # pylint: disable=broad-exception-caught
         problems.append(
             f"format: {path} is not a valid zip archive"
@@ -251,6 +275,8 @@ async def _check_format(session, path):
   elif ext in PDF_FORMATS:
     if not data.startswith(PDF_MAGIC):
       problems.append(f"format: {path} is not a PDF (wrong magic bytes)")
+    elif len(data) > 1024 and b"%%EOF" not in data[-2048:]:
+      problems.append(f"format: {path} appears truncated (missing %%EOF trailer)")
   else:  # a text deliverable
     if data.startswith(ZIP_MAGIC) or data.startswith(PDF_MAGIC):
       problems.append(f"format: {path} is a text deliverable but holds"
@@ -275,6 +301,9 @@ async def _check_format(session, path):
         list(csv.reader(io.StringIO(text)))
       except Exception as exc:  # pylint: disable=broad-exception-caught
         problems.append(f"format: {path} is not valid CSV ({exc})")
+    elif ext == ".ifc":
+      if "ISO-10303-21" not in text[:512]:
+        problems.append(f"format: {path} is missing ISO-10303-21 IFC header")
   return problems
 
 
@@ -349,6 +378,13 @@ def hard_gate_problems(constraint_ledger):
     out.append(
         f"constraint G=0 FAILED [{item.cid}]: {item.description}{ev}"
     )
+  unknown_fn = getattr(constraint_ledger, "unknown_hard", None)
+  if callable(unknown_fn):
+    for item in unknown_fn():
+      out.append(
+          f"constraint UNVERIFIED [{item.cid}]: {item.description}"
+          " (mark pass or fail with evidence before finalizing)"
+      )
   return out
 
 

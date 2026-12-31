@@ -149,13 +149,19 @@ def pipe_headloss(D, L, Q, rho, mu, eps):
   else:
     f = 0.25 / (math.log10(eps / (3.7 * D) + 5.74 / Re ** 0.9)) ** 2
     regime = "turbulent"
-  return {
+  result = {
       "v": v,
       "Re": Re,
       "f": f,
       "h_f": f * (L / D) * v * v / (2.0 * G),
       "regime": regime,
   }
+  if 2300.0 <= Re <= 4000.0:
+    result["warning"] = (
+        "transitional Reynolds number (2300-4000); Swamee-Jain friction "
+        "factor carries higher uncertainty"
+    )
+  return result
 
 
 TOOLS = {

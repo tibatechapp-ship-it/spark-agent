@@ -81,11 +81,18 @@ async def _get_client(session, server_name, url=None):
     client = taskbridge.MCPClient(session, url, timeout_sec=_TIMEOUT_SEC)
     store[server_name] = client
   if not getattr(client, "_spark_init_done", False):
-    client._spark_init_done = True  # pylint: disable=protected-access
     try:
       await client.initialize()
-    except Exception:  # pylint: disable=broad-exception-caught
-      pass
+      client._spark_init_done = True  # pylint: disable=protected-access
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+      log = getattr(session, "log", None)
+      if log:
+        try:
+          await log(
+              f"mcp: init {server_name} failed ({type(exc).__name__})"
+          )
+        except Exception:  # pylint: disable=broad-exception-caught
+          pass
   return client
 
 
@@ -235,7 +242,13 @@ def _parameters(tool):
   else:
     schema.pop("required", None)
   if len(json.dumps(schema, default=str)) > _MAX_SCHEMA:
-    schema = {"type": "object", "properties": {}}
+    compact_props = {
+        k: ({"type": v.get("type", "string")} if isinstance(v, dict) else {})
+        for k, v in schema.get("properties", {}).items()
+    }
+    schema = {"type": "object", "properties": compact_props}
+    if len(json.dumps(schema, default=str)) > _MAX_SCHEMA:
+      schema = {"type": "object", "properties": {}}
   return schema
 
 
@@ -254,6 +267,7 @@ def to_openai_tools(tools, session=None):
     if not isinstance(original, str) or not original:
       continue
     server_name = str(server) if server else "mcp"
+    tool = dict(tool)  # never mutate caller's catalog dict in place
     if tool.get("_spark_original") and tool.get("name") in state["alias"]:
       mangled = tool.get("name")
       used.add(mangled)

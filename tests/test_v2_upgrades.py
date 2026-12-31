@@ -414,5 +414,114 @@ class TestVerifyAndAgent(unittest.IsolatedAsyncioTestCase):
     self.assertNotIn("d1", discovery._PROBE_CACHE)
 
 
+
+class TestAuditAndSecurityFixes(unittest.IsolatedAsyncioTestCase):
+  async def test_mcp_find_tool_does_not_crash(self):
+    catalog = [
+        ("cad", {
+            "name": "get_beam_section",
+            "description": "Retrieve steel W-beam section properties",
+            "inputSchema": {"type": "object", "properties": {"size": {"type": "string"}}},
+        }),
+    ]
+    out = await agent.run_tool(
+        FakeSession(),
+        {"name": "mcp_find", "arguments": json.dumps({"query": "beam section"})},
+        mcp_catalog=catalog,
+    )
+    parsed = json.loads(out)
+    self.assertIsInstance(parsed, list)
+    self.assertEqual(parsed[0]["server"], "cad")
+    self.assertEqual(parsed[0]["name"], "get_beam_section")
+
+  def test_units_milli_vs_mega_and_common_units(self):
+    from spark import units
+    self.assertAlmostEqual(units.to_si(1.0, "mN")[0], 1e-3)
+    self.assertAlmostEqual(units.to_si(1.0, "MN")[0], 1e6)
+    self.assertAlmostEqual(units.to_si(1.0, "mPa")[0], 1e-3)
+    self.assertAlmostEqual(units.to_si(1.0, "MPa")[0], 1e6)
+    self.assertAlmostEqual(units.to_si(1.0, "mW")[0], 1e-3)
+    self.assertAlmostEqual(units.to_si(1.0, "MW")[0], 1e6)
+    self.assertAlmostEqual(units.to_si(10.0, "KN/M")[0], 10000.0)
+    for u in ("psi", "ksi", "kip", "kWh", "kVA", "bar", "Hz", "hp", "gpm"):
+      val, _ = units.to_si(1.0, u)
+      self.assertGreater(val, 0.0)
+
+  def test_empty_verdict_is_not_pass(self):
+    self.assertFalse(agent._is_pass(""))
+    self.assertFalse(agent._is_pass("   \n\t  "))
+
+  def test_unknown_hard_constraint_flagged(self):
+    clg = ledger.ConstraintLedger()
+    clg.record("C1", "Seismic drift <= 0.02", kind="hard", status="unknown")
+    probs = verify.hard_gate_problems(clg)
+    self.assertEqual(len(probs), 1)
+    self.assertIn("UNVERIFIED", probs[0])
+
+  async def test_edit_file_blocks_relative_traversal(self):
+    s = FakeSession(workdir="/app/project")
+    out = await agent.run_tool(
+        s,
+        {"name": "edit_file", "arguments": json.dumps({
+            "path": "../../etc/passwd", "old_text": "a", "new_text": "b",
+        })},
+    )
+    self.assertIn("escapes workdir", out)
+
+  async def test_verify_stat_handles_spaces_and_zip_guard(self):
+    s = FakeSession(workdir="/app")
+    p_with_space = "/app/Structural Report.pdf"
+    orig_exec = s.exec
+    async def fake_exec(cmd, timeout_sec=120):
+      return {"exit_code": 0, "output": f"size\t2048\t{p_with_space}\n"}
+    s.exec = fake_exec
+    st = await verify._stat(s, [p_with_space])
+    self.assertEqual(st[p_with_space], ("ok", 2048))
+    s.exec = orig_exec
+    # Bad IFC missing ISO-10303-21 header
+    s.files["/app/bad.ifc"] = b"NOT AN IFC FILE"
+    probs = await verify.audit_formats(s, ["/app/bad.ifc"])
+    self.assertTrue(any("ISO-10303-21" in p for p in probs))
+
+  async def test_zip_bomb_cap_and_pdf_eof_check(self):
+    import io
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+      # 12 MB of zeros compresses tiny but triggers ratio guard (>100x, >10MB)
+      zf.writestr("zeros.bin", b"\x00" * (12 * 1024 * 1024))
+    s = FakeSession(workdir="/app")
+    s.files["/app/bomb.zip"] = buf.getvalue()
+    probs = await verify.audit_formats(s, ["/app/bomb.zip"])
+    self.assertTrue(any("safety cap" in p for p in probs))
+    # Truncated PDF > 1024 bytes without %%EOF
+    s.files["/app/trunc.pdf"] = b"%PDF-1.4\n" + (b"0" * 1500)
+    pprobs = await verify.audit_formats(s, ["/app/trunc.pdf"])
+    self.assertTrue(any("%%EOF" in p for p in pprobs))
+
+  def test_discovery_safe_qpath_prefixes_dash(self):
+    self.assertEqual(discovery._safe_qpath("-output.pdf"), "./-output.pdf")
+    self.assertEqual(discovery._safe_qpath("-my report.pdf"), "'./-my report.pdf'")
+
+  def test_llm_redact_secrets(self):
+    red = llm._redact_secrets("Authorization: Bearer abcdef1234567890 api_key=secretvalue123")
+    self.assertNotIn("abcdef1234567890", red)
+    self.assertNotIn("secretvalue123", red)
+    self.assertIn("[REDACTED]", red)
+
+  def test_mcp_no_mutation_and_compact_schema(self):
+    raw_tool = {"name": "get_duct", "description": "desc"}
+    mcp.to_openai_tools([("mep", raw_tool)], session=FakeSession(task_id="nomut"))
+    self.assertEqual(raw_tool["name"], "get_duct")
+    big_props = {f"p_{i}": {"type": "number", "description": "x" * 200} for i in range(60)}
+    compacted = mcp._parameters({"inputSchema": {"type": "object", "properties": big_props}})
+    self.assertEqual(len(compacted["properties"]), 60)
+
+  def test_pipe_headloss_transitional_warning(self):
+    from spark import engineering
+    out = engineering.pipe_headloss(D=0.05, L=10.0, Q=1.18e-4, rho=1000.0, mu=1e-3, eps=4.5e-5)
+    self.assertIn("warning", out)
+    self.assertIn("transitional", out["warning"])
+
+
 if __name__ == "__main__":
   unittest.main(verbosity=2)
