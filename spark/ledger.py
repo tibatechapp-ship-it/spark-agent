@@ -73,7 +73,10 @@ def _items_differ(a, b):
             return _values_differ(a.value, b.value)
         if not units.dim_ok(da, db):
             return True
-        return not math.isclose(va, vb, rel_tol=1e-9, abs_tol=1e-12)
+        # 0.01% relative tolerance avoids false conflicts from routine
+        # engineering unit rounding (e.g. 10 m vs 32.8084 ft) while catching
+        # real discrepancies (e.g. 10 m vs 10.01 m).
+        return not math.isclose(va, vb, rel_tol=1e-4, abs_tol=1e-9)
     return _values_differ(a.value, b.value)
 
 

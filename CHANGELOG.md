@@ -20,6 +20,26 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.7] — 2026-12-31
+
+### Fixed
+- Relaxed unit-normalized numeric tolerance in `spark/ledger.py` (`_items_differ`)
+  from `rel_tol=1e-9` to `rel_tol=1e-4` (`abs_tol=1e-9`) so routine engineering
+  rounding (e.g. `10 m` vs `32.8084 ft`) does not trigger false conflict alerts,
+  while genuine discrepancies (e.g. `10 m` vs `10.01 m`) are still caught.
+- Annotated the cleanup `except Exception: pass` handler in `spark/verify.py:490`
+  with `# nosec B110` for consistency with the other cleanup/forensic handlers.
+
+### Added
+- Added Arabic alef/tatweel normalization, Unicode-safe short-term word
+  boundaries, and high-precision Arabic engineering keywords across all four
+  disciplines in `spark/disciplines.py`.
+- Wired `spark.agentx.resilience.CircuitBreaker` into per-session MCP dispatch
+  in `spark/mcp.py` (`call_by_name`) to fail fast after 3 consecutive
+  operational faults and probe recovery after 2 cooldown ticks.
+- Documented optional `SPARK_TRACE_PATH` and `SPARK_AGENTX_CHANNEL_KEY` in
+  `scripts/local.env.example` and listed `agentx` in `spark/__init__.py`.
+
 ## [0.3.6] — 2026-12-31
 
 ### Fixed

@@ -20,6 +20,7 @@ Package layout (one owner per module; public signatures are contracts):
 - ``engverify``  independent mathematical checks for engineering solvers
 - ``units``      unit conversion and dimensional helpers
 - ``vision``     PDF drawing rendering and multimodal image attachment
+- ``agentx``     determinism, circuit breaker, secure channel, language, trace
 """
 
-__version__ = "0.3.6"
+__version__ = "0.3.7"

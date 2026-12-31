@@ -16,6 +16,8 @@ import re
 
 import taskbridge
 
+from .agentx.resilience import CircuitBreaker
+
 _TIMEOUT_SEC = 120
 _MAX_DESC = 900
 _MAX_SCHEMA = 6000
@@ -45,7 +47,12 @@ def _session_key(session):
 def _state(session=None):
     key = "__global__" if session is None else _session_key(session)
     return _SESSIONS.setdefault(
-        key, {"clients": {}, "alias": {}, "mangled": set()}
+        key, {
+            "clients": {},
+            "alias": {},
+            "mangled": set(),
+            "breaker": CircuitBreaker(failure_threshold=3, cooldown_solves=2),
+        }
     )
 
 
@@ -331,13 +338,23 @@ def _result_text(result):
 
 async def call_by_name(session, server_name, tool_name, arguments):
     """Calls an MCP tool directly using its original server and tool name."""
+    circuit = str(server_name)
+    breaker = _state(session)["breaker"]
+    if not breaker.allow(circuit):
+        breaker.tick()
+        return (
+            f"error: MCP server {server_name!r} temporarily skipped"
+            " (circuit open after repeated failures)"
+        )
     try:
-        client = await _get_client(session, str(server_name))
+        client = await _get_client(session, circuit)
         if client is None:
             return f"error: no MCP server named {server_name!r} is available"
         result = await client.call_tool(str(tool_name), arguments or {})
+        breaker.record_success(circuit)
         return _result_text(result)
     except Exception as exc:  # pylint: disable=broad-exception-caught
+        breaker.record_failure(circuit, f"{type(exc).__name__}: {exc}")
         return f"error: MCP tool {server_name}.{tool_name} failed: {type(exc).__name__}: {exc}"
 
 

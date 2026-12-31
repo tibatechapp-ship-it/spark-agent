@@ -326,3 +326,23 @@ def test_mangle_always_respects_64_char_limit_for_long_server():
     name = mcp._mangle("a" * 70, "some_very_long_tool_name_" * 2, set(), state)
     assert len(name) <= 64
     assert "__" in name
+
+
+def test_call_by_name_circuit_breaker_opens_and_recovers():
+    session = FakeSession("mcp-cb-1", call_error=True)
+    # 3 consecutive transport/execution failures trip the breaker OPEN.
+    for _ in range(3):
+        out = run(mcp.call_by_name(session, "apps", "search_mail", {}))
+        assert out.startswith("error: MCP tool")
+    calls_before = len(session.requests)
+    # Next 2 calls fail fast during cooldown without touching the server.
+    for _ in range(2):
+        out = run(mcp.call_by_name(session, "apps", "search_mail", {}))
+        assert "circuit open" in out
+    assert len(session.requests) == calls_before
+    # After cooldown ticks, breaker enters HALF_OPEN and probes recovery.
+    session._call_error = False
+    out = run(mcp.call_by_name(session, "apps", "search_mail", {"query": "ok"}))
+    assert out == 'called search_mail with {"query": "ok"}'
+    assert mcp._state(session)["breaker"].state("apps") == "closed"
+    mcp.cleanup_session(session)
