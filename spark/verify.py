@@ -268,20 +268,71 @@ async def _check_format(session, path):
   return problems
 
 
-async def verify_deliverables(session, plan, summary):
+async def _missing_anywhere(session, paths, cap=20):
+  """Filters paths whose file name exists nowhere under the workdir.
+
+  A deliverable the instruction names may sit at a slightly different
+  path than the promise resolved to, so an instruction-named path counts
+  as present when a file with the same name exists anywhere in the
+  project; only names found nowhere are reported.
+
+  Args:
+    session: Active ``taskbridge.Session``.
+    paths: Candidate paths (strings).
+    cap: Maximum file names to search for in one pass.
+
+  Returns:
+    The subset of `paths` whose base name no project file carries. A
+    failed search returns an empty list (no false alarms).
+  """
+  names = []
+  for p in paths:
+    base = os.path.basename(str(p).rstrip("/"))
+    if base and base not in names:
+      names.append(base)
+  if not names:
+    return []
+  pattern = " ".join(
+      f"-name {_shq(n)}" for n in names[:cap]
+  )
+  try:
+    result = await session.exec(
+        f"find . -type f \\( {pattern} \\) -print 2>/dev/null | head -n 50"
+    )
+  except taskbridge.Cancelled:
+    raise
+  except Exception:  # pylint: disable=broad-exception-caught
+    return []
+  found = {
+      os.path.basename(line.strip().lstrip("./"))
+      for line in result.get("output", "").splitlines()
+      if line.strip()
+  }
+  return [
+      p for p in paths
+      if os.path.basename(str(p).rstrip("/")) not in found
+  ]
+
+
+async def verify_deliverables(session, plan, summary, instruction=""):
   """Runs every programmatic check on the deliverables.
 
   Extracts the paths the plan and summary promised, checks each for
   presence, non-emptiness, and size sanity, counts how many promised
   deliverables exist, and validates each present file's format by magic
-  bytes (zip/pdf) or stdlib parsing (csv/json; never yaml). An empty
-  result always means positive evidence: every promised path was listed
-  and every listed file was read back and matched its format.
+  bytes (zip/pdf) or stdlib parsing (csv/json; never yaml). Paths named
+  only in the task `instruction` are additionally searched by file name
+  across the whole project, so a deliverable written at a wrong location
+  is caught without false alarms on input files that live in subfolders.
+  An empty result always means positive evidence: every promised path was
+  listed and every listed file was read back and matched its format.
 
   Args:
     session: Active ``taskbridge.Session``.
     plan: The planner's output text.
     summary: The worker's final summary text.
+    instruction: The task instruction text (the authoritative source of
+      the required deliverable paths).
 
   Returns:
     A list of problem strings; empty means every promised deliverable was
@@ -289,8 +340,11 @@ async def verify_deliverables(session, plan, summary):
     thrown (a cancellation still propagates).
   """
   try:
+    workdir = getattr(session, "workdir", "") or ""
     text = "\n".join(part for part in (plan, summary) if isinstance(part, str))
-    paths = extract_paths(text, getattr(session, "workdir", "") or "")
+    paths = extract_paths(text, workdir)
+    if not paths and isinstance(instruction, str):
+      paths = extract_paths(instruction, workdir)
     if not paths:
       return ["note: no deliverable path recognized in the plan or summary;"
               " check the task's requested files exist"]
@@ -316,6 +370,20 @@ async def verify_deliverables(session, plan, summary):
     for path in paths:
       if status.get(path, ("unknown",))[0] == "ok":
         problems += await _check_format(session, path)
+    # Deliverables the instruction names that no promised path covers and
+    # no project file carries anywhere: the highest-value miss to catch.
+    if isinstance(instruction, str) and instruction:
+      promised = set(paths)
+      extra = [
+          p for p in extract_paths(instruction, workdir)
+          if p not in promised
+      ]
+      if extra:
+        for missing in await _missing_anywhere(session, extra):
+          problems.append(
+              f"the task names a deliverable not found anywhere in the"
+              f" project: {missing}"
+          )
     return problems
   except taskbridge.Cancelled:
     raise

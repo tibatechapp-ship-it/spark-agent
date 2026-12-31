@@ -266,6 +266,32 @@ async def test_fix_rounds_bounded(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_worker_without_closing_text_gets_state_summary(
+    tmp_path, monkeypatch
+):
+  # A worker that only emits tool calls (no closing text) and then fails
+  # must not lose its final message: the run state (files written, solves)
+  # becomes the summary the grader reads.
+  session = FakeSession(
+      "Write report.md with the load.", workdir=str(tmp_path)
+  )
+  model = FakeModel([
+      reply("PLAN: 1. write report.md"),
+      reply(calls=[
+          tool_call("c1", "write_file", path="report.md", content="done")
+      ]),
+      RuntimeError("worker model failed"),  # no closing text ever
+      reply("PASS"),
+  ])
+  monkeypatch.setattr(llm_mod, "make_client", lambda: model)
+
+  summary = await solve(session)
+
+  assert "ended before the engineer wrote a closing summary" in summary
+  assert "Deliverables written: report.md" in summary
+  assert session.final_message == summary
+
+
 async def test_worker_failure_keeps_final_message_and_verifies(
     tmp_path, monkeypatch
 ):

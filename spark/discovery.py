@@ -21,6 +21,13 @@ TEXT_EXT = {
 }
 SKIP_DIRS = {"node_modules", ".git", "__pycache__"}
 
+# Extensions text_extract can pull readable text from with the tools the
+# container offers (PDF and Office carry most PLE engineering content).
+EXTRACT_EXT = (
+    ".pdf", ".docx", ".doc", ".xlsx", ".xlsm", ".xls", ".pptx", ".eml",
+    ".ifc", ".dxf",
+)
+
 # find -printf format: size <TAB> path. Busybox find lacks -printf, so a
 # plain listing is the fallback when the sized listing comes back empty.
 _PRINT_FORMAT = "-printf '%s\\t%p\\n'"

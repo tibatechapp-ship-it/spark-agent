@@ -37,10 +37,15 @@ import openai
 
 MODEL = os.environ.get("MODEL_NAME", "")
 # Highest reasoning effort per model family: max for Claude, GLM, GPT-6 and
-# DeepSeek-V4; high for the others (Gemini refuses max). Overridable.
+# DeepSeek-V4; xhigh for the Gemini models whose gateway tops out there
+# (Neon, Hydrogen, Helium — sending their default "high" instead would
+# silently downgrade them); high for the rest. Overridable.
 MAX_EFFORT_MODELS = ("claude", "glm", "gpt-6", "deepseek-v4")
+XHIGH_EFFORT_MODELS = ("neon", "hydrogen", "helium")
 EFFORT = os.environ.get("SPARK_REASONING_EFFORT") or (
-    "max" if any(m in MODEL.lower() for m in MAX_EFFORT_MODELS) else "high"
+    "max" if any(m in MODEL.lower() for m in MAX_EFFORT_MODELS)
+    else "xhigh" if any(m in MODEL.lower() for m in XHIGH_EFFORT_MODELS)
+    else "high"
 )
 MAX_OUTPUT_TOKENS = int(os.environ.get("SPARK_MAX_OUTPUT_TOKENS", "32000"))
 # Streaming keeps bytes flowing through the egress proxy; disable with

@@ -197,3 +197,61 @@ async def test_verify_lets_cancellation_through(tmp_path):
     await verify_deliverables(
         CancelledExec(workdir=tmp_path), "Plan: report.md", "report.md"
     )
+
+
+# ---------------------------------------------------------------------------
+# Instruction-named deliverables (the authoritative path source).
+# ---------------------------------------------------------------------------
+
+
+async def test_instruction_path_missing_everywhere_is_reported(tmp_path):
+  # The plan promises one file (written), but the instruction also asks
+  # for table.xlsx, which nobody wrote and no project file carries → the
+  # gap is reported by name.
+  (tmp_path / "report.md").write_text("done\n")
+  session = FakeSession(workdir=str(tmp_path))
+  problems = await verify_deliverables(
+      session, "1. write report.md", "Wrote report.md.",
+      instruction="Write report.md and attach table.xlsx with the loads.",
+  )
+  assert any("not found anywhere" in p and "table.xlsx" in p
+             for p in problems)
+  assert not any("report.md" in p for p in problems)
+
+
+async def test_instruction_fallback_when_plan_names_nothing(tmp_path):
+  # Planner failed and the worker wrote nothing: the instruction is the
+  # only path source, and its missing deliverable is still caught.
+  session = FakeSession(workdir=str(tmp_path))
+  problems = await verify_deliverables(
+      session, "", "",
+      instruction="Write a file named report.docx with the summary.",
+  )
+  assert any("missing" in p and "report.docx" in p for p in problems)
+
+
+async def test_instruction_path_in_subfolder_is_not_a_gap(tmp_path):
+  # The instruction references an input file that lives in a subfolder at
+  # a different resolved path; a file with that name exists → no gap.
+  (tmp_path / "correspondence").mkdir()
+  (tmp_path / "correspondence" / "memo.docx").write_bytes(b"PK\x03\x04rest")
+  session = FakeSession(workdir=str(tmp_path))
+  (tmp_path / "summary.md").write_text("ok\n")  # promised and written
+  session = FakeSession(workdir=str(tmp_path))
+  problems = await verify_deliverables(
+      session, "1. write summary.md", "Wrote summary.md.",
+      instruction="Review memo.docx and write summary.md.",
+  )
+  assert problems == []  # memo.docx lives in a subfolder: no false alarm
+
+
+async def test_instruction_only_gaps_skip_promised_paths(tmp_path):
+  # A path both promised and instruction-named is handled by the exact
+  # presence check, never double-reported by the anywhere search.
+  (tmp_path / "report.md").write_text("done\n")
+  session = FakeSession(workdir=str(tmp_path))
+  problems = await verify_deliverables(
+      session, "1. write report.md", "Wrote report.md.",
+      instruction="Write report.md.",
+  )
+  assert problems == []

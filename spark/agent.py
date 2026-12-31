@@ -672,17 +672,32 @@ async def solve(session):
   await _safe_log(session, f"plan: {plan[:1000] or '(none)'}")
 
   # Rank the project files for the worker when the project is large.
+  # Indexing covers extractable types too (PDF, Office, IFC): most PLE
+  # projects carry their engineering content in those, not in plain text.
   relevant = []
   try:
-    text_paths = [
+    indexable = tuple(discovery.TEXT_EXT) + tuple(discovery.EXTRACT_EXT)
+    candidates = [
         p for p in paths
-        if p.lower().endswith(tuple(discovery.TEXT_EXT))
+        if p.lower().endswith(indexable)
     ]
-    if len(paths) > 15 and text_paths:
+    if len(paths) > 15 and candidates:
       index = retrieval.ProjectIndex()
-      for p in text_paths[:40]:
-        index.add_doc(p, await discovery.preview(session, p, limit=1500))
+      for p in candidates[:40]:
+        try:
+          if p.lower().endswith(tuple(discovery.TEXT_EXT)):
+            text = await discovery.preview(session, p, limit=1500)
+          else:
+            text = await discovery.text_extract(session, p, limit=1500)
+        except Exception:  # pylint: disable=broad-exception-caught
+          text = ""
+        if text and not text.startswith("["):
+          index.add_doc(p, text)
       relevant = _ranked_files(index, [task, plan[:1500]], k=12)
+      if relevant:
+        await _safe_log(
+            session, f"retrieval: ranked {len(relevant)} relevant files"
+        )
   except Exception as exc:  # pylint: disable=broad-exception-caught
     relevant = []
     await _safe_log(session, f"retrieval: skipped ({type(exc).__name__})")
@@ -697,6 +712,13 @@ async def solve(session):
         relevant
     )
   work_prompt += files_note
+  if mcp_map:
+    work_prompt += (
+        "\n\n## Task tools\nThis task provides MCP tools"
+        f" ({len(mcp_map)} exposed, named like server__tool) for its"
+        " documents, spreadsheets, email, or CAD files. Prefer them over"
+        " raw bash for the file types they cover."
+    )
   if plan:
     work_prompt += "\n\n## Plan\n" + plan
   summary = ""
@@ -771,7 +793,7 @@ async def solve(session):
                                until(CHECK_SHARE / 2))
       await _safe_log(session, f"verifier: {verdict[:1000]}")
       problems = await verify.verify_deliverables(
-          session, plan, summary or session.final_message
+          session, plan, summary or session.final_message, instruction=task
       )
       # PASS alone in any letter case (emphasis marks and spaces aside),
       # or an empty reply, names no gaps.
@@ -805,12 +827,17 @@ async def solve(session):
       break
   # The evidence footer names the deliverables written and the verified
   # computations, so the rubric judge reading final_message sees them.
+  # A worker that wrapped up mid-tool-call (no closing text) still gets a
+  # real summary: the run state says what was produced.
   footer = _evidence_footer(state)
-  if footer and (summary or session.final_message):
-    summary = (summary or session.final_message) + footer
+  base = summary or session.final_message
+  if not base and state and (state["files"] or state["solves"]):
+    base = ("The run ended before the engineer wrote a closing summary;"
+            " the work produced the following.")
+  if base:
+    summary = base + footer if footer else base
     session.final_message = summary
-  if summary or session.final_message:
-    return summary or session.final_message
+    return summary
   reason = (
       "the model could not be reached" if client is None
       else "no stage produced a summary"

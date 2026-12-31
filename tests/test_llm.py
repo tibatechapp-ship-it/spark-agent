@@ -451,3 +451,28 @@ async def test_stream_preserves_unknown_delta_fields(monkeypatch):
   client, _ = _stream_client(monkeypatch, [_Stream(chunks)])
   reply = await client.chat([{"role": "user", "content": "hi"}])
   assert reply.turn["signature"] == "sig-abc"
+
+
+def test_effort_defaults_per_model_family(monkeypatch):
+  # The gateway's own defaults: max for Claude/GLM, xhigh for the Gemini
+  # models that top out there (sending "high" would silently downgrade
+  # them), high for the rest.
+  monkeypatch.setenv("MODEL_NAME", "claude-opus-5-5")
+  import importlib
+  importlib.reload(llm)
+  assert llm.EFFORT == "max"
+  monkeypatch.setenv("MODEL_NAME", "gemini-4-neon")
+  importlib.reload(llm)
+  assert llm.EFFORT == "xhigh"
+  monkeypatch.setenv("MODEL_NAME", "gemini-helium")
+  importlib.reload(llm)
+  assert llm.EFFORT == "xhigh"
+  monkeypatch.setenv("MODEL_NAME", "gemini-3.8-flash")
+  importlib.reload(llm)
+  assert llm.EFFORT == "high"
+  monkeypatch.setenv("MODEL_NAME", "qwen3-coder-480b")
+  importlib.reload(llm)
+  assert llm.EFFORT == "high"
+  # restore the module state for the rest of the suite
+  monkeypatch.setenv("MODEL_NAME", "fake-model")
+  importlib.reload(llm)
