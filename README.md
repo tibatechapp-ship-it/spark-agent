@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/tibatechapp-ship-it/spark-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/tibatechapp-ship-it/spark-agent/actions/workflows/ci.yml)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![License: Proprietary](https://img.shields.io/badge/license-proprietary-red)](LICENSE)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![Benchmark](https://img.shields.io/badge/benchmark-PLE--Bench-009FDB)](https://ple-bench.com)
 
 </div>
@@ -98,6 +98,8 @@ Environment variables (all optional):
 | `SPARK_MAX_FIX_ROUNDS` | `2` | verifier → worker fix rounds |
 | `SPARK_MAX_OUTPUT_TOKENS` | `32000` | per-call output cap |
 | `SPARK_REASONING_EFFORT` | model-specific | override the reasoning level |
+| `SPARK_STREAM` | `1` | stream model responses (`0` for endpoints without streaming) |
+| `SPARK_DEBUG` | off | `1` logs full tracebacks at every degradation point |
 
 The model endpoint comes from the evaluator at runtime (`MODEL_NAME`,
 `OPENAI_BASE_URL`, `OPENAI_API_KEY`) — the harness itself contains no keys
@@ -131,6 +133,7 @@ and makes no network calls beyond the model endpoint it is given.
 - [INSTALL.md](INSTALL.md) — local install, run, and offline smoke
 - [CONTRIBUTING.md](CONTRIBUTING.md) — development setup and conventions
 - [OPERATIONS.md](OPERATIONS.md) — running the dev set and submitting
+- [ROADMAP.md](ROADMAP.md) — development plan: objectives, workstreams, milestones, risks
 - [CHANGELOG.md](CHANGELOG.md)
 - [SECURITY.md](SECURITY.md)
 - Protocol reference: [`docs/protocol.md`](https://github.com/google-research/ple/blob/main/docs/protocol.md) in the competition repository
@@ -142,7 +145,8 @@ and makes no network calls beyond the model endpoint it is given.
 
 ## License
 
-Proprietary — all rights reserved. Cloning, copying, distribution, or
-derivative work is not permitted without the owner's written permission;
-see [LICENSE](LICENSE). The vendored `taskbridge.py` is the exception: it
-remains under Apache 2.0 per [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Apache License 2.0 — an open-source license is required by the
+[competition's submission requirements](https://www.kaggle.com/competitions/physical-engineerings-last-exam/overview/submission-requirements)
+(the pinned commit must carry an Apache-2.0 or MIT `LICENSE`). The
+vendored `taskbridge.py` also remains under Apache 2.0 per
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

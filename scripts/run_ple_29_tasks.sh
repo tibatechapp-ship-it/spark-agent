@@ -20,7 +20,7 @@ set -euo pipefail
 WORK_DIR="${PLE_WORK_DIR:-$HOME/ple-workspace}"
 PLE_REPO_URL="https://github.com/google-research/ple.git"
 HARNESS_REPO_URL="https://github.com/tibatechapp-ship-it/spark-agent.git"
-HARNESS_BRANCH="${HARNESS_BRANCH:-feat/spark-v2-ple-ready}"
+HARNESS_BRANCH="${HARNESS_BRANCH:-main}"
 PLE_DIR="$WORK_DIR/ple"
 HARNESS_DIR="$WORK_DIR/spark-agent"
 ENV_FILE="${PLE_ENV_FILE:-$PLE_DIR/local.env}"

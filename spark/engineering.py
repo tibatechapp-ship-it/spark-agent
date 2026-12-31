@@ -8,7 +8,7 @@ these through the ``solve_engineering`` tool, and every result is checked
 by an independent method in :mod:`spark.engverify` before it is labeled
 ``verified``.
 
-Golden values for all eight tools (hand-checked) live in
+Golden values for all thirteen tools (hand-checked) live in
 ``tests/test_engineering.py``.
 """
 
@@ -16,7 +16,7 @@ import math
 
 
 class EngineeringError(ValueError):
-  """Raised for physically invalid inputs (non-positive, out of range)."""
+    """Raised for physically invalid inputs (non-positive, out of range)."""
 
 
 G = 9.81  # standard gravity, m/s^2
@@ -37,10 +37,11 @@ AMP = (0, 0, 0, 1)
 RHO = (-3, 1, 0, 0)
 MU = (-1, 1, -1, 0)
 RES_PER_LEN = (1, 1, -3, -2)
+AREA = (2, 0, 0, 0)
 
 
 def _pos(**kw):
-  """Validates that every named argument is positive and finite.
+    """Validates that every named argument is positive and finite.
 
   Args:
     **kw: Parameter names mapped to values.
@@ -48,220 +49,285 @@ def _pos(**kw):
   Raises:
     EngineeringError: Naming the first offending parameter.
   """
-  for k, v in kw.items():
-    if not (v > 0) or math.isnan(v) or math.isinf(v):
-      raise EngineeringError(
-          "parameter %s must be positive finite, got %r" % (k, v)
-      )
+    for k, v in kw.items():
+        if not (v > 0) or math.isnan(v) or math.isinf(v):
+            raise EngineeringError(
+                "parameter %s must be positive finite, got %r" % (k, v)
+            )
 
 
 def beam_udl(w, L, E, I):
-  """Simply supported beam under a uniformly distributed load."""
-  _pos(w=w, L=L, E=E, I=I)
-  R = w * L / 2.0
-  return {
-      "R_A": R,
-      "R_B": R,
-      "M_max": w * L ** 2 / 8.0,
-      "delta_max": 5.0 * w * L ** 4 / (384.0 * E * I),
-  }
+    """Simply supported beam under a uniformly distributed load."""
+    _pos(w=w, L=L, E=E, I=I)
+    R = w * L / 2.0
+    return {
+        "R_A": R,
+        "R_B": R,
+        "M_max": w * L ** 2 / 8.0,
+        "delta_max": 5.0 * w * L ** 4 / (384.0 * E * I),
+    }
 
 
 def column_buckling(E, I, L, K):
-  """Euler critical load of an elastic column with effective length K·L."""
-  _pos(E=E, I=I, L=L, K=K)
-  Le = K * L
-  return {"P_cr": math.pi ** 2 * E * I / Le ** 2, "L_eff": Le}
+    """Euler critical load of an elastic column with effective length K·L."""
+    _pos(E=E, I=I, L=L, K=K)
+    Le = K * L
+    return {"P_cr": math.pi ** 2 * E * I / Le ** 2, "L_eff": Le}
 
 
 def manning_channel(b, y, n, S):
-  """Uniform flow in a rectangular channel by Manning's equation."""
-  _pos(b=b, y=y, n=n, S=S)
-  A = b * y
-  P = b + 2.0 * y
-  Rh = A / P
-  Q = A * Rh ** (2.0 / 3.0) * math.sqrt(S) / n
-  v = Q / A
-  return {"Q": Q, "v": v, "R_h": Rh, "Fr": v / math.sqrt(G * y)}
+    """Uniform flow in a rectangular channel by Manning's equation."""
+    _pos(b=b, y=y, n=n, S=S)
+    A = b * y
+    P = b + 2.0 * y
+    Rh = A / P
+    Q = A * Rh ** (2.0 / 3.0) * math.sqrt(S) / n
+    v = Q / A
+    return {"Q": Q, "v": v, "R_h": Rh, "Fr": v / math.sqrt(G * y)}
 
 
 def concrete_takeoff(L, W, t, waste):
-  """Concrete quantities for a slab: volumes and a 1:2:4 nominal mix."""
-  _pos(L=L, W=W, t=t)
-  if not (0.0 <= waste < 1.0):
-    raise EngineeringError("waste fraction must be in [0,1)")
-  Vwet = L * W * t * (1.0 + waste)
-  Vdry = 1.54 * Vwet
-  cv = Vdry / 7.0
-  ckg = cv * 1440.0
-  return {
-      "V_wet": Vwet,
-      "V_dry": Vdry,
-      "cement_m3": cv,
-      "sand_m3": 2.0 * Vdry / 7.0,
-      "aggregate_m3": 4.0 * Vdry / 7.0,
-      "cement_kg": ckg,
-      "cement_bags_50kg": float(math.ceil(ckg / 50.0)),
-  }
+    """Concrete quantities for a slab: volumes and a 1:2:4 nominal mix."""
+    _pos(L=L, W=W, t=t)
+    if not (0.0 <= waste < 1.0):
+        raise EngineeringError("waste fraction must be in [0,1)")
+    Vwet = L * W * t * (1.0 + waste)
+    Vdry = 1.54 * Vwet
+    cv = Vdry / 7.0
+    ckg = cv * 1440.0
+    return {
+        "V_wet": Vwet,
+        "V_dry": Vdry,
+        "cement_m3": cv,
+        "sand_m3": 2.0 * Vdry / 7.0,
+        "aggregate_m3": 4.0 * Vdry / 7.0,
+        "cement_kg": ckg,
+        "cement_bags_50kg": float(math.ceil(ckg / 50.0)),
+    }
 
 
 def three_phase_power(V_LL, I, pf):
-  """Balanced three-phase apparent/active/reactive power."""
-  _pos(V_LL=V_LL, I=I)
-  if not (0.0 < pf <= 1.0):
-    raise EngineeringError("pf must be in (0,1]")
-  S = math.sqrt(3.0) * V_LL * I
-  return {"P": S * pf, "Q": S * math.sin(math.acos(pf)), "S": S}
+    """Balanced three-phase apparent/active/reactive power."""
+    _pos(V_LL=V_LL, I=I)
+    if not (0.0 < pf <= 1.0):
+        raise EngineeringError("pf must be in (0,1]")
+    S = math.sqrt(3.0) * V_LL * I
+    return {"P": S * pf, "Q": S * math.sin(math.acos(pf)), "S": S}
 
 
 def voltage_drop(V_LL, I, pf, L, R_p, X_p):
-  """Three-phase voltage drop over a feeder with per-length impedances."""
-  _pos(V_LL=V_LL, I=I, L=L)
-  if not (0.0 < pf <= 1.0):
-    raise EngineeringError("pf must be in (0,1]")
-  if R_p < 0 or X_p < 0:
-    raise EngineeringError("R_p/X_p must be >= 0")
-  Zr, Zi = R_p * L, X_p * L
-  dV = math.sqrt(3.0) * I * (Zr * pf + Zi * math.sqrt(1.0 - pf * pf))
-  return {"dV": dV, "drop_frac": dV / V_LL}
+    """Three-phase voltage drop over a feeder with per-length impedances."""
+    _pos(V_LL=V_LL, I=I, L=L)
+    if not (0.0 < pf <= 1.0):
+        raise EngineeringError("pf must be in (0,1]")
+    if R_p < 0 or X_p < 0:
+        raise EngineeringError("R_p/X_p must be >= 0")
+    Zr, Zi = R_p * L, X_p * L
+    dV = math.sqrt(3.0) * I * (Zr * pf + Zi * math.sqrt(1.0 - pf * pf))
+    return {"dV": dV, "drop_frac": dV / V_LL}
 
 
 def pump_power(Q, H, rho, eta):
-  """Hydraulic and shaft power of a pump moving an incompressible fluid."""
-  _pos(Q=Q, H=H, rho=rho)
-  if not (0.0 < eta <= 1.0):
-    raise EngineeringError("eta must be in (0,1]")
-  Ph = rho * G * Q * H
-  return {"P_hydraulic": Ph, "P_shaft": Ph / eta}
+    """Hydraulic and shaft power of a pump moving an incompressible fluid."""
+    _pos(Q=Q, H=H, rho=rho)
+    if not (0.0 < eta <= 1.0):
+        raise EngineeringError("eta must be in (0,1]")
+    Ph = rho * G * Q * H
+    return {"P_hydraulic": Ph, "P_shaft": Ph / eta}
 
 
 def pipe_headloss(D, L, Q, rho, mu, eps):
-  """Darcy friction head loss in a full circular pipe."""
-  _pos(D=D, L=L, Q=Q, rho=rho, mu=mu)
-  if eps < 0:
-    raise EngineeringError("eps must be >= 0")
-  A = math.pi * D * D / 4.0
-  v = Q / A
-  Re = rho * v * D / mu
-  if Re < 2300.0:
-    f = 64.0 / Re
-    regime = "laminar"
-  else:
-    f = 0.25 / (math.log10(eps / (3.7 * D) + 5.74 / Re ** 0.9)) ** 2
-    regime = "turbulent"
-  result = {
-      "v": v,
-      "Re": Re,
-      "f": f,
-      "h_f": f * (L / D) * v * v / (2.0 * G),
-      "regime": regime,
-  }
-  if 2300.0 <= Re <= 4000.0:
-    result["warning"] = (
-        "transitional Reynolds number (2300-4000); Swamee-Jain friction "
-        "factor carries higher uncertainty"
-    )
-  return result
+    """Darcy friction head loss in a full circular pipe."""
+    _pos(D=D, L=L, Q=Q, rho=rho, mu=mu)
+    if eps < 0:
+        raise EngineeringError("eps must be >= 0")
+    A = math.pi * D * D / 4.0
+    v = Q / A
+    Re = rho * v * D / mu
+    if Re < 2300.0:
+        f = 64.0 / Re
+        regime = "laminar"
+    else:
+        f = 0.25 / (math.log10(eps / (3.7 * D) + 5.74 / Re ** 0.9)) ** 2
+        regime = "turbulent"
+    result = {
+        "v": v,
+        "Re": Re,
+        "f": f,
+        "h_f": f * (L / D) * v * v / (2.0 * G),
+        "regime": regime,
+    }
+    if 2300.0 <= Re <= 4000.0:
+        result["warning"] = (
+            "transitional Reynolds number (2300-4000); Swamee-Jain friction "
+            "factor carries higher uncertainty"
+        )
+    return result
 
 
 
 
 def lmtd_heat_exchanger(m_dot, cp, T_h_in, T_h_out, T_c_in, T_c_out, U,
                         counterflow=1.0):
-  """Heat exchanger sizing using LMTD and energy balance Q = m_dot*cp*dT."""
-  _pos(m_dot=m_dot, cp=cp, U=U)
-  dT_h = T_h_in - T_h_out
-  if dT_h <= 0 or (T_c_out - T_c_in) <= 0:
-    raise EngineeringError("hot fluid must cool and cold fluid must heat")
-  if float(counterflow) >= 0.5:
-    dt1, dt2 = T_h_in - T_c_out, T_h_out - T_c_in
-  else:
-    dt1, dt2 = T_h_in - T_c_in, T_h_out - T_c_out
-  if dt1 <= 0 or dt2 <= 0:
-    raise EngineeringError("temperature cross detected: terminal dT must be > 0")
-  if abs(dt1 - dt2) < 1e-9:
-    lmtd = dt1
-  else:
-    lmtd = (dt1 - dt2) / math.log(dt1 / dt2)
-  Q = m_dot * cp * dT_h
-  UA = Q / lmtd
-  return {"Q": Q, "LMTD": lmtd, "UA": UA, "A_req": UA / U}
+    """Heat exchanger sizing using LMTD and energy balance Q = m_dot*cp*dT."""
+    _pos(m_dot=m_dot, cp=cp, U=U)
+    dT_h = T_h_in - T_h_out
+    if dT_h <= 0 or (T_c_out - T_c_in) <= 0:
+        raise EngineeringError("hot fluid must cool and cold fluid must heat")
+    if float(counterflow) >= 0.5:
+        dt1, dt2 = T_h_in - T_c_out, T_h_out - T_c_in
+    else:
+        dt1, dt2 = T_h_in - T_c_in, T_h_out - T_c_out
+    if dt1 <= 0 or dt2 <= 0:
+        raise EngineeringError("temperature cross detected: terminal dT must be > 0")
+    if abs(dt1 - dt2) < 1e-9:
+        lmtd = dt1
+    else:
+        lmtd = (dt1 - dt2) / math.log(dt1 / dt2)
+    Q = m_dot * cp * dT_h
+    UA = Q / lmtd
+    return {"Q": Q, "LMTD": lmtd, "UA": UA, "A_req": UA / U}
 
 
 def duct_friction_loss(a, b, L, Q, rho, mu, eps):
-  """Rectangular HVAC duct loss via Huebscher D_e and Darcy-Weisbach."""
-  _pos(a=a, b=b, L=L, Q=Q, rho=rho, mu=mu)
-  if eps < 0:
-    raise EngineeringError("eps must be >= 0")
-  De = 1.30 * ((a * b) ** 0.625) / ((a + b) ** 0.25)
-  A = a * b
-  v = Q / A
-  Re = rho * v * De / mu
-  if Re < 2300.0:
-    f = 64.0 / Re
-    regime = "laminar"
-  else:
-    f = 0.25 / (math.log10(eps / (3.7 * De) + 5.74 / Re ** 0.9)) ** 2
-    regime = "turbulent"
-  dP = f * (L / De) * (rho * v * v / 2.0)
-  return {"D_eq": De, "v": v, "Re": Re, "f": f, "dP": dP, "regime": regime}
+    """Rectangular HVAC duct loss via Huebscher D_e and Darcy-Weisbach."""
+    _pos(a=a, b=b, L=L, Q=Q, rho=rho, mu=mu)
+    if eps < 0:
+        raise EngineeringError("eps must be >= 0")
+    De = 1.30 * ((a * b) ** 0.625) / ((a + b) ** 0.25)
+    A = a * b
+    v = Q / A
+    Re = rho * v * De / mu
+    if Re < 2300.0:
+        f = 64.0 / Re
+        regime = "laminar"
+    else:
+        f = 0.25 / (math.log10(eps / (3.7 * De) + 5.74 / Re ** 0.9)) ** 2
+        regime = "turbulent"
+    dP = f * (L / De) * (rho * v * v / 2.0)
+    return {"D_eq": De, "v": v, "Re": Re, "f": f, "dP": dP, "regime": regime}
 
 
 def steel_tension_lrfd(Ag, An, Fu, Fy, U, Tu):
-  """AISC 360-style LRFD steel tension capacity (yielding vs rupture)."""
-  _pos(Ag=Ag, An=An, Fu=Fu, Fy=Fy, U=U)
-  if Tu < 0:
-    raise EngineeringError("factored demand Tu must be >= 0")
-  phi_Ty = 0.90 * Fy * Ag
-  phi_Tr = 0.75 * Fu * (U * An)
-  cap = min(phi_Ty, phi_Tr)
-  mode = "yielding" if phi_Ty <= phi_Tr else "rupture"
-  return {
-      "phi_Pn_yield": phi_Ty,
-      "phi_Pn_rupture": phi_Tr,
-      "phi_Pn": cap,
-      "dc_ratio": Tu / cap,
-      "governing": mode,
-      "passes": Tu <= cap,
-  }
+    """AISC 360-style LRFD steel tension capacity (yielding vs rupture)."""
+    _pos(Ag=Ag, An=An, Fu=Fu, Fy=Fy, U=U)
+    if Tu < 0:
+        raise EngineeringError("factored demand Tu must be >= 0")
+    phi_Ty = 0.90 * Fy * Ag
+    phi_Tr = 0.75 * Fu * (U * An)
+    cap = min(phi_Ty, phi_Tr)
+    mode = "yielding" if phi_Ty <= phi_Tr else "rupture"
+    return {
+        "phi_Pn_yield": phi_Ty,
+        "phi_Pn_rupture": phi_Tr,
+        "phi_Pn": cap,
+        "dc_ratio": Tu / cap,
+        "governing": mode,
+        "passes": Tu <= cap,
+    }
 
 
 def aabb_clash_check(boxes, min_clearance=0.0):
-  """Checks pairwise 3D AABB clashes and clearance violations for MEP/BIM routing.
+    """Checks pairwise 3D AABB clashes and clearance violations for MEP/BIM routing.
 
   Each box is a dict ``{"name", "x0", "y0", "z0", "x1", "y1", "z1"}`` (in metres).
   """
-  clr = max(0.0, float(min_clearance))
-  norm = []
-  for b in boxes:
-    x0, x1 = sorted((float(b["x0"]), float(b["x1"])))
-    y0, y1 = sorted((float(b["y0"]), float(b["y1"])))
-    z0, z1 = sorted((float(b["z0"]), float(b["z1"])))
-    norm.append((str(b.get("name", "?")), x0, y0, z0, x1, y1, z1))
-  clashes = []
-  min_gap = float("inf")
-  for i in range(len(norm)):
-    n1, ax0, ay0, az0, ax1, ay1, az1 = norm[i]
-    for j in range(i + 1, len(norm)):
-      n2, bx0, by0, bz0, bx1, by1, bz1 = norm[j]
-      gx = max(bx0 - ax1, ax0 - bx1, 0.0)
-      gy = max(by0 - ay1, ay0 - by1, 0.0)
-      gz = max(bz0 - az1, az0 - bz1, 0.0)
-      gap = math.sqrt(gx * gx + gy * gy + gz * gz)
-      min_gap = min(min_gap, gap)
-      if gap <= 1e-9 or gap < clr:
-        clashes.append({
-            "a": n1, "b": n2,
-            "kind": "hard_clash" if gap <= 1e-9 else "clearance_violation",
-            "gap_m": round(gap, 4),
-        })
-  return {
-      "boxes_checked": len(norm),
-      "clash_count": len(clashes),
-      "min_gap_m": None if min_gap == float("inf") else round(min_gap, 4),
-      "clashes": clashes,
-      "ok": len(clashes) == 0,
-  }
+    clr = max(0.0, float(min_clearance))
+    norm = []
+    for b in boxes:
+        x0, x1 = sorted((float(b["x0"]), float(b["x1"])))
+        y0, y1 = sorted((float(b["y0"]), float(b["y1"])))
+        z0, z1 = sorted((float(b["z0"]), float(b["z1"])))
+        norm.append((str(b.get("name", "?")), x0, y0, z0, x1, y1, z1))
+    clashes = []
+    min_gap = float("inf")
+    for i in range(len(norm)):
+        n1, ax0, ay0, az0, ax1, ay1, az1 = norm[i]
+        for j in range(i + 1, len(norm)):
+            n2, bx0, by0, bz0, bx1, by1, bz1 = norm[j]
+            gx = max(bx0 - ax1, ax0 - bx1, 0.0)
+            gy = max(by0 - ay1, ay0 - by1, 0.0)
+            gz = max(bz0 - az1, az0 - bz1, 0.0)
+            gap = math.sqrt(gx * gx + gy * gy + gz * gz)
+            min_gap = min(min_gap, gap)
+            if gap <= 1e-9 or gap < clr:
+                clashes.append({
+                    "a": n1, "b": n2,
+                    "kind": "hard_clash" if gap <= 1e-9 else "clearance_violation",
+                    "gap_m": round(gap, 4),
+                })
+    return {
+        "boxes_checked": len(norm),
+        "clash_count": len(clashes),
+        "min_gap_m": None if min_gap == float("inf") else round(min_gap, 4),
+        "clashes": clashes,
+        "ok": len(clashes) == 0,
+    }
+
+
+def cantilever_udl(w, L, E, I):
+    """Cantilever (fixed-free) beam under a uniformly distributed load."""
+    _pos(w=w, L=L, E=E, I=I)
+    return {
+        "R_fixed": w * L,
+        "M_fixed": w * L ** 2 / 2.0,
+        "delta_free": w * L ** 4 / (8.0 * E * I),
+    }
+
+
+def beam_point(P, L, E, I, a):
+    """Simply supported beam with a point load at distance ``a`` from A."""
+    _pos(P=P, L=L, E=E, I=I, a=a)
+    if a >= L:
+        raise EngineeringError(
+            "load position a must be inside the span (a < L)"
+        )
+    b = L - a
+    return {
+        "R_A": P * b / L,
+        "R_B": P * a / L,
+        "M_max": P * a * b / L,
+        "delta_load": P * a ** 2 * b ** 2 / (3.0 * L * E * I),
+    }
+
+
+def hydrostatic_wall(rho, b, h):
+    """Hydrostatic force and centre of pressure on a vertical wall."""
+    _pos(rho=rho, b=b, h=h)
+    return {
+        "F_total": rho * G * b * h ** 2 / 2.0,
+        "y_cp": 2.0 * h / 3.0,
+        "M_base": rho * G * b * h ** 3 / 6.0,
+    }
+
+
+def orifice_flow(Cd, D, H):
+    """Sharp-edged orifice discharge under a constant head."""
+    _pos(Cd=Cd, D=D, H=H)
+    if Cd > 1.0:
+        raise EngineeringError("discharge coefficient Cd must be <= 1")
+    A = math.pi * D ** 2 / 4.0
+    v_ideal = math.sqrt(2.0 * G * H)
+    return {
+        "A": A,
+        "v_ideal": v_ideal,
+        "Q": Cd * A * v_ideal,
+        "v_jet": Cd * v_ideal,
+    }
+
+
+def feeder_losses(I, L, R_p, V_LL, pf):
+    """Three-phase feeder resistive losses and their delivered share."""
+    _pos(I=I, L=L, R_p=R_p, V_LL=V_LL)
+    if not (0.0 < pf <= 1.0):
+        raise EngineeringError("pf must be in (0,1]")
+    loss = 3.0 * I * I * (R_p * L)
+    delivered = math.sqrt(3.0) * V_LL * I * pf
+    return {
+        "P_loss": loss,
+        "P_delivered": delivered,
+        "loss_frac": loss / delivered,
+    }
 
 
 TOOLS = {
@@ -394,5 +460,74 @@ TOOLS = {
                      "Swamee-Jain (turbulent)", "h_f=f (L/D) v^2/(2g)"],
         "assumptions": ["circular full pipe", "Darcy friction factor",
                         "steady flow"],
+    },
+    "cantilever_udl": {
+        "discipline": "structural",
+        "fn": cantilever_udl,
+        "params": {"w": (0, 1, -2, 0), "L": LEN, "E": STRESS,
+                   "I": (4, 0, 0, 0)},
+        "example_units": {"w": "kN/m", "L": "m", "E": "GPa", "I": "m^4"},
+        "outputs": {"R_fixed": FORCE, "M_fixed": MOMENT,
+                    "delta_free": LEN},
+        "formulas": ["R=wL", "M_fixed=wL^2/2", "delta_free=wL^4/(8EI)"],
+        "assumptions": ["cantilever fixed at one end",
+                        "uniform load over the full span",
+                        "linear elastic, small deflection",
+                        "deflection reported at the free end"],
+    },
+    "beam_point": {
+        "discipline": "structural",
+        "fn": beam_point,
+        "params": {"P": FORCE, "L": LEN, "E": STRESS, "I": (4, 0, 0, 0),
+                   "a": LEN},
+        "example_units": {"P": "kN", "L": "m", "E": "GPa", "I": "m^4",
+                          "a": "m"},
+        "outputs": {"R_A": FORCE, "R_B": FORCE, "M_max": MOMENT,
+                    "delta_load": LEN},
+        "formulas": ["R_A=Pb/L", "R_B=Pa/L", "M_max=Pab/L",
+                     "delta_load=Pa^2b^2/(3LEI)"],
+        "assumptions": ["simply supported beam",
+                        "point load inside the span at distance a",
+                        "deflection reported under the load",
+                        "linear elastic, small deflection"],
+    },
+    "hydrostatic_wall": {
+        "discipline": "civil",
+        "fn": hydrostatic_wall,
+        "params": {"rho": RHO, "b": LEN, "h": LEN},
+        "example_units": {"rho": "kg/m^3", "b": "m", "h": "m"},
+        "outputs": {"F_total": FORCE, "y_cp": LEN, "M_base": MOMENT},
+        "formulas": ["F=rho g b h^2/2", "y_cp=2h/3 below the surface",
+                     "M_base=rho g b h^3/6"],
+        "assumptions": ["vertical rectangular wall",
+                        "fluid at rest on one side",
+                        "atmospheric pressure on both faces"],
+    },
+    "orifice_flow": {
+        "discipline": "mechanical",
+        "fn": orifice_flow,
+        "params": {"Cd": DIMLESS, "D": LEN, "H": LEN},
+        "example_units": {"Cd": "", "D": "m", "H": "m"},
+        "outputs": {"A": AREA, "v_ideal": VEL, "Q": FLOW, "v_jet": VEL},
+        "formulas": ["A=pi D^2/4", "v_ideal=sqrt(2 g H)",
+                     "Q=Cd A sqrt(2 g H)"],
+        "assumptions": ["sharp-edged circular orifice",
+                        "constant head above the orifice centre",
+                        "incompressible fluid"],
+    },
+    "feeder_losses": {
+        "discipline": "electrical",
+        "fn": feeder_losses,
+        "params": {"I": AMP, "L": LEN, "R_p": RES_PER_LEN, "V_LL": VOLT,
+                   "pf": DIMLESS},
+        "example_units": {"I": "A", "L": "m", "R_p": "ohm/km",
+                          "V_LL": "V", "pf": ""},
+        "outputs": {"P_loss": POWER, "P_delivered": POWER,
+                    "loss_frac": DIMLESS},
+        "formulas": ["P_loss=3 I^2 R_p L",
+                     "P_delivered=sqrt(3) V_LL I pf",
+                     "loss_frac=P_loss/P_delivered"],
+        "assumptions": ["balanced three phase", "resistive losses only",
+                        "R_p per phase per length"],
     },
 }

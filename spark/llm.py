@@ -44,13 +44,13 @@ MODEL = os.environ.get("MODEL_NAME", "")
 MAX_EFFORT_MODELS = ("claude", "glm", "gpt-6", "deepseek-v4")
 XHIGH_EFFORT_MODELS = ("neon", "hydrogen", "helium")
 def _default_effort(model_name):
-  """Returns the highest supported reasoning effort for `model_name`."""
-  low = (model_name or "").lower()
-  if any(m in low for m in MAX_EFFORT_MODELS):
-    return "max"
-  if any(m in low for m in XHIGH_EFFORT_MODELS):
-    return "xhigh"
-  return "high"
+    """Returns the highest supported reasoning effort for `model_name`."""
+    low = (model_name or "").lower()
+    if any(m in low for m in MAX_EFFORT_MODELS):
+        return "max"
+    if any(m in low for m in XHIGH_EFFORT_MODELS):
+        return "xhigh"
+    return "high"
 
 
 EFFORT = os.environ.get("SPARK_REASONING_EFFORT") or (
@@ -80,8 +80,8 @@ CACHE_MARK = "claude" in MODEL.lower()
 
 
 def is_claude(model_name=None):
-  name = MODEL if model_name is None else model_name
-  return "claude" in (name or "").lower()
+    name = MODEL if model_name is None else model_name
+    return "claude" in (name or "").lower()
 
 
 
@@ -98,84 +98,84 @@ _SECRET_RX = re.compile(
 
 
 def _redact_secrets(text):
-  """Redacts credential-like substrings before writing logs."""
-  return _SECRET_RX.sub("[REDACTED]", str(text or ""))
+    """Redacts credential-like substrings before writing logs."""
+    return _SECRET_RX.sub("[REDACTED]", str(text or ""))
 
 
 def _strip_images(messages):
-  """Returns a copy of `messages` with image_url content blocks replaced by text."""
-  changed = False
-  out = []
-  for msg in messages:
-    content = msg.get("content")
-    if isinstance(content, list):
-      parts = []
-      for item in content:
-        if isinstance(item, dict) and item.get("type") in ("image_url", "input_image"):
-          changed = True
-          parts.append({"type": "text", "text": "[image omitted: gateway rejected multimodal input]"})
+    """Returns a copy of `messages` with image_url content blocks replaced by text."""
+    changed = False
+    out = []
+    for msg in messages:
+        content = msg.get("content")
+        if isinstance(content, list):
+            parts = []
+            for item in content:
+                if isinstance(item, dict) and item.get("type") in ("image_url", "input_image"):
+                    changed = True
+                    parts.append({"type": "text", "text": "[image omitted: gateway rejected multimodal input]"})
+                else:
+                    parts.append(item)
+            out.append({**msg, "content": parts})
         else:
-          parts.append(item)
-      out.append({**msg, "content": parts})
-    else:
-      out.append(msg)
-  return out, changed
+            out.append(msg)
+    return out, changed
 
 
 class ContextFullError(Exception):
-  """The conversation no longer fits the model's context window."""
+    """The conversation no longer fits the model's context window."""
 
 
 class EmptyReplyError(RuntimeError):
-  """The model answered with nothing at all (a transient gateway fault)."""
+    """The model answered with nothing at all (a transient gateway fault)."""
 
 
 class StreamCutError(RuntimeError):
-  """A stream ended without a finish reason; the reply is incomplete."""
+    """A stream ended without a finish reason; the reply is incomplete."""
 
 
 class Reply:
-  """One model response: text, tool calls, finish reason, and usage.
+    """One model response: text, tool calls, finish reason, and usage.
 
   ``turn`` is the raw assistant message dict (with fields such as Gemini
   thought signatures kept intact) ready to append to the conversation.
   """
 
-  def __init__(self, text, tool_calls, finish_reason, usage, turn):
-    self.text = text
-    self.tool_calls = tool_calls  # list of raw tool-call dicts
-    self.finish_reason = finish_reason  # may be None from some gateways
-    self.usage = usage  # (input_tokens, output_tokens, cache_read_tokens)
-    self.turn = turn  # raw assistant message dict
+    def __init__(self, text, tool_calls, finish_reason, usage, turn):
+        self.text = text
+        self.tool_calls = tool_calls  # list of raw tool-call dicts
+        self.finish_reason = finish_reason  # may be None from some gateways
+        self.usage = usage  # (input_tokens, output_tokens, cache_read_tokens)
+        self.turn = turn  # raw assistant message dict
 
 
 def _usage_tuple(usage):
-  """Extracts ``(input, output, cache_read)`` from a usage object or None."""
-  if not usage:
-    return None
-  details = getattr(usage, "prompt_tokens_details", None)
-  return (
-      getattr(usage, "prompt_tokens", 0) or 0,
-      getattr(usage, "completion_tokens", 0) or 0,
-      getattr(details, "cached_tokens", 0) or 0,
-  )
+    """Extracts ``(input, output, cache_read)`` from a usage object or None."""
+    if not usage:
+        return None
+    details = getattr(usage, "prompt_tokens_details", None)
+    return (
+        getattr(usage, "prompt_tokens", 0) or 0,
+        getattr(usage, "completion_tokens", 0) or 0,
+        getattr(details, "cached_tokens", 0) or 0,
+    )
 
 
 def _model_dump_safe(message):
-  """Dumps a pydantic message/delta to a dict, tolerating plain dicts."""
-  if isinstance(message, dict):
-    return dict(message)
-  dump = getattr(message, "model_dump", None)
-  if dump is not None:
-    try:
-      return dump(exclude_none=True)
-    except TypeError:
-      return dump()
-  return dict(vars(message))
+    """Dumps a pydantic message/delta to a dict, tolerating plain dicts."""
+    if isinstance(message, dict):
+        return dict(message)
+    dump = getattr(message, "model_dump", None)
+    if dump is not None:
+        try:
+            return dump(exclude_none=True)
+        except TypeError:
+            return dump()
+    return dict(vars(message))
 
 
 def _merge_extra(target, source, skip):
-  """Copies unknown `source` keys into `target` for round-trip safety.
+    """Copies unknown `source` keys into `target` for round-trip safety.
 
   Some gateways attach fields the OpenAI schema does not name (Gemini
   thought signatures, provider routing hints); dropping them breaks
@@ -187,71 +187,71 @@ def _merge_extra(target, source, skip):
     source: Raw delta/tool-call dict.
     skip: Key names this caller already handles.
   """
-  for key, value in source.items():
-    if key not in skip and key not in target and value is not None:
-      target[key] = value
+    for key, value in source.items():
+        if key not in skip and key not in target and value is not None:
+            target[key] = value
 
 
 def _collect_stream_chunk(chunk, state):
-  """Accumulates one Chat Completions stream chunk into `state`.
+    """Accumulates one Chat Completions stream chunk into `state`.
 
   Args:
     chunk: One streamed chunk object (or dict) from the endpoint.
     state: Accumulator dict with ``text``, ``calls``, ``finish_reason``,
       ``usage``, ``reasoning``, and ``extra`` keys.
   """
-  usage = getattr(chunk, "usage", None)
-  if usage:
-    state["usage"] = _usage_tuple(usage)
-  if isinstance(chunk, dict):
-    choices = chunk.get("choices") or []
-    choice = choices[0] if choices else None
-    delta = choice.get("delta") if isinstance(choice, dict) else None
-    finish = choice.get("finish_reason") if isinstance(choice, dict) else None
-    raw_delta = delta if isinstance(delta, dict) else {}
-  else:
-    choices = getattr(chunk, "choices", None) or []
-    choice = choices[0] if choices else None
-    delta = getattr(choice, "delta", None)
-    finish = getattr(choice, "finish_reason", None)
-    raw_delta = _model_dump_safe(delta) if delta is not None else {}
-  if finish:
-    state["finish_reason"] = finish
-  content = raw_delta.get("content")
-  if isinstance(content, str):
-    state["text"].append(content)
-  elif isinstance(content, list):
-    for part in content:
-      if isinstance(part, dict) and isinstance(part.get("text"), str):
-        state["text"].append(part["text"])
-  for key in ("reasoning_content", "reasoning"):
-    value = raw_delta.get(key)
-    if isinstance(value, str) and value:
-      state["reasoning"] = state.get("reasoning", "") + value
-  _merge_extra(state["extra"], raw_delta,
-               {"content", "tool_calls", "reasoning_content", "reasoning",
-                "role"})
-  for call in raw_delta.get("tool_calls") or []:
-    entry = state["calls"].setdefault(
-        call.get("index", 0),
-        {"id": "", "type": "function",
-         "function": {"name": "", "arguments": ""}},
-    )
-    if call.get("id"):
-      entry["id"] = call["id"]
-    if call.get("type"):
-      entry["type"] = call["type"]
-    function = call.get("function") or {}
-    if function.get("name"):
-      entry["function"]["name"] += function["name"]
-    if function.get("arguments"):
-      entry["function"]["arguments"] += function["arguments"]
-    _merge_extra(entry, call, {"index", "id", "type", "function"})
-    _merge_extra(entry["function"], function, {"name", "arguments"})
+    usage = getattr(chunk, "usage", None)
+    if usage:
+        state["usage"] = _usage_tuple(usage)
+    if isinstance(chunk, dict):
+        choices = chunk.get("choices") or []
+        choice = choices[0] if choices else None
+        delta = choice.get("delta") if isinstance(choice, dict) else None
+        finish = choice.get("finish_reason") if isinstance(choice, dict) else None
+        raw_delta = delta if isinstance(delta, dict) else {}
+    else:
+        choices = getattr(chunk, "choices", None) or []
+        choice = choices[0] if choices else None
+        delta = getattr(choice, "delta", None)
+        finish = getattr(choice, "finish_reason", None)
+        raw_delta = _model_dump_safe(delta) if delta is not None else {}
+    if finish:
+        state["finish_reason"] = finish
+    content = raw_delta.get("content")
+    if isinstance(content, str):
+        state["text"].append(content)
+    elif isinstance(content, list):
+        for part in content:
+            if isinstance(part, dict) and isinstance(part.get("text"), str):
+                state["text"].append(part["text"])
+    for key in ("reasoning_content", "reasoning"):
+        value = raw_delta.get(key)
+        if isinstance(value, str) and value:
+            state["reasoning"] = state.get("reasoning", "") + value
+    _merge_extra(state["extra"], raw_delta,
+                 {"content", "tool_calls", "reasoning_content", "reasoning",
+                  "role"})
+    for call in raw_delta.get("tool_calls") or []:
+        entry = state["calls"].setdefault(
+            call.get("index", 0),
+            {"id": "", "type": "function",
+             "function": {"name": "", "arguments": ""}},
+        )
+        if call.get("id"):
+            entry["id"] = call["id"]
+        if call.get("type"):
+            entry["type"] = call["type"]
+        function = call.get("function") or {}
+        if function.get("name"):
+            entry["function"]["name"] += function["name"]
+        if function.get("arguments"):
+            entry["function"]["arguments"] += function["arguments"]
+        _merge_extra(entry, call, {"index", "id", "type", "function"})
+        _merge_extra(entry["function"], function, {"name", "arguments"})
 
 
 class ModelClient:
-  """Chat Completions client with streaming, retries, and usage reporting.
+    """Chat Completions client with streaming, retries, and usage reporting.
 
   Attributes:
     on_usage: optional async callable ``(model, input, output, cached)`` the
@@ -263,32 +263,36 @@ class ModelClient:
     stream: whether requests stream (default :data:`STREAM_ENABLED`).
   """
 
-  def __init__(self, model=None, effort=None, stream=None):
-    self.model = model or MODEL
-    self.effort = effort or EFFORT
-    self.stream = STREAM_ENABLED if stream is None else bool(stream)
-    self.on_usage = None
-    self.on_error = None
-    self.time_left = None
-    # Per-read timeout: with streaming this bounds the gap between chunks
-    # (the egress proxy's own idle limit is 30 minutes); without streaming
-    # it bounds the whole silent wait for a max-effort reply.
-    self._client = openai.AsyncOpenAI(max_retries=0, timeout=900)
-    # 400 remedies, each applied at most once per client:
-    self._drop_stream_options = False
-    self._use_max_tokens_field = False
-    self._drop_reasoning_effort = False
-    self._drop_images = False
+    def __init__(self, model=None, effort=None, stream=None):
+        self.model = model or MODEL
+        self.effort = effort or EFFORT
+        self.stream = STREAM_ENABLED if stream is None else bool(stream)
+        self.on_usage = None
+        self.on_error = None
+        self.time_left = None
+        # Per-read timeout: with streaming this bounds the gap between chunks
+        # (the egress proxy's own idle limit is 30 minutes); without streaming
+        # it bounds the whole silent wait for a max-effort reply. 1800 s: a
+        # max-effort turn can think silently for a quarter hour before its
+        # first byte, and 900 s would cut exactly that boundary and force a
+        # from-scratch retry on the task budget (deadline safety first).
+        # SDK retries stay 0: our own backoff is time_left-aware.
+        self._client = openai.AsyncOpenAI(max_retries=0, timeout=1800)
+        # 400 remedies, each applied at most once per client:
+        self._drop_stream_options = False
+        self._use_max_tokens_field = False
+        self._drop_reasoning_effort = False
+        self._drop_images = False
 
-  async def _note(self, text):
-    """Reports `text` to ``on_error`` when set (sync or async callable)."""
-    if self.on_error:
-      result = self.on_error(_redact_secrets(text))
-      if inspect.isawaitable(result):
-        await result
+    async def _note(self, text):
+        """Reports `text` to ``on_error`` when set (sync or async callable)."""
+        if self.on_error:
+            result = self.on_error(_redact_secrets(text))
+            if inspect.isawaitable(result):
+                await result
 
-  def _build_request(self, messages, tools, tool_choice, max_tokens):
-    """Builds the Chat Completions request body for the current remedies.
+    def _build_request(self, messages, tools, tool_choice, max_tokens):
+        """Builds the Chat Completions request body for the current remedies.
 
     Args:
       messages: OpenAI chat messages (already cache-marked if needed).
@@ -299,33 +303,33 @@ class ModelClient:
     Returns:
       The request kwargs dict for ``chat.completions.create``.
     """
-    request = {
-        "model": self.model,
-        "messages": _strip_images(messages)[0] if self._drop_images else messages,
-        "max_completion_tokens": max_tokens or MAX_OUTPUT_TOKENS,
-    }
-    if self._use_max_tokens_field:
-      # An endpoint that rejected max_completion_tokens gets max_tokens.
-      del request["max_completion_tokens"]
-      request["max_tokens"] = max_tokens or MAX_OUTPUT_TOKENS
-    if self.effort and not self._drop_reasoning_effort:
-      request["reasoning_effort"] = self.effort
-    if tools:
-      # A plain turn omits tools and tool_choice entirely: several gateways
-      # reject a "tools": null body with a 400.
-      request["tools"] = tools
-      if tool_choice is not None:
-        is_claude_model = "claude" in (self.model or "").lower()
-        if not (is_claude_model and tool_choice not in ("auto",)):
-          request["tool_choice"] = tool_choice
-    if self.stream:
-      request["stream"] = True
-      if not self._drop_stream_options:
-        request["stream_options"] = {"include_usage": True}
-    return request
+        request = {
+            "model": self.model,
+            "messages": _strip_images(messages)[0] if self._drop_images else messages,
+            "max_completion_tokens": max_tokens or MAX_OUTPUT_TOKENS,
+        }
+        if self._use_max_tokens_field:
+            # An endpoint that rejected max_completion_tokens gets max_tokens.
+            del request["max_completion_tokens"]
+            request["max_tokens"] = max_tokens or MAX_OUTPUT_TOKENS
+        if self.effort and not self._drop_reasoning_effort:
+            request["reasoning_effort"] = self.effort
+        if tools:
+            # A plain turn omits tools and tool_choice entirely: several gateways
+            # reject a "tools": null body with a 400.
+            request["tools"] = tools
+            if tool_choice is not None:
+                is_claude_model = "claude" in (self.model or "").lower()
+                if not (is_claude_model and tool_choice not in ("auto",)):
+                    request["tool_choice"] = tool_choice
+        if self.stream:
+            request["stream"] = True
+            if not self._drop_stream_options:
+                request["stream_options"] = {"include_usage": True}
+        return request
 
-  def _maybe_remedy_400(self, err_text):
-    """Adjusts one request parameter an endpoint rejected, once each.
+    def _maybe_remedy_400(self, err_text):
+        """Adjusts one request parameter an endpoint rejected, once each.
 
     Args:
       err_text: The 400 error message text.
@@ -333,43 +337,43 @@ class ModelClient:
     Returns:
       True when a remedy was applied and the call should be retried.
     """
-    lower = err_text.lower()
-    if "stream_options" in lower and not self._drop_stream_options:
-      self._drop_stream_options = True
-      return True
-    if "max_completion_tokens" in lower and not self._use_max_tokens_field:
-      self._use_max_tokens_field = True
-      return True
-    if ("reasoning_effort" in lower or ("reasoning" in lower and "effort" in lower)) and UNSUPPORTED.search(err_text):
-      if self.effort in ("max", "xhigh"):
-        self.effort = "high"  # the highest level the endpoint supports
-        return True
-      if not self._drop_reasoning_effort:
-        self._drop_reasoning_effort = True
-        return True
-    if any(k in lower for k in ("image_url", "image input", "multimodal", "does not support image")):
-      if not self._drop_images:
-        self._drop_images = True
-        return True
-    return False
+        lower = err_text.lower()
+        if "stream_options" in lower and not self._drop_stream_options:
+            self._drop_stream_options = True
+            return True
+        if "max_completion_tokens" in lower and not self._use_max_tokens_field:
+            self._use_max_tokens_field = True
+            return True
+        if ("reasoning_effort" in lower or ("reasoning" in lower and "effort" in lower)) and UNSUPPORTED.search(err_text):
+            if self.effort in ("max", "xhigh"):
+                self.effort = "high"  # the highest level the endpoint supports
+                return True
+            if not self._drop_reasoning_effort:
+                self._drop_reasoning_effort = True
+                return True
+        if any(k in lower for k in ("image_url", "image input", "multimodal", "does not support image")):
+            if not self._drop_images:
+                self._drop_images = True
+                return True
+        return False
 
-  def _parse_non_stream(self, response):
-    """Turns a non-streamed response object into a :class:`Reply`."""
-    choices = getattr(response, "choices", None) or []
-    if not choices or getattr(choices[0], "message", None) is None:
-      raise EmptyReplyError("the model returned no choices")
-    message = choices[0].message
-    turn = _model_dump_safe(message)
-    return Reply(
-        text=getattr(message, "content", None) or "",
-        tool_calls=turn.get("tool_calls") or [],
-        finish_reason=getattr(choices[0], "finish_reason", None),
-        usage=_usage_tuple(getattr(response, "usage", None)),
-        turn=turn,
-    )
+    def _parse_non_stream(self, response):
+        """Turns a non-streamed response object into a :class:`Reply`."""
+        choices = getattr(response, "choices", None) or []
+        if not choices or getattr(choices[0], "message", None) is None:
+            raise EmptyReplyError("the model returned no choices")
+        message = choices[0].message
+        turn = _model_dump_safe(message)
+        return Reply(
+            text=getattr(message, "content", None) or "",
+            tool_calls=turn.get("tool_calls") or [],
+            finish_reason=getattr(choices[0], "finish_reason", None),
+            usage=_usage_tuple(getattr(response, "usage", None)),
+            turn=turn,
+        )
 
-  async def _consume_stream(self, response):
-    """Accumulates a streamed response into a :class:`Reply`.
+    async def _consume_stream(self, response):
+        """Accumulates a streamed response into a :class:`Reply`.
 
     Args:
       response: The async-iterable stream from ``create``; a non-iterable
@@ -383,35 +387,35 @@ class ModelClient:
       StreamCutError: The stream ended without a finish reason and with no
         tool calls (the reply is incomplete; retry from scratch).
     """
-    if hasattr(response, "choices") and not hasattr(response, "__aiter__"):
-      return self._parse_non_stream(response)
-    state = {"text": [], "calls": {}, "finish_reason": None, "usage": None,
-             "reasoning": "", "extra": {}}
-    async for chunk in response:
-      _collect_stream_chunk(chunk, state)
-    if not state["finish_reason"] and not state["calls"] and not state["text"]:
-      raise EmptyReplyError("the model returned an empty stream")
-    if not state["finish_reason"] and not state["calls"]:
-      raise StreamCutError("stream ended without a finish_reason")
-    text = "".join(state["text"])
-    tool_calls = [state["calls"][k] for k in sorted(state["calls"])]
-    turn = {"role": "assistant", "content": text}
-    if tool_calls:
-      turn["tool_calls"] = tool_calls
-    if state["reasoning"]:
-      turn["reasoning_content"] = state["reasoning"]
-    _merge_extra(turn, state["extra"], set())
-    return Reply(
-        text=text,
-        tool_calls=tool_calls,
-        finish_reason=state["finish_reason"],
-        usage=state["usage"],
-        turn=turn,
-    )
+        if hasattr(response, "choices") and not hasattr(response, "__aiter__"):
+            return self._parse_non_stream(response)
+        state = {"text": [], "calls": {}, "finish_reason": None, "usage": None,
+                 "reasoning": "", "extra": {}}
+        async for chunk in response:
+            _collect_stream_chunk(chunk, state)
+        if not state["finish_reason"] and not state["calls"] and not state["text"]:
+            raise EmptyReplyError("the model returned an empty stream")
+        if not state["finish_reason"] and not state["calls"]:
+            raise StreamCutError("stream ended without a finish_reason")
+        text = "".join(state["text"])
+        tool_calls = [state["calls"][k] for k in sorted(state["calls"])]
+        turn = {"role": "assistant", "content": text}
+        if tool_calls:
+            turn["tool_calls"] = tool_calls
+        if state["reasoning"]:
+            turn["reasoning_content"] = state["reasoning"]
+        _merge_extra(turn, state["extra"], set())
+        return Reply(
+            text=text,
+            tool_calls=tool_calls,
+            finish_reason=state["finish_reason"],
+            usage=state["usage"],
+            turn=turn,
+        )
 
-  async def chat(self, messages, tools=None, *, tool_choice="auto",
-                 max_tokens=None):
-    """Sends one chat completion request and returns a :class:`Reply`.
+    async def chat(self, messages, tools=None, *, tool_choice="auto",
+                   max_tokens=None):
+        """Sends one chat completion request and returns a :class:`Reply`.
 
     Retries rate limits, server errors, dropped connections, empty replies,
     and cut-off streams with backoff; applies a one-time parameter remedy
@@ -429,51 +433,51 @@ class ModelClient:
     Returns:
       The assembled :class:`Reply`.
     """
-    waits = iter(RETRY_WAITS)
-    remedies_left = 4
-    while True:
-      request = self._build_request(messages, tools, tool_choice, max_tokens)
-      try:
-        response = await self._client.chat.completions.create(**request)
-        reply = (await self._consume_stream(response) if self.stream
-                 else self._parse_non_stream(response))
-      except (openai.APIError, EmptyReplyError, StreamCutError) as exc:
-        status = getattr(exc, "status_code", None)
-        if (isinstance(exc, openai.APIError) and status == 400
-            and CONTEXT_FULL.search(str(exc))):
-          raise ContextFullError(str(exc)) from exc
-        if (isinstance(exc, openai.APIError) and status == 400
-            and remedies_left > 0 and self._maybe_remedy_400(str(exc))):
-          remedies_left -= 1
-          await self._note(
-              f"model parameter remedy applied ({str(exc)[:160]})"
-          )
-          continue
-        wait = next(waits, None)
-        retryable = (
-            isinstance(exc, (EmptyReplyError, StreamCutError))
-            or status is None
-            or status in (408, 409, 429)
-            or status >= 500
-        )
-        if wait is None or not retryable:
-          raise
-        left = self.time_left() if self.time_left else None
-        if left is not None:
-          # Never sleep past the task deadline: wake just before it ends.
-          wait = min(wait, max(0.1, left - 1))
-        await self._note(
-            f"model call failed ({str(exc)[:200]}); retrying in {wait:.0f} s"
-        )
-        await asyncio.sleep(wait)
-        continue
-      if reply.usage and self.on_usage:
-        result = self.on_usage(self.model, *reply.usage)
-        if inspect.isawaitable(result):
-          await result
-      return reply
+        waits = iter(RETRY_WAITS)
+        remedies_left = 4
+        while True:
+            request = self._build_request(messages, tools, tool_choice, max_tokens)
+            try:
+                response = await self._client.chat.completions.create(**request)
+                reply = (await self._consume_stream(response) if self.stream
+                         else self._parse_non_stream(response))
+            except (openai.APIError, EmptyReplyError, StreamCutError) as exc:
+                status = getattr(exc, "status_code", None)
+                if (isinstance(exc, openai.APIError) and status == 400
+                    and CONTEXT_FULL.search(str(exc))):
+                    raise ContextFullError(str(exc)) from exc
+                if (isinstance(exc, openai.APIError) and status == 400
+                    and remedies_left > 0 and self._maybe_remedy_400(str(exc))):
+                    remedies_left -= 1
+                    await self._note(
+                        f"model parameter remedy applied ({str(exc)[:160]})"
+                    )
+                    continue
+                wait = next(waits, None)
+                retryable = (
+                    isinstance(exc, (EmptyReplyError, StreamCutError))
+                    or status is None
+                    or status in (408, 409, 429)
+                    or status >= 500
+                )
+                if wait is None or not retryable:
+                    raise
+                left = self.time_left() if self.time_left else None
+                if left is not None:
+                    # Never sleep past the task deadline: wake just before it ends.
+                    wait = min(wait, max(0.1, left - 1))
+                await self._note(
+                    f"model call failed ({str(exc)[:200]}); retrying in {wait:.0f} s"
+                )
+                await asyncio.sleep(wait)
+                continue
+            if reply.usage and self.on_usage:
+                result = self.on_usage(self.model, *reply.usage)
+                if inspect.isawaitable(result):
+                    await result
+            return reply
 
 
 def make_client():
-  """Constructs the model client used by the pipeline (test seam)."""
-  return ModelClient()
+    """Constructs the model client used by the pipeline (test seam)."""
+    return ModelClient()

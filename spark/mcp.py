@@ -34,313 +34,313 @@ _STOP = frozenset(
 
 
 def _session_key(session):
-  task = getattr(session, "task", None)
-  if isinstance(task, dict):
-    sid = task.get("session")
-    if isinstance(sid, str) and sid:
-      return sid
-  return "id:" + str(id(session))
+    task = getattr(session, "task", None)
+    if isinstance(task, dict):
+        sid = task.get("session")
+        if isinstance(sid, str) and sid:
+            return sid
+    return "id:" + str(id(session))
 
 
 def _state(session=None):
-  key = "__global__" if session is None else _session_key(session)
-  return _SESSIONS.setdefault(
-      key, {"clients": {}, "alias": {}, "mangled": set()}
-  )
+    key = "__global__" if session is None else _session_key(session)
+    return _SESSIONS.setdefault(
+        key, {"clients": {}, "alias": {}, "mangled": set()}
+    )
 
 
 def cleanup_session(session):
-  """Releases all cached clients and alias tables for ``session``."""
-  _SESSIONS.pop(_session_key(session), None)
+    """Releases all cached clients and alias tables for ``session``."""
+    _SESSIONS.pop(_session_key(session), None)
 
 
 def _servers(session):
-  servers = getattr(session, "mcp_servers", None)
-  if not isinstance(servers, list):
-    return []
-  return [s for s in servers if isinstance(s, dict)]
+    servers = getattr(session, "mcp_servers", None)
+    if not isinstance(servers, list):
+        return []
+    return [s for s in servers if isinstance(s, dict)]
 
 
 def _server_url(session, name):
-  for server in _servers(session):
-    if server.get("name") == name:
-      url = server.get("url")
-      if isinstance(url, str) and url:
-        return url
-  return None
+    for server in _servers(session):
+        if server.get("name") == name:
+            url = server.get("url")
+            if isinstance(url, str) and url:
+                return url
+    return None
 
 
 async def _get_client(session, server_name, url=None):
-  store = _state(session)["clients"]
-  client = store.get(server_name)
-  if client is None:
-    if url is None:
-      url = _server_url(session, server_name)
-      if url is None:
-        return None
-    client = taskbridge.MCPClient(session, url, timeout_sec=_TIMEOUT_SEC)
-    store[server_name] = client
-  if not getattr(client, "_spark_init_done", False):
-    try:
-      await client.initialize()
-      client._spark_init_done = True  # pylint: disable=protected-access
-    except Exception as exc:  # pylint: disable=broad-exception-caught
-      log = getattr(session, "log", None)
-      if log:
+    store = _state(session)["clients"]
+    client = store.get(server_name)
+    if client is None:
+        if url is None:
+            url = _server_url(session, server_name)
+            if url is None:
+                return None
+        client = taskbridge.MCPClient(session, url, timeout_sec=_TIMEOUT_SEC)
+        store[server_name] = client
+    if not getattr(client, "_spark_init_done", False):
         try:
-          await log(
-              f"mcp: init {server_name} failed ({type(exc).__name__})"
-          )
-        except Exception:  # pylint: disable=broad-exception-caught
-          pass
-  return client
+            await client.initialize()
+            client._spark_init_done = True  # pylint: disable=protected-access
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            log = getattr(session, "log", None)
+            if log:
+                try:
+                    await log(
+                        f"mcp: init {server_name} failed ({type(exc).__name__})"
+                    )
+                except Exception:  # pylint: disable=broad-exception-caught
+                    pass
+    return client
 
 
 def available(session):
-  """Whether the task provides usable MCP servers."""
-  return bool(getattr(session, "mcp_servers", None))
+    """Whether the task provides usable MCP servers."""
+    return bool(getattr(session, "mcp_servers", None))
 
 
 async def list_tools(session):
-  """Returns ``(server_name, tool_dict)`` pairs across all MCP servers."""
-  pairs, seen = [], set()
-  for server in _servers(session):
-    name, url = server.get("name"), server.get("url")
-    if not isinstance(name, str) or not name:
-      continue
-    if not isinstance(url, str) or not url:
-      continue
-    try:
-      client = await _get_client(session, name, url)
-      if client is None:
-        continue
-      for tool in await client.list_tools():
-        if isinstance(tool, dict) and isinstance(tool.get("name"), str):
-          if (name, tool["name"]) not in seen:
-            seen.add((name, tool["name"]))
-            pairs.append((name, tool))
-    except Exception as exc:  # pylint: disable=broad-exception-caught
-      log = getattr(session, "log", None)
-      if log:
+    """Returns ``(server_name, tool_dict)`` pairs across all MCP servers."""
+    pairs, seen = [], set()
+    for server in _servers(session):
+        name, url = server.get("name"), server.get("url")
+        if not isinstance(name, str) or not name:
+            continue
+        if not isinstance(url, str) or not url:
+            continue
         try:
-          await log(
-              f"mcp: server {name} unavailable "
-              f"({type(exc).__name__}: {str(exc)[:120]})"
-          )
-        except Exception:  # pylint: disable=broad-exception-caught
-          pass
-  return pairs
+            client = await _get_client(session, name, url)
+            if client is None:
+                continue
+            for tool in await client.list_tools():
+                if isinstance(tool, dict) and isinstance(tool.get("name"), str):
+                    if (name, tool["name"]) not in seen:
+                        seen.add((name, tool["name"]))
+                        pairs.append((name, tool))
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            log = getattr(session, "log", None)
+            if log:
+                try:
+                    await log(
+                        f"mcp: server {name} unavailable "
+                        f"({type(exc).__name__}: {str(exc)[:120]})"
+                    )
+                except Exception:  # pylint: disable=broad-exception-caught
+                    pass
+    return pairs
 
 
 def _tokens(text):
-  return set(re.findall(r"[a-z0-9]+", str(text).lower()))
+    return set(re.findall(r"[a-z0-9]+", str(text).lower()))
 
 
 def _name_tokens(name):
-  parts = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", str(name))
-  return set(re.findall(r"[a-z0-9]+", parts.lower()))
+    parts = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", str(name))
+    return set(re.findall(r"[a-z0-9]+", parts.lower()))
 
 
 def _wanted(instruction):
-  wanted = set()
-  for token in _tokens(instruction):
-    if len(token) < 2 or token in _STOP:
-      continue
-    wanted.add(token)
-    if len(token) >= 5 and token.endswith("es"):
-      wanted.add(token[:-2])
-    elif len(token) >= 4 and token.endswith("s"):
-      wanted.add(token[:-1])
-  return wanted
+    wanted = set()
+    for token in _tokens(instruction):
+        if len(token) < 2 or token in _STOP:
+            continue
+        wanted.add(token)
+        if len(token) >= 5 and token.endswith("es"):
+            wanted.add(token[:-2])
+        elif len(token) >= 4 and token.endswith("s"):
+            wanted.add(token[:-1])
+    return wanted
 
 
 def select(tools, instruction, k=DIRECT_LIMIT):
-  """Picks the ``k`` tools most relevant to ``instruction``."""
-  if k <= 0:
-    return []
-  wanted = _wanted(instruction)
-  scored = []
-  for index, pair in enumerate(tools):
-    server, tool = (
-        pair if isinstance(pair, tuple) and len(pair) == 2 else (None, {})
-    )
-    if not isinstance(tool, dict):
-      continue
-    name_tokens = _name_tokens(tool.get("name") or "")
-    desc_tokens = _tokens(tool.get("description") or "")
-    score = sum(
-        3 if word in name_tokens else 2
-        for word in wanted
-        if word in name_tokens or word in desc_tokens
-    )
-    scored.append((-score, index, server, tool))
-  scored.sort(key=lambda item: (item[0], item[1]))
-  return [(server, tool) for _, _, server, tool in scored[:k]]
+    """Picks the ``k`` tools most relevant to ``instruction``."""
+    if k <= 0:
+        return []
+    wanted = _wanted(instruction)
+    scored = []
+    for index, pair in enumerate(tools):
+        server, tool = (
+            pair if isinstance(pair, tuple) and len(pair) == 2 else (None, {})
+        )
+        if not isinstance(tool, dict):
+            continue
+        name_tokens = _name_tokens(tool.get("name") or "")
+        desc_tokens = _tokens(tool.get("description") or "")
+        score = sum(
+            3 if word in name_tokens else 2
+            for word in wanted
+            if word in name_tokens or word in desc_tokens
+        )
+        scored.append((-score, index, server, tool))
+    scored.sort(key=lambda item: (item[0], item[1]))
+    return [(server, tool) for _, _, server, tool in scored[:k]]
 
 
 def catalog_text(tools, max_chars=8000):
-  """Renders a compact index of all MCP tool names grouped by server."""
-  grouped = {}
-  for server, tool in tools:
-    if isinstance(tool, dict) and tool.get("name"):
-      orig = tool.get("_spark_original") or tool["name"]
-      grouped.setdefault(str(server), []).append(orig)
-  lines = []
-  for server in sorted(grouped):
-    names = ", ".join(sorted(grouped[server]))
-    lines.append(f"- {server} ({len(grouped[server])}): {names}")
-  text = "\n".join(lines)
-  return text[:max_chars] + ("\n[...truncated...]" if len(text) > max_chars else "")
+    """Renders a compact index of all MCP tool names grouped by server."""
+    grouped = {}
+    for server, tool in tools:
+        if isinstance(tool, dict) and tool.get("name"):
+            orig = tool.get("_spark_original") or tool["name"]
+            grouped.setdefault(str(server), []).append(orig)
+    lines = []
+    for server in sorted(grouped):
+        names = ", ".join(sorted(grouped[server]))
+        lines.append(f"- {server} ({len(grouped[server])}): {names}")
+    text = "\n".join(lines)
+    return text[:max_chars] + ("\n[...truncated...]" if len(text) > max_chars else "")
 
 
 def find_tools(tools, query, k=12):
-  """Searches the full MCP catalog and returns JSON-ready tool specs."""
-  hits = select(tools, query, k=k)
-  out = []
-  for server, tool in hits:
-    orig = tool.get("_spark_original") or tool.get("name")
-    out.append({
-        "server": server,
-        "name": orig,
-        "description": str(tool.get("description") or "")[:_MAX_DESC],
-        "parameters": _parameters(tool),
-    })
-  return out
+    """Searches the full MCP catalog and returns JSON-ready tool specs."""
+    hits = select(tools, query, k=k)
+    out = []
+    for server, tool in hits:
+        orig = tool.get("_spark_original") or tool.get("name")
+        out.append({
+            "server": server,
+            "name": orig,
+            "description": str(tool.get("description") or "")[:_MAX_DESC],
+            "parameters": _parameters(tool),
+        })
+    return out
 
 
 def _sanitize(text):
-  return re.sub(r"[^A-Za-z0-9_-]", "_", str(text)).strip("_") or "x"
+    return re.sub(r"[^A-Za-z0-9_-]", "_", str(text)).strip("_") or "x"
 
 
 def _mangle(server, original, used, state):
-  prefix = _sanitize(server)
-  base = f"{prefix}__{_sanitize(original)}"
-  if len(base) > 64:
-    base = f"{prefix}__{_sanitize(original)[: max(1, 64 - len(prefix) - 2)]}"
-  name, attempt = base, 1
-  while (
-      name in used
-      or (name in state["mangled"] and state["alias"].get(name) != (server, original))
-  ):
-    suffix = f"_{attempt}"
-    name = base[: 64 - len(suffix)] + suffix
-    attempt += 1
-  used.add(name)
-  state["mangled"].add(name)
-  return name
+    prefix = _sanitize(server)
+    base = f"{prefix}__{_sanitize(original)}"
+    if len(base) > 64:
+        base = f"{prefix}__{_sanitize(original)[: max(1, 64 - len(prefix) - 2)]}"
+    name, attempt = base, 1
+    while (
+        name in used
+        or (name in state["mangled"] and state["alias"].get(name) != (server, original))
+    ):
+        suffix = f"_{attempt}"
+        name = base[: 64 - len(suffix)] + suffix
+        attempt += 1
+    used.add(name)
+    state["mangled"].add(name)
+    return name
 
 
 def _parameters(tool):
-  schema = tool.get("inputSchema")
-  schema = dict(schema) if isinstance(schema, dict) else {}
-  schema["type"] = "object"
-  if not isinstance(schema.get("properties"), dict):
-    schema["properties"] = {}
-  required = schema.get("required")
-  if isinstance(required, list) and all(isinstance(r, str) for r in required):
-    schema["required"] = required
-  else:
-    schema.pop("required", None)
-  if len(json.dumps(schema, default=str)) > _MAX_SCHEMA:
-    compact_props = {
-        k: ({"type": v.get("type", "string")} if isinstance(v, dict) else {})
-        for k, v in schema.get("properties", {}).items()
-    }
-    schema = {"type": "object", "properties": compact_props}
+    schema = tool.get("inputSchema")
+    schema = dict(schema) if isinstance(schema, dict) else {}
+    schema["type"] = "object"
+    if not isinstance(schema.get("properties"), dict):
+        schema["properties"] = {}
+    required = schema.get("required")
+    if isinstance(required, list) and all(isinstance(r, str) for r in required):
+        schema["required"] = required
+    else:
+        schema.pop("required", None)
     if len(json.dumps(schema, default=str)) > _MAX_SCHEMA:
-      schema = {"type": "object", "properties": {}}
-  return schema
+        compact_props = {
+            k: ({"type": v.get("type", "string")} if isinstance(v, dict) else {})
+            for k, v in schema.get("properties", {}).items()
+        }
+        schema = {"type": "object", "properties": compact_props}
+        if len(json.dumps(schema, default=str)) > _MAX_SCHEMA:
+            schema = {"type": "object", "properties": {}}
+    return schema
 
 
 def find(tools, query, k=10):
-  """Searches the whole catalog by query, returning the best matches."""
-  return select(tools, query, k=k)
+    """Searches the whole catalog by query, returning the best matches."""
+    return select(tools, query, k=k)
 
 
 def to_openai_tools(tools, session=None):
-  """Converts selected MCP tools to OpenAI tool definitions.
+    """Converts selected MCP tools to OpenAI tool definitions.
 
   Each tool's name is rewritten to its mangled ``server__tool`` form (on
   the tool dict itself, so the pipeline's exposed-name map stays in sync)
   and recorded in the alias table that :func:`call` resolves through.
   """
-  state = _state(session)
-  definitions = []
-  used = set()
-  for pair in tools:
-    if not (isinstance(pair, tuple) and len(pair) == 2):
-      continue
-    server, tool = pair
-    if not isinstance(tool, dict):
-      continue
-    original = tool.get("_spark_original") or tool.get("name")
-    if not isinstance(original, str) or not original:
-      continue
-    server_name = str(server) if server else "mcp"
-    if tool.get("_spark_original") and tool.get("name") in state["alias"]:
-      mangled = tool.get("name")
-      used.add(mangled)
-    else:
-      mangled = _mangle(server_name, original, used, state)
-    state["alias"][mangled] = (server_name, original)
-    tool["name"] = mangled
-    tool["_spark_original"] = original
-    description = str(tool.get("description") or "").strip()
-    if not description:
-      description = f"MCP tool {original} on server {server_name}."
-    if len(description) > _MAX_DESC:
-      description = description[:_MAX_DESC] + " [...]"
-    definitions.append({
-        "type": "function",
-        "function": {
-            "name": mangled,
-            "description": description,
-            "parameters": _parameters(tool),
-        },
-    })
-  return definitions
+    state = _state(session)
+    definitions = []
+    used = set()
+    for pair in tools:
+        if not (isinstance(pair, tuple) and len(pair) == 2):
+            continue
+        server, tool = pair
+        if not isinstance(tool, dict):
+            continue
+        original = tool.get("_spark_original") or tool.get("name")
+        if not isinstance(original, str) or not original:
+            continue
+        server_name = str(server) if server else "mcp"
+        if tool.get("_spark_original") and tool.get("name") in state["alias"]:
+            mangled = tool.get("name")
+            used.add(mangled)
+        else:
+            mangled = _mangle(server_name, original, used, state)
+        state["alias"][mangled] = (server_name, original)
+        tool["name"] = mangled
+        tool["_spark_original"] = original
+        description = str(tool.get("description") or "").strip()
+        if not description:
+            description = f"MCP tool {original} on server {server_name}."
+        if len(description) > _MAX_DESC:
+            description = description[:_MAX_DESC] + " [...]"
+        definitions.append({
+            "type": "function",
+            "function": {
+                "name": mangled,
+                "description": description,
+                "parameters": _parameters(tool),
+            },
+        })
+    return definitions
 
 
 def _result_text(result):
-  if not isinstance(result, dict):
-    return str(result)
-  parts = []
-  content = result.get("content")
-  if isinstance(content, list):
-    parts += [
-        item["text"]
-        for item in content
-        if isinstance(item, dict) and isinstance(item.get("text"), str)
-    ]
-  if not parts and isinstance(result.get("structuredContent"), (dict, list)):
-    parts.append(
-        json.dumps(result["structuredContent"], ensure_ascii=False, default=str)
-    )
-  text = "\n".join(parts).strip()
-  if not text:
-    text = json.dumps(result, ensure_ascii=False, default=str)
-  return ("error: " if result.get("isError") else "") + text
+    if not isinstance(result, dict):
+        return str(result)
+    parts = []
+    content = result.get("content")
+    if isinstance(content, list):
+        parts += [
+            item["text"]
+            for item in content
+            if isinstance(item, dict) and isinstance(item.get("text"), str)
+        ]
+    if not parts and isinstance(result.get("structuredContent"), (dict, list)):
+        parts.append(
+            json.dumps(result["structuredContent"], ensure_ascii=False, default=str)
+        )
+    text = "\n".join(parts).strip()
+    if not text:
+        text = json.dumps(result, ensure_ascii=False, default=str)
+    return ("error: " if result.get("isError") else "") + text
 
 
 async def call_by_name(session, server_name, tool_name, arguments):
-  """Calls an MCP tool directly using its original server and tool name."""
-  try:
-    client = await _get_client(session, str(server_name))
-    if client is None:
-      return f"error: no MCP server named {server_name!r} is available"
-    result = await client.call_tool(str(tool_name), arguments or {})
-    return _result_text(result)
-  except Exception as exc:  # pylint: disable=broad-exception-caught
-    return f"error: MCP tool {server_name}.{tool_name} failed: {type(exc).__name__}: {exc}"
+    """Calls an MCP tool directly using its original server and tool name."""
+    try:
+        client = await _get_client(session, str(server_name))
+        if client is None:
+            return f"error: no MCP server named {server_name!r} is available"
+        result = await client.call_tool(str(tool_name), arguments or {})
+        return _result_text(result)
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        return f"error: MCP tool {server_name}.{tool_name} failed: {type(exc).__name__}: {exc}"
 
 
 async def call(session, server, name, arguments):
-  """Calls one exposed (mangled) MCP tool and returns its text result."""
-  server_name = str(server) if server else ""
-  original = name
-  for st in (_state(session), _state(None)):
-    mapped = st["alias"].get(name)
-    if mapped and (not server_name or mapped[0] == server_name):
-      server_name, original = mapped
-      break
-  return await call_by_name(session, server_name, original, arguments)
+    """Calls one exposed (mangled) MCP tool and returns its text result."""
+    server_name = str(server) if server else ""
+    original = name
+    for st in (_state(session), _state(None)):
+        mapped = st["alias"].get(name)
+        if mapped and (not server_name or mapped[0] == server_name):
+            server_name, original = mapped
+            break
+    return await call_by_name(session, server_name, original, arguments)
