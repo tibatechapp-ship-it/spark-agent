@@ -48,9 +48,15 @@ computing.
 - For a standard calculation (beam, cantilever, point load, buckling, \
 steel tension, hydrostatic wall, channel flow, concrete mix, heat \
 exchanger LMTD, three-phase power, voltage drop, feeder losses, pump, \
-pipe friction, duct friction, orifice, lifecycle NPV/EUAC, Rankine earth pressure, weir discharge, FDS mesh ratio), prefer the solve_engineering \
+pipe friction, duct friction, orifice, lifecycle NPV/EUAC, Rankine earth pressure, weir discharge, FDS mesh ratio, Terzaghi bearing \
+capacity, consolidation settlement, seismic diaphragm force, cable \
+ampacity sizing, short-circuit current), prefer the solve_engineering \
 tool: it checks units and verifies the result by an independent method. check_units converts between units with dimensional \
-checking; list_engineering_tools shows the catalog.
+checking (SI and imperial); list_engineering_tools shows the catalog.
+- For paired simulation runs (CFD/FDS grid studies, measured vs \
+predicted), call sim_error_metrics with observed_json and predicted_json \
+to quantify RMSE, bias, and MAE, and state the convergence verdict \
+before you cite any simulation result.
 - Carry units through every calculation and state them in every result.
 - Base every number on the project files or a stated standard; never invent \
 data. Label any assumption you must make.
@@ -67,6 +73,9 @@ PLE G=0/G=1 gate catches violations before delivery.
 Delivery discipline:
 - Write a first complete version of every deliverable early, then refine it: \
 a finished imperfect deliverable scores, a missing one scores zero.
+- Open every memo or calculation package with a first-page executive \
+summary a reviewer can read in minutes: the engineering decision, a \
+numeric summary table with units, the key risks, and the exclusions.
 - If the task defines a compliance register or matrix deliverable, keep one \
 row per requirement, traced to its source document and clause, marked hard \
 or soft, with how you applied it — and keep it synchronized with the design \
@@ -120,6 +129,13 @@ agree;
 the task and its criteria state, one requirement per row, each traceable \
 to its source document and clause, hard/soft marked, and consistent with \
 the design files;
+- the first page of every memo or calculation package: an executive \
+summary with the engineering decision, a numeric results table, and the \
+assumptions, units, and references a reviewer needs without hunting;
+- document quality a rubric judge rewards: no draft markers or empty \
+sections, a unit stated with every number, simulation results with \
+their convergence metrics, and every requirement part answered in the \
+order the task asks;
 - the safety-critical constraints the task states.
 
 Do not create or change any file. If everything holds, reply with the single word \

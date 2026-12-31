@@ -342,6 +342,68 @@ def scan_placeholders(text, path):
     return []
 
 
+# A unit written next to a number: "25 kPa", "1.2 m", "480 V", "95 %".
+_UNIT_TOKEN_RX = re.compile(
+    r"\d[\d.,:]*\s*(?:kN|kips?|lbf?|kPa|MPa|GPa|Pa|ksi|psi|psf|ksf|kW|MW"
+    r"|kVA|kV|V\b|kA|A\b|kWh|BTU|kg|km|mm|cm|ft|in\b|deg|%|°C|°F)",
+    re.I,
+)
+# A deliverable shorter than this is a note, not a memo: content checks off.
+_MIN_CONTENT_SCAN_CHARS = 2000
+
+
+def content_gap_problems(text, path, instruction=""):
+    """Flags rubric-facing numeric/unit gaps in a text deliverable.
+
+  Two checks only, both tuned against false alarms: a deliverable of at
+  least 2000 characters with no digit anywhere (pure prose inside a
+  calculation deliverable), and — when the instruction asks for
+  calculations, sizing, capacity, loads, or design — a deliverable that
+  carries numbers but not a single unit token. The verifier can dismiss
+  a false gap in a fix round; a missing numeric basis or unit discipline
+  the rubric judge never sees is an unrecoverable loss.
+
+  Args:
+    text: The deliverable's decoded text.
+    path: Deliverable path, for the gap message.
+    instruction: The task instruction (decides whether the unit check
+      applies).
+
+  Returns:
+    A list of gap strings; empty means no content gap was found.
+  """
+    if not text or len(text) < _MIN_CONTENT_SCAN_CHARS:
+        return []
+    snippet = text[:200000]
+    if not re.search(r"\d", snippet):
+        return [
+            f"content: {path} contains no numeric values at all; a calculation"
+            " deliverable must carry numbers with units"
+        ]
+    low = (instruction or "").lower()
+    if any(k in low for k in ("calculat", "sizing", "capacity", "load", "design")):
+        if not _UNIT_TOKEN_RX.search(snippet):
+            return [
+                f"content: {path} states numbers without any unit; add units to"
+                " every quantity (the rubric judge checks unit discipline)"
+            ]
+    return []
+
+
+async def _content_gaps(session, path, instruction):
+    """Reads a text deliverable and returns its content gaps; never raises."""
+    try:
+        if not path.lower().endswith(tuple(PLAIN_FORMATS)):
+            return []
+        data = await session.read_file(path)
+        text = data[:200000].decode("utf-8", "replace")
+        return content_gap_problems(text, path, instruction)
+    except taskbridge.Cancelled:
+        raise
+    except Exception:  # pylint: disable=broad-exception-caught
+        return []
+
+
 def check_ifc_sanity(text, path):
     """Validates IFC STEP structure and presence of real building/MEP entities."""
     probs = []
@@ -688,6 +750,7 @@ async def verify_deliverables(session, plan, summary, instruction="",
         for path in paths:
             if status.get(path, ("unknown",))[0] == "ok":
                 problems += await _check_format(session, path)
+                problems += await _content_gaps(session, path, instruction)
         # Deliverables the instruction names that no promised path covers and
         # no project file carries anywhere: the highest-value miss to catch.
         if isinstance(instruction, str) and instruction:

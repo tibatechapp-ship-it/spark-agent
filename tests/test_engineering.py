@@ -69,6 +69,29 @@ GOLD = {
                        "pf": 0.9},
                       {"P_loss": 2700.0, "P_delivered": 93530.74360871936,
                        "loss_frac": 0.02886751345948129}),
+    "terzaghi_bearing": ({"c": 1e4, "q_sur": 2e4, "gamma": 18000.0,
+                          "B": 2.0, "phi_deg": 30.0, "q_applied": 1.5e5},
+                         {"N_c": 30.139627791519086,
+                          "N_q": 18.401122218708668,
+                          "N_gamma": 22.402486271104557,
+                          "q_ult": 1072663.4751692463,
+                          "q_net": 1052663.4751692463,
+                          "FS": 7.151089834461642}),
+    "consolidation_settlement": ({"Cc": 0.4, "e0": 0.9, "H": 4.0,
+                                  "sigma0": 1e5, "d_sigma": 5e4},
+                                 {"S": 0.14828737604688946,
+                                  "strain": 0.037071844011722366}),
+    "diaphragm_force": ({"wpx": 2e6, "SDS": 0.6, "Ie": 1.0, "C_sd": 0.18},
+                        {"Fpx": 360000.0, "Cp": 0.18, "Cp_min": 0.12,
+                         "Cp_max": 0.48}),
+    "cable_ampacity": ({"I_load": 100.0, "I_base": 200.0, "f_cont": 1.25,
+                        "f_temp": 0.91, "f_adj": 0.8},
+                       {"required": 125.0, "available": 145.6,
+                        "margin": 20.599999999999994,
+                        "utilization": 0.8585164835164836}),
+    "short_circuit_current": ({"V_LL": 480.0, "Z": 0.05, "xr": 3.0},
+                              {"I_sc": 5542.562584220407,
+                               "I_peak": 10589.005475219668}),
 }
 LAMINAR = {"D": 0.05, "L": 30.0, "Q": 0.0005, "rho": 900.0, "mu": 0.05,
            "eps": 4.5e-5}
@@ -120,6 +143,11 @@ def test_verify_passes_all_tools():
     ("hydrostatic_wall", "F_total", 1.2),
     ("orifice_flow", "Q", 0.85),
     ("feeder_losses", "P_loss", 1.5),
+    ("terzaghi_bearing", "q_ult", 1.2),
+    ("consolidation_settlement", "S", 1.1),
+    ("diaphragm_force", "Fpx", 1.15),
+    ("cable_ampacity", "available", 1.2),
+    ("short_circuit_current", "I_sc", 1.5),
 ])
 def test_sabotage_detected(problem, output_key, scale):
     si, _ = GOLD[problem]
@@ -250,3 +278,47 @@ async def test_footer_lists_files_and_verifications():
     assert "beam_udl" in footer and "independent checks passed" in footer
     assert "do not trust" in footer
     assert agent._evidence_footer(None) == ""
+
+
+def test_diaphragm_envelope_governing():
+    # C_sd inside the envelope computes; C_sd above it clamps to the max.
+    out = engineering.TOOLS["diaphragm_force"]["fn"](
+        wpx=2e6, SDS=0.6, Ie=1.0, C_sd=0.60)
+    assert out["governing"] == "max_envelope"
+    assert math.isclose(out["Fpx"], 960000.0, rel_tol=1e-9)
+    with pytest.raises(EngineeringError):
+        engineering.TOOLS["diaphragm_force"]["fn"](
+            wpx=2e6, SDS=0.6, Ie=1.0, C_sd=0.0)
+    with pytest.raises(EngineeringError):
+        engineering.TOOLS["terzaghi_bearing"]["fn"](
+            c=0, q_sur=0, gamma=18e3, B=2, phi_deg=50.0, q_applied=1e5)
+
+
+def test_sim_error_metrics_golden_and_invariants():
+    out = engineering.sim_error_metrics(
+        [100.0, 101.0, 99.0, 100.5], [100.5, 100.5, 99.5, 100.0])
+    assert out["n"] == 4
+    assert math.isclose(out["rmse"], 0.5, rel_tol=1e-12)
+    assert out["bias"] == 0.0
+    assert math.isclose(out["mae"], 0.5, rel_tol=1e-12)
+    assert out["verdict"] == "converged"
+    with pytest.raises(EngineeringError):
+        engineering.sim_error_metrics([1.0, 2.0], [1.0])
+    with pytest.raises(EngineeringError):
+        engineering.sim_error_metrics([1.0], [1.0])
+    biased = engineering.sim_error_metrics(
+        [10.0, 10.0, 10.0, 10.0], [11.0, 11.0, 11.0, 11.0])
+    assert math.isclose(biased["bias"], 1.0, rel_tol=1e-12)
+    assert biased["verdict"] in ("marginal", "not_converged")
+
+
+async def test_sim_error_metrics_tool_dispatch():
+    session = _FakeSession()
+    call = _fn("sim_error_metrics",
+               observed_json="[100, 101, 99]",
+               predicted_json="[100.5, 100.5, 99.5]")
+    out = json.loads(await agent.run_tool(session, call))
+    assert math.isclose(out["rmse"], 0.5, rel_tol=1e-12)
+    call = _fn("sim_error_metrics", observed_json="[]",
+               predicted_json="[1, 2]")
+    assert "error" in await agent.run_tool(session, call)

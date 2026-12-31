@@ -164,6 +164,17 @@ TOOLS = [
         min_clearance="number",
         required=("boxes_json",),
     ),
+    _tool(
+        "sim_error_metrics",
+        "Convergence/error metrics for paired simulation runs (CFD/FDS grid"
+        " studies, measured-vs-predicted). observed_json and predicted_json"
+        " are equal-length JSON arrays of numbers; returns RMSE, bias, MAE,"
+        " max abs error, relative RMSE, and a convergence verdict."
+        " Quantify convergence before citing any simulation result.",
+        observed_json="string",
+        predicted_json="string",
+        required=("observed_json", "predicted_json"),
+    ),
 ]
 MCP_CATALOG_TOOLS = [
     _tool(
@@ -182,7 +193,10 @@ MCP_CATALOG_TOOLS = [
     ),
 ]
 READ_ONLY = TOOLS[:2]
-_SI_TOOL_NAMES = {"solve_engineering", "check_units", "list_engineering_tools", "inspect_visual", "check_aabb_clash"}
+_SI_TOOL_NAMES = {
+    "solve_engineering", "check_units", "list_engineering_tools",
+    "inspect_visual", "check_aabb_clash", "sim_error_metrics",
+}
 VERIFIER_TOOLS = READ_ONLY + [
     t for t in TOOLS if t["function"]["name"] in _SI_TOOL_NAMES
 ]
@@ -453,6 +467,16 @@ async def run_tool(session, fn, mcp_map=None, ledger=None, state=None,
             result = engineering.aabb_clash_check(
                 boxes, min_clearance=args.get("min_clearance", 0.0)
             )
+            return json.dumps(result, ensure_ascii=False)
+        if name == "sim_error_metrics":
+            parsed = []
+            for key in ("observed_json", "predicted_json"):
+                raw = args.get(key, "[]")
+                vals = json.loads(raw) if isinstance(raw, str) else raw
+                if not isinstance(vals, list) or not vals:
+                    return f"sim_error_metrics error: {key} must be a non-empty JSON list"
+                parsed.append(vals)
+            result = engineering.sim_error_metrics(parsed[0], parsed[1])
             return json.dumps(result, ensure_ascii=False)
         if name == "check_constraint":
             if constraint_ledger is None:

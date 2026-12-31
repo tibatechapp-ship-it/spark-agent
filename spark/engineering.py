@@ -37,6 +37,7 @@ AMP = (0, 0, 0, 1)
 RHO = (-3, 1, 0, 0)
 MU = (-1, 1, -1, 0)
 RES_PER_LEN = (1, 1, -3, -2)
+RES = (2, 1, -3, -2)  # ohm
 AREA = (2, 0, 0, 0)
 UNIT_WT = (-2, 1, -2, 0)
 FORCE_PER_LEN = (0, 1, -2, 0)
@@ -389,6 +390,153 @@ def fds_mesh_ratio(Q_kW, dx, rho, cp, T_inf):
     return {"D_star": D_star, "ratio": ratio}
 
 
+def terzaghi_bearing(c, q_sur, gamma, B, phi_deg, q_applied):
+    """Terzaghi strip-footing ultimate bearing capacity and safety factor.
+
+  Bearing-capacity factors follow Terzaghi's closed forms: ``Nq =
+  e^(pi*tan(phi))*tan^2(45+phi/2)``, ``Nc = (Nq-1)/tan(phi)``, and the
+  common approximation ``N_gamma = 2*(Nq+1)*tan(phi)``.
+  """
+    if phi_deg < 0.0 or phi_deg >= 45.0:
+        raise EngineeringError(
+            "phi_deg must be in [0, 45) for the Terzaghi solution"
+        )
+    _pos(gamma=gamma, B=B, q_applied=q_applied)
+    if c < 0.0 or q_sur < 0.0:
+        raise EngineeringError("c and q_sur must be >= 0")
+    if phi_deg < 1e-12:
+        n_c, n_q, n_g = 5.7, 1.0, 0.0
+    else:
+        t = math.tan(math.radians(phi_deg))
+        n_q = math.exp(math.pi * t) * math.tan(math.radians(45.0 + phi_deg / 2.0)) ** 2
+        n_c = (n_q - 1.0) / t
+        n_g = 2.0 * (n_q + 1.0) * t
+    q_ult = c * n_c + q_sur * n_q + 0.5 * gamma * B * n_g
+    return {
+        "N_c": n_c,
+        "N_q": n_q,
+        "N_gamma": n_g,
+        "q_ult": q_ult,
+        "q_net": q_ult - q_sur,
+        "FS": q_ult / q_applied,
+    }
+
+
+def consolidation_settlement(Cc, e0, H, sigma0, d_sigma):
+    """Primary 1D consolidation settlement of a clay layer.
+
+  ``S = Cc*H/(1+e0)*log10((sigma0+d_sigma)/sigma0)`` for normally
+  consolidated clay under a stress increase ``d_sigma``.
+  """
+    _pos(Cc=Cc, e0=e0, H=H, sigma0=sigma0, d_sigma=d_sigma)
+    ratio = (sigma0 + d_sigma) / sigma0
+    s = Cc * H / (1.0 + e0) * math.log10(ratio)
+    return {"S": s, "strain": s / H}
+
+
+def diaphragm_force(wpx, SDS, Ie, C_sd):
+    """ASCE 7 seismic diaphragm design force with the code envelope.
+
+  ``Fpx = C_sd*wpx``, clamped to the ASCE 7 §12.10.1.1 envelope
+  ``0.2*SDS*Ie <= Fpx/wpx <= 0.8*SDS*Ie``; the governing case is named.
+  """
+    _pos(wpx=wpx, SDS=SDS, Ie=Ie, C_sd=C_sd)
+    c_min = 0.2 * SDS * Ie
+    c_max = 0.8 * SDS * Ie
+    c_used = min(max(C_sd, c_min), c_max)
+    if C_sd < c_min:
+        governing = "min_envelope"
+    elif C_sd > c_max:
+        governing = "max_envelope"
+    else:
+        governing = "computed"
+    return {
+        "Fpx": c_used * wpx,
+        "Cp": c_used,
+        "Cp_min": c_min,
+        "Cp_max": c_max,
+        "governing": governing,
+    }
+
+
+def cable_ampacity(I_load, I_base, f_cont, f_temp, f_adj):
+    """NEC-style cable sizing: continuous-load requirement vs derated capacity.
+
+  ``required = f_cont*I_load`` and ``available = I_base*f_temp*f_adj``;
+  the margin and utilization decide whether the conductor is adequate.
+  """
+    _pos(I_load=I_load, I_base=I_base)
+    if f_cont <= 0.0 or f_temp <= 0.0 or f_adj <= 0.0:
+        raise EngineeringError("derating factors must be positive")
+    required = f_cont * I_load
+    available = I_base * f_temp * f_adj
+    return {
+        "required": required,
+        "available": available,
+        "margin": available - required,
+        "utilization": required / available,
+    }
+
+
+def short_circuit_current(V_LL, Z, xr):
+    """Three-phase symmetrical short-circuit current and first-cycle peak.
+
+  ``I_sc = V_LL/(sqrt(3)*Z)``; the peak includes the DC-offset decay
+  ``i_peak = sqrt(2)*I_sc*(1+exp(-pi/(X/R)))``.
+  """
+    _pos(V_LL=V_LL, Z=Z)
+    if xr <= 0.0:
+        raise EngineeringError("xr (X/R) must be positive")
+    i_sc = V_LL / (math.sqrt(3.0) * Z)
+    i_peak = math.sqrt(2.0) * i_sc * (1.0 + math.exp(-math.pi / xr))
+    return {"I_sc": i_sc, "I_peak": i_peak}
+
+
+def sim_error_metrics(observed, predicted):
+    """Convergence/error metrics for paired simulation runs (CFD/FDS grids).
+
+  Returns RMSE, bias (mean predicted minus mean observed), MAE, the max
+  absolute error, the count, and a relative RMSE verdict. The invariants
+  ``RMSE >= |bias|`` (Jensen) and ``max_abs >= RMSE`` are checked before
+  returning, so a corrupted metric can never leave the function silently.
+  """
+    if len(observed) != len(predicted):
+        raise EngineeringError(
+            "observed and predicted must have equal length "
+            "(%d vs %d)" % (len(observed), len(predicted))
+        )
+    n = len(observed)
+    if n < 2:
+        raise EngineeringError("at least 2 paired samples are required")
+    err = [float(p) - float(o) for o, p in zip(observed, predicted)]
+    abs_err = [abs(e) for e in err]
+    rmse = math.sqrt(sum(e * e for e in err) / n)
+    bias = sum(err) / n
+    mae = sum(abs_err) / n
+    max_abs = max(abs_err)
+    if rmse < abs(bias) - 1e-9 or max_abs < rmse - 1e-9:
+        raise EngineeringError("metric invariants violated")
+    mean_abs_obs = sum(abs(float(o)) for o in observed) / n
+    rel = rmse / mean_abs_obs if mean_abs_obs > 0.0 else float("nan")
+    if not (rel == rel):  # NaN: observation mean is zero
+        verdict = "no_relative_scale"
+    elif rel < 0.05:
+        verdict = "converged"
+    elif rel < 0.15:
+        verdict = "marginal"
+    else:
+        verdict = "not_converged"
+    return {
+        "n": n,
+        "rmse": rmse,
+        "bias": bias,
+        "mae": mae,
+        "max_abs_err": max_abs,
+        "rel_rmse": rel,
+        "verdict": verdict,
+    }
+
+
 TOOLS = {
     "beam_udl": {
         "discipline": "structural",
@@ -638,5 +786,77 @@ TOOLS = {
         "formulas": ["D*=(Q/(rho*c_p*T_inf*sqrt(g)))^(2/5)", "ratio=D*/dx"],
         "assumptions": ["Q_kW in kW, cp in J/(kg*K), T_inf in K",
                         "coarse ~4, moderate ~10, fine ~16 per NUREG-1824"],
+    },
+    "terzaghi_bearing": {
+        "discipline": "civil",
+        "fn": terzaghi_bearing,
+        "params": {"c": STRESS, "q_sur": STRESS, "gamma": UNIT_WT,
+                   "B": LEN, "phi_deg": DIMLESS, "q_applied": STRESS},
+        "example_units": {"c": "kPa", "q_sur": "kPa", "gamma": "kN/m^3",
+                          "B": "m", "phi_deg": "deg", "q_applied": "kPa"},
+        "outputs": {"N_c": DIMLESS, "N_q": DIMLESS, "N_gamma": DIMLESS,
+                    "q_ult": STRESS, "q_net": STRESS, "FS": DIMLESS},
+        "formulas": ["Nq=e^(pi*tan(phi))*tan^2(45+phi/2)", "Nc=(Nq-1)/tan(phi)",
+                     "N_gamma=2*(Nq+1)*tan(phi)",
+                     "q_ult=c*Nc+q*Nq+0.5*gamma*B*N_gamma", "FS=q_ult/q_applied"],
+        "assumptions": ["strip footing, Terzaghi general shear failure",
+                        "phi_deg in [0, 45); cohesionless or cohesive-frictional soil",
+                        "N_gamma is the common 2*(Nq+1)*tan(phi) approximation",
+                        "per unit footing length"],
+    },
+    "consolidation_settlement": {
+        "discipline": "civil",
+        "fn": consolidation_settlement,
+        "params": {"Cc": DIMLESS, "e0": DIMLESS, "H": LEN,
+                   "sigma0": STRESS, "d_sigma": STRESS},
+        "example_units": {"Cc": "", "e0": "", "H": "m", "sigma0": "kPa",
+                          "d_sigma": "kPa"},
+        "outputs": {"S": LEN, "strain": DIMLESS},
+        "formulas": ["S=Cc*H/(1+e0)*log10((sigma0+d_sigma)/sigma0)",
+                     "strain=S/H"],
+        "assumptions": ["normally consolidated clay, 1D primary consolidation",
+                        "void ratio e0 under the initial effective stress",
+                        "sigma0 and d_sigma are effective stresses"],
+    },
+    "diaphragm_force": {
+        "discipline": "structural",
+        "fn": diaphragm_force,
+        "params": {"wpx": FORCE, "SDS": DIMLESS, "Ie": DIMLESS,
+                   "C_sd": DIMLESS},
+        "example_units": {"wpx": "kN", "SDS": "", "Ie": "", "C_sd": ""},
+        "outputs": {"Fpx": FORCE, "Cp": DIMLESS, "Cp_min": DIMLESS,
+                    "Cp_max": DIMLESS},
+        "formulas": ["Fpx=C_sd*wpx", "0.2*SDS*Ie <= Fpx/wpx <= 0.8*SDS*Ie"],
+        "assumptions": ["ASCE 7 §12.10.1.1 diaphragm design force envelope",
+                        "SDS and C_sd are in g units (dimensionless)",
+                        "wpx is the diaphragm level seismic weight"],
+    },
+    "cable_ampacity": {
+        "discipline": "electrical",
+        "fn": cable_ampacity,
+        "params": {"I_load": AMP, "I_base": AMP, "f_cont": DIMLESS,
+                   "f_temp": DIMLESS, "f_adj": DIMLESS},
+        "example_units": {"I_load": "A", "I_base": "A", "f_cont": "",
+                          "f_temp": "", "f_adj": ""},
+        "outputs": {"required": AMP, "available": AMP, "margin": AMP,
+                    "utilization": DIMLESS},
+        "formulas": ["required=f_cont*I_load", "available=I_base*f_temp*f_adj",
+                     "margin=available-required", "utilization=required/available"],
+        "assumptions": ["NEC-style continuous load factor f_cont (commonly 1.25)",
+                        "f_temp is the ambient temperature correction factor",
+                        "f_adj is the conduit/bundling adjustment factor",
+                        "margin >= 0 means the conductor is adequate"],
+    },
+    "short_circuit_current": {
+        "discipline": "electrical",
+        "fn": short_circuit_current,
+        "params": {"V_LL": VOLT, "Z": RES, "xr": DIMLESS},
+        "example_units": {"V_LL": "V", "Z": "ohm", "xr": ""},
+        "outputs": {"I_sc": AMP, "I_peak": AMP},
+        "formulas": ["I_sc=V_LL/(sqrt(3)*Z)",
+                     "I_peak=sqrt(2)*I_sc*(1+exp(-pi/(X/R)))"],
+        "assumptions": ["balanced three-phase bolted fault at the point of supply",
+                        "Z is the positive-sequence source impedance magnitude",
+                        "I_peak is the first-cycle peak with DC-offset decay"],
     },
 }

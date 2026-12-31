@@ -405,6 +405,90 @@ def v_fds_mesh(inp, out):
     ]
 
 
+def v_terzaghi(inp, out):
+    """Terzaghi: trig identity for Nq, term back-substitution, FS identity."""
+    phi = inp["phi_deg"]
+    checks = []
+    if phi >= 1e-12:
+        t = math.tan(math.radians(phi))
+        # tan^2(45+phi/2) == (1+sin(phi))/(1-sin(phi)): a genuinely different path.
+        n_q_id = (math.exp(math.pi * t)
+                  * (1.0 + math.sin(math.radians(phi)))
+                  / (1.0 - math.sin(math.radians(phi))))
+        checks.append(_chk("Nq_trig_identity", _close(n_q_id, out["N_q"], 1e-9),
+                           f"Nq={n_q_id:.6g}"))
+        checks.append(_chk("Nc_from_Nq", _close((out["N_q"] - 1.0) / t,
+                                                out["N_c"], 1e-9), "(Nq-1)/tan"))
+    checks.append(_chk("terms_back_substitution",
+                       _close(inp["c"] * out["N_c"] + inp["q_sur"] * out["N_q"]
+                              + 0.5 * inp["gamma"] * inp["B"] * out["N_gamma"],
+                              out["q_ult"], 1e-9),
+                       "c*Nc+q*Nq+0.5*gamma*B*N_gamma"))
+    checks.append(_chk("FS_identity", _close(out["FS"] * inp["q_applied"],
+                                             out["q_ult"], 1e-9), "FS*q=q_ult"))
+    return checks
+
+
+def v_consolidation(inp, out):
+    """Consolidation: natural-log path, strain recompute, S=strain*H."""
+    ratio = (inp["sigma0"] + inp["d_sigma"]) / inp["sigma0"]
+    s_ln = inp["Cc"] * inp["H"] / (1.0 + inp["e0"]) * math.log(ratio) / math.log(10.0)
+    return [
+        _chk("natural_log_path", _close(s_ln, out["S"], 1e-9),
+             f"ln/ln10 S={s_ln:.6g}"),
+        _chk("strain_times_H", _close(out["strain"] * inp["H"], out["S"], 1e-9),
+             "S=strain*H"),
+    ]
+
+
+def v_diaphragm(inp, out):
+    """Diaphragm force: envelope bounds, weight identity, governing case."""
+    wpx, c_min, c_max = inp["wpx"], out["Cp_min"], out["Cp_max"]
+    checks = [
+        _chk("envelope_recompute",
+             _close(c_min, 0.2 * inp["SDS"] * inp["Ie"], 1e-9)
+             and _close(c_max, 0.8 * inp["SDS"] * inp["Ie"], 1e-9),
+             "0.2/0.8*SDS*Ie"),
+        _chk("cp_within_envelope", c_min - 1e-12 <= out["Cp"] <= c_max + 1e-12,
+             f"Cp={out['Cp']:.6g} in [{c_min:.6g}, {c_max:.6g}]"),
+        _chk("weight_identity", _close(out["Fpx"], out["Cp"] * wpx, 1e-9),
+             "Fpx=Cp*wpx"),
+    ]
+    expected = ("min_envelope" if inp["C_sd"] < c_min
+                else "max_envelope" if inp["C_sd"] > c_max else "computed")
+    checks.append(_chk("governing_case_consistent",
+                       out.get("governing") == expected,
+                       f"governing={out.get('governing')!r} expected {expected!r}"))
+    return checks
+
+
+def v_cable_ampacity(inp, out):
+    """Cable ampacity: reordered product, margin and utilization identities."""
+    reordered = inp["I_base"] * inp["f_adj"] * inp["f_temp"]
+    return [
+        _chk("available_reordered_product", _close(reordered, out["available"], 1e-9),
+             "I_base*f_adj*f_temp"),
+        _chk("required_recompute", _close(inp["f_cont"] * inp["I_load"],
+                                          out["required"], 1e-9), "f_cont*I_load"),
+        _chk("margin_identity", _close(out["available"] - out["required"],
+                                       out["margin"], 1e-9), "avail-req"),
+        _chk("utilization_identity", _close(out["utilization"] * out["available"],
+                                            out["required"], 1e-9), "util*avail=req"),
+    ]
+
+
+def v_short_circuit(inp, out):
+    """Short circuit: impedance identity and peak back-substitution."""
+    z_back = inp["V_LL"] / (math.sqrt(3.0) * out["I_sc"])
+    decay = math.sqrt(2.0) * (1.0 + math.exp(-math.pi / inp["xr"]))
+    return [
+        _chk("impedance_identity", _close(z_back, inp["Z"], 1e-9),
+             "V=sqrt(3)*Z*I"),
+        _chk("peak_back_substitution", _close(out["I_peak"], out["I_sc"] * decay, 1e-9),
+             "sqrt(2)*(1+e^(-pi/(X/R)))"),
+    ]
+
+
 INDEP = {
     "beam_udl": v_beam,
     "cantilever_udl": v_cantilever,
@@ -426,6 +510,11 @@ INDEP = {
     "rankine_earth_pressure": v_rankine,
     "weir_discharge": v_weir,
     "fds_mesh_ratio": v_fds_mesh,
+    "terzaghi_bearing": v_terzaghi,
+    "consolidation_settlement": v_consolidation,
+    "diaphragm_force": v_diaphragm,
+    "cable_ampacity": v_cable_ampacity,
+    "short_circuit_current": v_short_circuit,
 }
 
 

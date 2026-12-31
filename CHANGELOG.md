@@ -6,19 +6,51 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.2] — 2026-12-31
+
 ### Added
+- Five new verified engineering solvers (25 total + `aabb_clash_check`),
+  each with independent mathematical checks in `spark/engverify.py` and
+  golden values + sabotage cases in `tests/test_engineering.py`:
+  `terzaghi_bearing` and `consolidation_settlement` (civil),
+  `diaphragm_force` with the ASCE 7 §12.10.1.1 envelope (structural),
+  `cable_ampacity` NEC-style sizing and `short_circuit_current` with
+  first-cycle DC-offset peak (electrical).
+- `sim_error_metrics` tool (CFD/FDS grid studies): RMSE, bias, MAE, max
+  error, relative RMSE, and a convergence verdict, with guaranteed
+  invariants (`RMSE >= |bias|`, `max_abs >= RMSE`) checked before
+  returning; exposed to the worker and the verifier.
+- Rubric-facing content gates in `spark/verify.py`
+  (`content_gap_problems`): a long text deliverable with no numbers
+  anywhere, or numbers with no unit token when the task asks for
+  calculations/sizing/design, becomes a verifier gap instead of an
+  invisible rubric loss (`tests/test_verify_gates.py`).
 - PDF region/crop zoom (`crop=[x0,y0,x1,y1]`, `MAX_DPI=300`) in
   `spark/vision.py` and the `inspect_visual` tool schema for reading dense
   engineering title blocks, schedules, and dimension callouts.
 - Automatic headless LibreOffice XLSX formula recalculation check
   (`recalc_xlsx_errors`) inside `spark/verify.py` (cleanly skipped when
   LibreOffice is absent; propagates `taskbridge.Cancelled`).
-- Four new verified engineering solvers (20 total + `aabb_clash_check`)
-  with independent mathematical checks in `spark/engverify.py`:
-  `npv_euac`, `rankine_earth_pressure`, `weir_discharge`, and
-  `fds_mesh_ratio`.
 - Regression suite `tests/test_refinements.py` covering golden values,
   sabotage detection, invalid inputs, PDF crop zoom, and XLSX recalc.
+
+### Changed
+- Worker prompt: first-page executive summary required (decision, numeric
+  table, risks, exclusions); solver catalog list updated; `check_units`
+  noted to cover SI and imperial.
+- Verifier prompt: explicit rubric checklist — executive summary on the
+  first page, units with every number, convergence metrics cited with
+  simulation results, no draft markers or empty sections, requirements
+  answered in the order asked.
+- `spark/agent.py` split into four focused modules with no behavior
+  change: `budget` (time budget), `tools` (tool schemas and dispatch),
+  `runner` (the model tool-calling loop, logging, compaction), and
+  `pipeline` (stage orchestration). `spark.agent` remains the
+  compatibility facade — every name it exported before the split is
+  still importable from it unchanged.
+- Every silent `try/except/pass` block is now either restructured
+  (the container probe, the ledger dump) or explicitly annotated as a
+  justified best-effort swallow, so no failure degrades invisibly.
 
 ### Changed
 - `spark/agent.py` split into four focused modules with no behavior
