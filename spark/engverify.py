@@ -336,6 +336,75 @@ def v_steel_tension(p, o):
     ]
 
 
+def v_npv_euac(inp, out):
+    """Lifecycle cost: explicit year-by-year discounted cash-flow sum & CRF*PVF=1."""
+    C0, A, S, r, n = inp["C0"], inp["A"], inp["S"], inp["r"], inp["n"]
+    checks = [
+        _chk("crf_times_pvf_unity",
+             _close(out["crf"] * out["pv_factor"], 1.0, 1e-9),
+             f"crf*pvf={out['crf'] * out['pv_factor']:.12f}"),
+        _chk("euac_identity",
+             _close(out["euac"], out["npv_cost"] * out["crf"], 1e-9),
+             f"euac={out['euac']:.6g}"),
+    ]
+    if abs(n - round(n)) < 1e-9 and 1 <= round(n) <= 500:
+        n_int = int(round(n))
+        dcf = C0 + sum(A / ((1.0 + r) ** t) for t in range(1, n_int + 1)) - S / ((1.0 + r) ** n_int)
+        checks.append(_chk("year_by_year_dcf",
+                           _close(out["npv_cost"], dcf, 1e-8),
+                           f"npv={out['npv_cost']:.6g} vs dcf={dcf:.6g}"))
+    return checks
+
+
+def v_rankine(inp, out):
+    """Rankine wall: trig identity (1-sin)/(1+sin), Ka*Kp=1, numeric pressure integral."""
+    gamma, H, phi_deg = inp["gamma"], inp["H"], inp["phi_deg"]
+    s = math.sin(math.radians(phi_deg))
+    ka_alt = (1.0 - s) / (1.0 + s)
+    p_num = _trap(lambda z: out["K_a"] * gamma * z, 0.0, H, 200)
+    m_num = _trap(lambda z: out["K_a"] * gamma * z * (H - z), 0.0, H, 200)
+    return [
+        _chk("Ka_sin_identity", _close(out["K_a"], ka_alt, 1e-9),
+             f"K_a={out['K_a']:.6f} vs {ka_alt:.6f}"),
+        _chk("Ka_Kp_reciprocal", _close(out["K_a"] * out["K_p"], 1.0, 1e-9),
+             f"Ka*Kp={out['K_a'] * out['K_p']:.12f}"),
+        _chk("P_a_numeric_integration", _close(out["P_a"], p_num, 1e-5),
+             f"P_a={out['P_a']:.6g} vs {p_num:.6g}"),
+        _chk("M_base_numeric_integration", _close(out["M_base_active"], m_num, 1e-4),
+             f"M_base={out['M_base_active']:.6g} vs {m_num:.6g}"),
+        _chk("y_bar_third_height", _close(out["y_bar"], H / 3.0, 1e-9),
+             f"y_bar={out['y_bar']:.6g}"),
+    ]
+
+
+def v_weir(inp, out):
+    """Rectangular weir: numeric velocity-head slice integration and scaling law."""
+    C_w, L, H = inp["C_w"], inp["L"], inp["H"]
+    # Q = C_w * L * int_0^H (3/2) * sqrt(h) dh
+    q_int = C_w * L * _trap(lambda h: 1.5 * math.sqrt(max(h, 0.0)), 0.0, H, 2000)
+    q_check = out["q_unit"] * L
+    return [
+        _chk("Q_numeric_head_integration", _close(out["Q"], q_int, 2e-4),
+             f"Q={out['Q']:.6g} vs {q_int:.6g}"),
+        _chk("unit_discharge_continuity", _close(out["Q"], q_check, 1e-9),
+             f"Q={out['Q']:.6g} vs q*L={q_check:.6g}"),
+        _chk("broad_crested_critical_head", _close(out["H_crit_broad"], 2.0 * H / 3.0, 1e-9),
+             f"H_crit={out['H_crit_broad']:.6g}"),
+    ]
+
+
+def v_fds_mesh(inp, out):
+    """FDS mesh ratio: back-solve HRR Q_kW from D*^(5/2) and verify ratio*dx=D*."""
+    Q_kW, dx, rho, cp, T_inf = inp["Q_kW"], inp["dx"], inp["rho"], inp["cp"], inp["T_inf"]
+    q_back = (out["D_star"] ** 2.5) * rho * (cp / 1000.0) * T_inf * math.sqrt(G)
+    return [
+        _chk("HRR_back_substitution", _close(q_back, Q_kW, 1e-9),
+             f"Q_back={q_back:.6g} vs {Q_kW:.6g}"),
+        _chk("ratio_times_dx_equals_D_star", _close(out["ratio"] * dx, out["D_star"], 1e-9),
+             f"ratio*dx={out['ratio'] * dx:.6g} vs {out['D_star']:.6g}"),
+    ]
+
+
 INDEP = {
     "beam_udl": v_beam,
     "cantilever_udl": v_cantilever,
@@ -353,6 +422,10 @@ INDEP = {
     "steel_tension_lrfd": v_steel_tension,
     "pipe_headloss": v_pipe,
     "orifice_flow": v_orifice,
+    "npv_euac": v_npv_euac,
+    "rankine_earth_pressure": v_rankine,
+    "weir_discharge": v_weir,
+    "fds_mesh_ratio": v_fds_mesh,
 }
 
 

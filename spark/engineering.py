@@ -8,7 +8,7 @@ these through the ``solve_engineering`` tool, and every result is checked
 by an independent method in :mod:`spark.engverify` before it is labeled
 ``verified``.
 
-Golden values for all thirteen tools (hand-checked) live in
+Golden values for the engineering solvers (hand-checked) live in
 ``tests/test_engineering.py``.
 """
 
@@ -38,6 +38,9 @@ RHO = (-3, 1, 0, 0)
 MU = (-1, 1, -1, 0)
 RES_PER_LEN = (1, 1, -3, -2)
 AREA = (2, 0, 0, 0)
+UNIT_WT = (-2, 1, -2, 0)
+FORCE_PER_LEN = (0, 1, -2, 0)
+MOMENT_PER_LEN = (1, 1, -2, 0)
 
 
 def _pos(**kw):
@@ -330,6 +333,62 @@ def feeder_losses(I, L, R_p, V_LL, pf):
     }
 
 
+def npv_euac(C0, A, S, r, n):
+    """Lifecycle present worth (cost) and equivalent uniform annual cost."""
+    if C0 < 0 or A < 0 or S < 0:
+        raise EngineeringError("C0, A, and S must be non-negative")
+    if not (0.0 < r < 1.0):
+        raise EngineeringError("r must satisfy 0 < r < 1")
+    _pos(n=n)
+    disc = (1.0 + r) ** n
+    pvf = (1.0 - 1.0 / disc) / r
+    crf = r * disc / (disc - 1.0)
+    npv_cost = C0 + A * pvf - S / disc
+    euac = npv_cost * crf
+    return {"pv_factor": pvf, "crf": crf, "npv_cost": npv_cost, "euac": euac}
+
+
+def rankine_earth_pressure(gamma, H, phi_deg):
+    """Rankine active/passive lateral earth pressure on a vertical wall (per m)."""
+    _pos(gamma=gamma, H=H)
+    if not (0.0 < phi_deg < 60.0):
+        raise EngineeringError("phi_deg must satisfy 0 < phi_deg < 60")
+    half = math.radians(phi_deg) / 2.0
+    qtr = math.pi / 4.0
+    K_a = math.tan(qtr - half) ** 2
+    K_p = math.tan(qtr + half) ** 2
+    P_a = 0.5 * K_a * gamma * H ** 2
+    P_p = 0.5 * K_p * gamma * H ** 2
+    y_bar = H / 3.0
+    M_base_active = P_a * y_bar
+    return {
+        "K_a": K_a,
+        "K_p": K_p,
+        "P_a": P_a,
+        "P_p": P_p,
+        "y_bar": y_bar,
+        "M_base_active": M_base_active,
+    }
+
+
+def weir_discharge(C_w, L, H):
+    """Rectangular weir discharge Q = C_w * L * H^(3/2) (SI units)."""
+    _pos(C_w=C_w, L=L, H=H)
+    Q = C_w * L * (H ** 1.5)
+    q_unit = Q / L
+    H_crit_broad = (2.0 / 3.0) * H
+    return {"Q": Q, "q_unit": q_unit, "H_crit_broad": H_crit_broad}
+
+
+def fds_mesh_ratio(Q_kW, dx, rho, cp, T_inf):
+    """FDS characteristic fire diameter D* and resolution ratio D*/dx."""
+    _pos(Q_kW=Q_kW, dx=dx, rho=rho, cp=cp, T_inf=T_inf)
+    cp_kJ = cp / 1000.0
+    D_star = (Q_kW / (rho * cp_kJ * T_inf * math.sqrt(G))) ** 0.4
+    ratio = D_star / dx
+    return {"D_star": D_star, "ratio": ratio}
+
+
 TOOLS = {
     "beam_udl": {
         "discipline": "structural",
@@ -529,5 +588,55 @@ TOOLS = {
                      "loss_frac=P_loss/P_delivered"],
         "assumptions": ["balanced three phase", "resistive losses only",
                         "R_p per phase per length"],
+    },
+    "npv_euac": {
+        "discipline": "mechanical",
+        "fn": npv_euac,
+        "params": {"C0": DIMLESS, "A": DIMLESS, "S": DIMLESS,
+                   "r": DIMLESS, "n": DIMLESS},
+        "example_units": {"C0": "", "A": "", "S": "", "r": "", "n": ""},
+        "outputs": {"pv_factor": DIMLESS, "crf": DIMLESS,
+                    "npv_cost": DIMLESS, "euac": DIMLESS},
+        "formulas": ["PVF=(1-(1+r)^-n)/r", "CRF=r(1+r)^n/((1+r)^n-1)",
+                     "NPV=C0+A*PVF-S*(1+r)^-n", "EUAC=NPV*CRF"],
+        "assumptions": ["end-of-year cash flows",
+                        "constant annual cost A over n years",
+                        "constant discount rate r (decimal)"],
+    },
+    "rankine_earth_pressure": {
+        "discipline": "civil",
+        "fn": rankine_earth_pressure,
+        "params": {"gamma": UNIT_WT, "H": LEN, "phi_deg": DIMLESS},
+        "example_units": {"gamma": "kN/m^3", "H": "m", "phi_deg": ""},
+        "outputs": {"K_a": DIMLESS, "K_p": DIMLESS,
+                    "P_a": FORCE_PER_LEN, "P_p": FORCE_PER_LEN,
+                    "y_bar": LEN, "M_base_active": MOMENT_PER_LEN},
+        "formulas": ["K_a=tan^2(45-phi/2)", "K_p=tan^2(45+phi/2)",
+                     "P=0.5*K*gamma*H^2", "y_bar=H/3", "M_base=P_a*H/3"],
+        "assumptions": ["cohesionless dry backfill",
+                        "vertical smooth wall, horizontal ground",
+                        "forces and moments per unit wall length"],
+    },
+    "weir_discharge": {
+        "discipline": "civil",
+        "fn": weir_discharge,
+        "params": {"C_w": DIMLESS, "L": LEN, "H": LEN},
+        "example_units": {"C_w": "", "L": "m", "H": "m"},
+        "outputs": {"Q": FLOW, "q_unit": (2, 0, -1, 0), "H_crit_broad": LEN},
+        "formulas": ["Q=C_w*L*H^(3/2)", "q=Q/L", "y_c=(2/3)*H"],
+        "assumptions": ["free unsubmerged rectangular weir flow",
+                        "C_w in SI (m^0.5/s), e.g. ~1.70 broad-crested, ~1.84 sharp-crested"],
+    },
+    "fds_mesh_ratio": {
+        "discipline": "mechanical",
+        "fn": fds_mesh_ratio,
+        "params": {"Q_kW": DIMLESS, "dx": LEN, "rho": RHO,
+                   "cp": DIMLESS, "T_inf": DIMLESS},
+        "example_units": {"Q_kW": "", "dx": "m", "rho": "kg/m^3",
+                          "cp": "", "T_inf": ""},
+        "outputs": {"D_star": LEN, "ratio": DIMLESS},
+        "formulas": ["D*=(Q/(rho*c_p*T_inf*sqrt(g)))^(2/5)", "ratio=D*/dx"],
+        "assumptions": ["Q_kW in kW, cp in J/(kg*K), T_inf in K",
+                        "coarse ~4, moderate ~10, fine ~16 per NUREG-1824"],
     },
 }

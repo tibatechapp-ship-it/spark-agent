@@ -217,10 +217,12 @@ TOOLS = [
         "inspect_visual",
         "Render a PDF drawing page or inspect a PNG/JPEG/WEBP/GIF image"
         " visually (attaches a high-detail multimodal image block for the"
-        " next turn plus extracted text preview).",
+        " next turn plus extracted text preview). Pass crop as a JSON list"
+        " [x0,y0,x1,y1] in 0..1 to zoom into a table or title block.",
         path="string",
         page="integer",
         dpi="integer",
+        crop="string",
         required=("path",),
     ),
     _tool(
@@ -664,6 +666,7 @@ async def run_tool(session, fn, mcp_map=None, ledger=None, state=None,
                 args.get("path", ""),
                 page=args.get("page", 1),
                 dpi=args.get("dpi", vision.DEFAULT_DPI),
+                crop=args.get("crop"),
             )
             if res.get("ok") and res.get("image_block") and state is not None:
                 imgs = state.setdefault("pending_images", [])

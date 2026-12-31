@@ -127,7 +127,7 @@ and makes no network calls beyond the model endpoint it is given.
 | `spark/ledger.py` | Evidence ledger with quantity-aware conflict detection |
 | `spark/mcp.py` | Task MCP server integration |
 | `spark/verify.py` | Programmatic deliverable checks and forensics |
-| `spark/engineering.py` | Deterministic engineering solvers (16 tools + AABB clash check) |
+| `spark/engineering.py` | Deterministic engineering solvers (20 tools + AABB clash check) |
 | `spark/engverify.py` | Independent mathematical checks for engineering solvers |
 | `spark/units.py` | Unit conversion and dimensional helpers |
 | `spark/vision.py` | PDF drawing rendering and multimodal image inspection |

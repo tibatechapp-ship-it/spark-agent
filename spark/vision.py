@@ -27,7 +27,7 @@ MAX_IMAGE_BYTES = 2 * 1024 * 1024  # 2 MiB raw image cap per inspection
 MAX_CACHE_ITEMS = 24
 DEFAULT_DPI = 150
 MIN_DPI = 72
-MAX_DPI = 220
+MAX_DPI = 300
 
 _CACHE = {}
 
@@ -92,7 +92,32 @@ def clear_cache():
     _CACHE.clear()
 
 
-def _container_render_script(path, page, dpi):
+def _normalize_crop(crop):
+    """Validates a normalized crop box ``[x0, y0, x1, y1]`` in ``[0, 1]``.
+
+    Returns a 4-tuple of rounded floats ``(x0, y0, x1, y1)`` when valid,
+    ``None`` when ``crop`` is omitted/empty, or raises ``ValueError`` for
+    malformed boxes (out of bounds, inverted, or degenerate < 2% span).
+    """
+    if crop is None or crop == "" or crop == []:
+        return None
+    if isinstance(crop, str):
+        try:
+            crop = json.loads(crop)
+        except ValueError as exc:
+            raise ValueError(f"crop must be a 4-number list: {exc}") from exc
+    if not isinstance(crop, (list, tuple)) or len(crop) != 4:
+        raise ValueError("crop must be [x0, y0, x1, y1] in 0..1")
+    vals = [float(v) for v in crop]
+    if any(not (0.0 <= v <= 1.0) for v in vals):
+        raise ValueError("crop coordinates must lie within [0, 1]")
+    x0, y0, x1, y1 = vals
+    if x1 - x0 < 0.02 or y1 - y0 < 0.02:
+        raise ValueError("crop box width and height must each be >= 0.02")
+    return tuple(round(v, 4) for v in (x0, y0, x1, y1))
+
+
+def _container_render_script(path, page, dpi, crop=None):
     """Python script run inside the task container to render one PDF page.
 
     Prints a *small* JSON line only (render path, size, page count, text
@@ -104,6 +129,7 @@ def _container_render_script(path, page, dpi):
         "path": path,
         "page": page,
         "dpi": dpi,
+        "crop": list(crop) if crop else None,
     })
     return (
         "python3 - <<'PY'\n"
@@ -151,6 +177,21 @@ def _container_render_script(path, page, dpi):
         "        if shutil.which('pdftotext'):\n"
         "            r = subprocess.run(['pdftotext', '-f', str(pg), '-l', str(pg), '-layout', '--', p, '-'], capture_output=True, text=True, timeout=20)\n"
         "            text_hint = (r.stdout or '')[:1200]\n"
+        "        if png_path and os.path.isfile(png_path) and cfg.get('crop'):\n"
+        "            x0, y0, x1, y1 = cfg['crop']\n"
+        "            try:\n"
+        "                from PIL import Image\n"
+        "                with Image.open(png_path) as im:\n"
+        "                    w, h = im.size\n"
+        "                    box = (int(x0 * w), int(y0 * h), max(int(x0 * w) + 1, int(x1 * w)), max(int(y0 * h) + 1, int(y1 * h)))\n"
+        "                    cropped = im.crop(box)\n"
+        "                    crop_path = os.path.join(tmp, 'crop.png')\n"
+        "                    cropped.save(crop_path)\n"
+        "                    png_path = crop_path\n"
+        "                    out['crop_applied'] = True\n"
+        "            except Exception as cexc:\n"
+        "                out['crop_applied'] = False\n"
+        "                out['crop_warning'] = f'{type(cexc).__name__}: {cexc}'\n"
         "        if png_path and os.path.isfile(png_path):\n"
         "            out.update({'ok': True, 'render_path': png_path, 'size': os.path.getsize(png_path), 'text_hint': text_hint})\n"
         "        else:\n"
@@ -224,7 +265,7 @@ def _fail(raw_path, message, text_hint=""):
     return {"ok": False, "summary": f"inspect_visual failed for {raw_path}: {message}{extra}"}
 
 
-async def inspect_visual(session, path, page=1, dpi=DEFAULT_DPI, force_refresh=False):
+async def inspect_visual(session, path, page=1, dpi=DEFAULT_DPI, force_refresh=False, crop=None):
     """Inspects an image or PDF page inside the task container.
 
     Image bytes travel over ``session.read_file`` (10 MB protocol path);
@@ -235,7 +276,9 @@ async def inspect_visual(session, path, page=1, dpi=DEFAULT_DPI, force_refresh=F
         session: Active ``taskbridge.Session``.
         path: Path to a PNG/JPEG/WEBP/GIF image or PDF file inside the container.
         page: 1-based page number for PDF files.
-        dpi: Render DPI for PDF pages (clamped to 72..220).
+        dpi: Render DPI for PDF pages (clamped to 72..300).
+        crop: Optional normalized box ``[x0, y0, x1, y1]`` in ``0..1`` to
+            zoom into a drawing region, title block, or schedule table.
         force_refresh: Bypass the cache and re-read the file.
 
     Returns:
@@ -254,15 +297,19 @@ async def inspect_visual(session, path, page=1, dpi=DEFAULT_DPI, force_refresh=F
     pg = _clamp_int(page, 1, 500, 1)
     r_dpi = _clamp_int(dpi, MIN_DPI, MAX_DPI, DEFAULT_DPI)
     _safe_qpath(raw_path)  # early path sanity & dash guard
+    try:
+        norm_crop = _normalize_crop(crop)
+    except ValueError as exc:
+        return {"ok": False, "summary": f"inspect_visual error: {exc}"}
     sid = getattr(session, "task_id", None) or id(session)
-    cache_key = (sid, raw_path, pg, r_dpi)
+    cache_key = (sid, raw_path, pg, r_dpi, norm_crop)
     if not force_refresh and cache_key in _CACHE:
         return _CACHE[cache_key]
 
     if ext != ".pdf":
         result = await _inspect_image(session, raw_path, ext)
     else:
-        result = await _inspect_pdf(session, raw_path, pg, r_dpi)
+        result = await _inspect_pdf(session, raw_path, pg, r_dpi, crop=norm_crop)
 
     if len(_CACHE) >= MAX_CACHE_ITEMS:
         oldest = next(iter(_CACHE))
@@ -291,12 +338,12 @@ async def _inspect_image(session, raw_path, ext):
     return _build_result(raw_path, None, 0, mime, raw_bytes, "", None)
 
 
-async def _inspect_pdf(session, raw_path, page, dpi):
+async def _inspect_pdf(session, raw_path, page, dpi, crop=None):
     """Renders one PDF page in the container and reads the PNG back."""
     render_dpi = dpi
     payload = None
     for attempt_dpi in (render_dpi, max(MIN_DPI, int(render_dpi * 0.6))):
-        res = await session.exec(_container_render_script(raw_path, page, attempt_dpi))
+        res = await session.exec(_container_render_script(raw_path, page, attempt_dpi, crop=crop))
         payload = _parse_exec_json(res)
         if payload is None:
             return _fail(
@@ -334,10 +381,17 @@ async def _inspect_pdf(session, raw_path, page, dpi):
             )
         if not _check_magic(raw_bytes, "image/png"):
             return _fail(raw_path, "the rendered page is not a valid PNG")
-        return _build_result(
+        built = _build_result(
             raw_path, page, dpi, "image/png", raw_bytes,
             payload.get("text_hint") or "", payload.get("page_count"),
         )
+        if crop:
+            if payload.get("crop_applied"):
+                built["crop"] = list(crop)
+                built["summary"] += f" [crop={list(crop)}]"
+            elif payload.get("crop_warning"):
+                built["summary"] += f" [crop skipped: {payload['crop_warning']}]"
+        return built
     finally:
         if tmp_dir:
             try:  # best-effort cleanup; /tmp in the container is ephemeral

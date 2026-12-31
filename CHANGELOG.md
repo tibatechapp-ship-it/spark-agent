@@ -4,6 +4,25 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- PDF region/crop zoom (`crop=[x0,y0,x1,y1]`, `MAX_DPI=300`) in
+  `spark/vision.py` and the `inspect_visual` tool schema for reading dense
+  engineering title blocks, schedules, and dimension callouts.
+- Automatic headless LibreOffice XLSX formula recalculation check
+  (`recalc_xlsx_errors`) inside `spark/verify.py` (cleanly skipped when
+  LibreOffice is absent; propagates `taskbridge.Cancelled`).
+- Four new verified engineering solvers (20 total + `aabb_clash_check`)
+  with independent mathematical checks in `spark/engverify.py`:
+  `npv_euac`, `rankine_earth_pressure`, `weir_discharge`, and
+  `fds_mesh_ratio`.
+- Regression suite `tests/test_refinements.py` covering golden values,
+  sabotage detection, invalid inputs, PDF crop zoom, and XLSX recalc.
+
+### Fixed
+- Updated stale expected test count in `OPERATIONS.md`.
+
 ## [0.3.1] — 2026-12-31
 
 ### Added

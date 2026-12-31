@@ -349,6 +349,61 @@ def scan_docx_placeholders(raw_bytes, label="document.docx"):
         return [f"format: {label} DOCX XML check failed ({type(exc).__name__})"]
 
 
+async def recalc_xlsx_errors(session, path):
+    """Recalculates an XLSX with LibreOffice (if installed) and scans errors.
+
+    Returns an empty list when LibreOffice is absent or recalculation is
+    unavailable, so environments without LibreOffice never get false alarms.
+    Always propagates ``taskbridge.Cancelled``.
+    """
+    script = (
+        "python3 - <<'PY'\n"
+        "import json, os, shutil, subprocess, tempfile\n"
+        f"src = os.path.abspath({path!r})\n"
+        "lo = shutil.which('libreoffice') or shutil.which('soffice')\n"
+        "if not lo:\n"
+        "    print(json.dumps({'available': False}))\n"
+        "else:\n"
+        "    tmp = tempfile.mkdtemp(prefix='spark_recalc_')\n"
+        "    out = {'available': True, 'tmp_dir': tmp, 'ok': False}\n"
+        "    try:\n"
+        "        subprocess.run([lo, '--headless', '--convert-to', 'xlsx', '--outdir', tmp, src], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)\n"
+        "        cand = os.path.join(tmp, os.path.basename(src))\n"
+        "        if os.path.isfile(cand):\n"
+        "            out.update({'ok': True, 'recalc_path': cand})\n"
+        "    except Exception as exc:\n"
+        "        out['error'] = f'{type(exc).__name__}: {exc}'\n"
+        "    print(json.dumps(out))\n"
+        "PY"
+    )
+    tmp_dir = ""
+    try:
+        res = await session.exec(script)
+        raw_out = (res.get("output") or "").strip() if isinstance(res, dict) else ""
+        if not raw_out:
+            return []
+        meta = json.loads(raw_out.splitlines()[-1])
+        if not meta.get("available"):
+            return []
+        tmp_dir = meta.get("tmp_dir") or ""
+        if not meta.get("ok") or not meta.get("recalc_path"):
+            return []
+        recalc_bytes = await session.read_file(meta["recalc_path"])
+        return scan_xlsx_errors(recalc_bytes, f"{path} (recalculated)")
+    except taskbridge.Cancelled:
+        raise
+    except Exception:  # pylint: disable=broad-exception-caught
+        return []
+    finally:
+        if tmp_dir:
+            try:
+                await session.exec(f"rm -rf {_shq(tmp_dir)}")
+            except taskbridge.Cancelled:
+                raise
+            except Exception:  # pylint: disable=broad-exception-caught
+                pass
+
+
 async def _check_format(session, path):
     """Validates one deliverable's format by magic bytes or stdlib parsing.
 
@@ -410,7 +465,10 @@ async def _check_format(session, path):
                                     f"format: {path} has corrupt zip entry {bad}"
                                 )
                             elif ext == ".xlsx":
-                                problems += scan_xlsx_errors(data, path)
+                                static_errs = scan_xlsx_errors(data, path)
+                                problems += static_errs
+                                if not static_errs:
+                                    problems += await recalc_xlsx_errors(session, path)
                             elif ext == ".docx":
                                 problems += scan_docx_placeholders(data, path)
                             elif ext == ".zip":

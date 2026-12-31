@@ -48,7 +48,7 @@ computing.
 - For a standard calculation (beam, cantilever, point load, buckling, \
 steel tension, hydrostatic wall, channel flow, concrete mix, heat \
 exchanger LMTD, three-phase power, voltage drop, feeder losses, pump, \
-pipe friction, duct friction, orifice), prefer the solve_engineering \
+pipe friction, duct friction, orifice, lifecycle NPV/EUAC, Rankine earth pressure, weir discharge, FDS mesh ratio), prefer the solve_engineering \
 tool: it checks units and verifies the result by an independent method. check_units converts between units with dimensional \
 checking; list_engineering_tools shows the catalog.
 - Carry units through every calculation and state them in every result.
@@ -77,6 +77,8 @@ verbatim from the instruction; reopen each file after writing to check it.
 - Keep binary formats (docx, xlsx, zip) valid: build them with python3 \
 libraries in the container, or edit the provided file. Verify any \
 submission.zip opens cleanly and passes CRC testzip().
+
+- For dense PDF drawings/schedules, call inspect_visual with `crop="[x0,y0,x1,y1]"` (normalized 0..1, up to 300 DPI) to zoom into title blocks, dimensions, and tables.
 
 Binary deliverable recipes (run via python3 in the container):
 - XLSX (`openpyxl`): write typed numbers (not formatted strings) in value \
