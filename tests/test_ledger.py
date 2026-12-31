@@ -161,3 +161,15 @@ def test_from_dict_is_bounded():
     }
     ledger = FactLedger.from_dict(data)
     assert [e.value for e in ledger.all()] == ["3", "4"]
+
+
+def test_unit_aware_conflicts_normalize_compatible_units():
+    ledger = FactLedger()
+    ledger.add("1000", "a.xlsx", "B2", unit="W", quantity="power")
+    ledger.add("1", "b.pdf", "p.1", unit="kW", quantity="power")
+    assert ledger.conflicts() == []
+
+    ledger2 = FactLedger()
+    ledger2.add("10", "a.md", "s1", unit="m", quantity="span")
+    ledger2.add("10", "b.md", "s2", unit="ft", quantity="span")
+    assert len(ledger2.conflicts()) == 1

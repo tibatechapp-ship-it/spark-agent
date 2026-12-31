@@ -23,6 +23,8 @@ limit, and the whole ledger round-trips through ``to_dict`` /
 import math
 import time
 
+from . import units
+
 #: Facts kept at once; ``render`` caps what reaches a prompt anyway.
 DEFAULT_MAX_ITEMS = 500
 
@@ -58,6 +60,21 @@ def _values_differ(a, b):
     if math.isnan(fa) and math.isnan(fb):
         return False
     return fa != fb
+
+
+def _items_differ(a, b):
+    """Compares two Evidence items, normalizing compatible units when possible."""
+    ua, ub = (a.unit or "").strip(), (b.unit or "").strip()
+    if ua and ub:
+        try:
+            va, da = units.to_si(float(a.value), units.clean_unit(ua))
+            vb, db = units.to_si(float(b.value), units.clean_unit(ub))
+        except (TypeError, ValueError, units.UnitError):
+            return _values_differ(a.value, b.value)
+        if not units.dim_ok(da, db):
+            return True
+        return not math.isclose(va, vb, rel_tol=1e-9, abs_tol=1e-12)
+    return _values_differ(a.value, b.value)
 
 
 class Evidence:
@@ -158,8 +175,8 @@ class FactLedger:
                 continue
             first, others = entries[0], []
             for item in entries[1:]:
-                if _values_differ(first.value, item.value) and all(
-                    _values_differ(item.value, other.value) for other in others):
+                if _items_differ(first, item) and all(
+                    _items_differ(item, other) for other in others):
                     others.append(item)
             out.extend((first, other) for other in others)
         return out

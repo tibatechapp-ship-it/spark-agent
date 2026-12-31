@@ -22,4 +22,4 @@ Package layout (one owner per module; public signatures are contracts):
 - ``vision``     PDF drawing rendering and multimodal image attachment
 """
 
-__version__ = "0.3.2"
+__version__ = "0.3.3"

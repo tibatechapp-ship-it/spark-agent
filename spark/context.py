@@ -16,11 +16,13 @@ Owns the message list and every transformation applied to it:
 import json
 import os
 
+import taskbridge
+
 RESULT_CHARS = 20_000
 CUT_KEEP = 1000
 UNREAD_KEEP = 600
 KEEP_RECENT_RESULTS = 12
-COMPACT_AT_TOKENS = int(os.environ.get("SPARK_COMPACT_AT_TOKENS", "150000"))
+COMPACT_AT_TOKENS = int(os.environ.get("SPARK_COMPACT_AT_TOKENS", os.environ.get("SPARK_COMPACT_TOKENS", "150000")))
 MAX_NUDGES = 3
 
 SUMMARY_PROMPT = (
@@ -235,6 +237,8 @@ class Context:
                         if log:
                             await log(f"context: summarized {cut - 2} earlier message(s)")
                         return True
+                except taskbridge.Cancelled:
+                    raise
                 except Exception as exc:  # pylint: disable=broad-exception-caught
                     if log:
                         await log(f"context: summary skipped ({type(exc).__name__})")

@@ -31,7 +31,8 @@ _BIG_WINDOW = any(
                                      "carbon", "neon", "hydrogen")
 )
 COMPACT_TOKENS = int(os.environ.get(
-    "SPARK_COMPACT_TOKENS", "400000" if _BIG_WINDOW else "100000"
+    "SPARK_COMPACT_AT_TOKENS",
+    os.environ.get("SPARK_COMPACT_TOKENS", "400000" if _BIG_WINDOW else "100000"),
 ))
 COMPACT_MIN_MESSAGES = 24  # a shorter conversation is never summarized
 COMPACT_KEEP_RECENT = 12  # newest messages always kept verbatim
@@ -183,7 +184,7 @@ async def run_role(session, client, ctx, tools, until, final=False,
     The role's final text response (possibly empty; a best-effort answer
     rather than an error when the context cannot be shortened).
   """
-    nudges, head, best, compacted = 0, "", "", False
+    nudges, head, best, compacted_at = 0, "", "", 0
     while True:
         left = session.time_left()  # None when the task has no time limit
         wrap_up = left is not None and left < until
@@ -221,10 +222,9 @@ async def run_role(session, client, ctx, tools, until, final=False,
         except llm.ContextFullError:
             if ctx.shorten():
                 continue
-            if not compacted:
-                compacted = True
-                if await _compact(session, client, ctx):
-                    continue
+            if await _compact(session, client, ctx):
+                compacted_at = ctx.estimate_prompt_tokens()
+                continue
             return best or head  # nothing left to shorten: answer so far
         text = head + reply.text
         if text:
@@ -282,9 +282,9 @@ async def run_role(session, client, ctx, tools, until, final=False,
             if note:
                 await _safe_log(session, f"heartbeat: {note[:120]}")
                 ctx.add({"role": "user", "content": note})
-        if (not compacted and reply.usage
-            and reply.usage[0] >= COMPACT_TOKENS):
+        if (reply.usage and reply.usage[0] >= COMPACT_TOKENS
+            and reply.usage[0] >= compacted_at + max(20000, COMPACT_TOKENS // 4)):
             # Proactive compaction: keep the worker's own findings alive on
             # long runs instead of shredding them on the next overflow 400.
-            compacted = True
-            await _compact(session, client, ctx)
+            if await _compact(session, client, ctx):
+                compacted_at = ctx.estimate_prompt_tokens()

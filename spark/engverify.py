@@ -406,7 +406,7 @@ def v_fds_mesh(inp, out):
 
 
 def v_terzaghi(inp, out):
-    """Terzaghi: trig identity for Nq, term back-substitution, FS identity."""
+    """Bearing capacity: trig identity for Nq, phi=0 limit, back-substitution, FS."""
     phi = inp["phi_deg"]
     checks = []
     if phi >= 1e-12:
@@ -419,6 +419,10 @@ def v_terzaghi(inp, out):
                            f"Nq={n_q_id:.6g}"))
         checks.append(_chk("Nc_from_Nq", _close((out["N_q"] - 1.0) / t,
                                                 out["N_c"], 1e-9), "(Nq-1)/tan"))
+    else:
+        checks.append(_chk("Nc_prandtl_limit",
+                           _close(out["N_c"], math.pi + 2.0, 1e-9),
+                           "Nc(0)=pi+2"))
     checks.append(_chk("terms_back_substitution",
                        _close(inp["c"] * out["N_c"] + inp["q_sur"] * out["N_q"]
                               + 0.5 * inp["gamma"] * inp["B"] * out["N_gamma"],
@@ -447,8 +451,8 @@ def v_diaphragm(inp, out):
     checks = [
         _chk("envelope_recompute",
              _close(c_min, 0.2 * inp["SDS"] * inp["Ie"], 1e-9)
-             and _close(c_max, 0.8 * inp["SDS"] * inp["Ie"], 1e-9),
-             "0.2/0.8*SDS*Ie"),
+             and _close(c_max, 0.4 * inp["SDS"] * inp["Ie"], 1e-9),
+             "0.2/0.4*SDS*Ie"),
         _chk("cp_within_envelope", c_min - 1e-12 <= out["Cp"] <= c_max + 1e-12,
              f"Cp={out['Cp']:.6g} in [{c_min:.6g}, {c_max:.6g}]"),
         _chk("weight_identity", _close(out["Fpx"], out["Cp"] * wpx, 1e-9),

@@ -338,12 +338,17 @@ def npv_euac(C0, A, S, r, n):
     """Lifecycle present worth (cost) and equivalent uniform annual cost."""
     if C0 < 0 or A < 0 or S < 0:
         raise EngineeringError("C0, A, and S must be non-negative")
-    if not (0.0 < r < 1.0):
-        raise EngineeringError("r must satisfy 0 < r < 1")
+    if not (0.0 <= r < 1.0):
+        raise EngineeringError("r must satisfy 0 <= r < 1")
     _pos(n=n)
-    disc = (1.0 + r) ** n
-    pvf = (1.0 - 1.0 / disc) / r
-    crf = r * disc / (disc - 1.0)
+    if r == 0.0:
+        pvf = float(n)
+        crf = 1.0 / float(n)
+        disc = 1.0
+    else:
+        disc = (1.0 + r) ** n
+        pvf = (1.0 - 1.0 / disc) / r
+        crf = r * disc / (disc - 1.0)
     npv_cost = C0 + A * pvf - S / disc
     euac = npv_cost * crf
     return {"pv_factor": pvf, "crf": crf, "npv_cost": npv_cost, "euac": euac}
@@ -387,16 +392,30 @@ def fds_mesh_ratio(Q_kW, dx, rho, cp, T_inf):
     cp_kJ = cp / 1000.0
     D_star = (Q_kW / (rho * cp_kJ * T_inf * math.sqrt(G))) ** 0.4
     ratio = D_star / dx
-    return {"D_star": D_star, "ratio": ratio}
+    out = {"D_star": D_star, "ratio": ratio}
+    warnings = []
+    if T_inf < 150.0:
+        warnings.append(
+            f"T_inf={T_inf} looks like Celsius rather than Kelvin; pass ambient temperature in K (e.g. 293.15)"
+        )
+    if cp < 100.0:
+        warnings.append(
+            f"cp={cp} looks like kJ/(kg*K) rather than J/(kg*K); pass specific heat in J/(kg*K) (e.g. 1005)"
+        )
+    if warnings:
+        out["warning"] = "; ".join(warnings)
+    return out
 
 
 def terzaghi_bearing(c, q_sur, gamma, B, phi_deg, q_applied):
-    """Terzaghi strip-footing ultimate bearing capacity and safety factor.
+    """Strip-footing ultimate bearing capacity and safety factor.
 
-  Bearing-capacity factors follow Terzaghi's closed forms: ``Nq =
-  e^(pi*tan(phi))*tan^2(45+phi/2)``, ``Nc = (Nq-1)/tan(phi)``, and the
-  common approximation ``N_gamma = 2*(Nq+1)*tan(phi)``.
-  """
+    Uses the Prandtl/Reissner closed forms for ``Nq`` and ``Nc``
+    (``Nq = e^(pi*tan(phi))*tan^2(45+phi/2)``, ``Nc = (Nq-1)/tan(phi)``,
+    continuous limit ``Nc = pi + 2 ≈ 5.1416`` at ``phi = 0``) and Vesic's
+    approximation ``N_gamma = 2*(Nq+1)*tan(phi)``. Retained under the
+    ``terzaghi_bearing`` tool name for API compatibility.
+    """
     if phi_deg < 0.0 or phi_deg >= 45.0:
         raise EngineeringError(
             "phi_deg must be in [0, 45) for the Terzaghi solution"
@@ -405,7 +424,7 @@ def terzaghi_bearing(c, q_sur, gamma, B, phi_deg, q_applied):
     if c < 0.0 or q_sur < 0.0:
         raise EngineeringError("c and q_sur must be >= 0")
     if phi_deg < 1e-12:
-        n_c, n_q, n_g = 5.7, 1.0, 0.0
+        n_c, n_q, n_g = math.pi + 2.0, 1.0, 0.0
     else:
         t = math.tan(math.radians(phi_deg))
         n_q = math.exp(math.pi * t) * math.tan(math.radians(45.0 + phi_deg / 2.0)) ** 2
@@ -437,12 +456,13 @@ def consolidation_settlement(Cc, e0, H, sigma0, d_sigma):
 def diaphragm_force(wpx, SDS, Ie, C_sd):
     """ASCE 7 seismic diaphragm design force with the code envelope.
 
-  ``Fpx = C_sd*wpx``, clamped to the ASCE 7 §12.10.1.1 envelope
-  ``0.2*SDS*Ie <= Fpx/wpx <= 0.8*SDS*Ie``; the governing case is named.
-  """
+    ``Fpx = C_sd*wpx``, clamped to the ASCE 7 §12.10.1.1 envelope
+    ``0.2*SDS*Ie <= Fpx/wpx <= 0.4*SDS*Ie`` (Eqs. 12.10-2 and 12.10-3);
+    the governing case is named.
+    """
     _pos(wpx=wpx, SDS=SDS, Ie=Ie, C_sd=C_sd)
     c_min = 0.2 * SDS * Ie
-    c_max = 0.8 * SDS * Ie
+    c_max = 0.4 * SDS * Ie
     c_used = min(max(C_sd, c_min), c_max)
     if C_sd < c_min:
         governing = "min_envelope"
@@ -749,7 +769,7 @@ TOOLS = {
                      "NPV=C0+A*PVF-S*(1+r)^-n", "EUAC=NPV*CRF"],
         "assumptions": ["end-of-year cash flows",
                         "constant annual cost A over n years",
-                        "constant discount rate r (decimal)"],
+                        "constant discount rate r (decimal, 0 <= r < 1)"],
     },
     "rankine_earth_pressure": {
         "discipline": "civil",
@@ -784,7 +804,7 @@ TOOLS = {
                           "cp": "", "T_inf": ""},
         "outputs": {"D_star": LEN, "ratio": DIMLESS},
         "formulas": ["D*=(Q/(rho*c_p*T_inf*sqrt(g)))^(2/5)", "ratio=D*/dx"],
-        "assumptions": ["Q_kW in kW, cp in J/(kg*K), T_inf in K",
+        "assumptions": ["Q_kW in kW, cp in J/(kg*K) (~1005 for air), T_inf in K (~293.15 ambient)",
                         "coarse ~4, moderate ~10, fine ~16 per NUREG-1824"],
     },
     "terzaghi_bearing": {
@@ -799,9 +819,9 @@ TOOLS = {
         "formulas": ["Nq=e^(pi*tan(phi))*tan^2(45+phi/2)", "Nc=(Nq-1)/tan(phi)",
                      "N_gamma=2*(Nq+1)*tan(phi)",
                      "q_ult=c*Nc+q*Nq+0.5*gamma*B*N_gamma", "FS=q_ult/q_applied"],
-        "assumptions": ["strip footing, Terzaghi general shear failure",
+        "assumptions": ["strip footing, general shear failure (Prandtl/Reissner Nc/Nq, Vesic N_gamma; Nc(0)=pi+2)",
                         "phi_deg in [0, 45); cohesionless or cohesive-frictional soil",
-                        "N_gamma is the common 2*(Nq+1)*tan(phi) approximation",
+                        "note: classical Terzaghi factors differ slightly (e.g., Nc(0)=5.7 vs Prandtl 5.14)",
                         "per unit footing length"],
     },
     "consolidation_settlement": {
@@ -826,7 +846,7 @@ TOOLS = {
         "example_units": {"wpx": "kN", "SDS": "", "Ie": "", "C_sd": ""},
         "outputs": {"Fpx": FORCE, "Cp": DIMLESS, "Cp_min": DIMLESS,
                     "Cp_max": DIMLESS},
-        "formulas": ["Fpx=C_sd*wpx", "0.2*SDS*Ie <= Fpx/wpx <= 0.8*SDS*Ie"],
+        "formulas": ["Fpx=C_sd*wpx", "0.2*SDS*Ie <= Fpx/wpx <= 0.4*SDS*Ie"],
         "assumptions": ["ASCE 7 §12.10.1.1 diaphragm design force envelope",
                         "SDS and C_sd are in g units (dimensionless)",
                         "wpx is the diaphragm level seismic weight"],
