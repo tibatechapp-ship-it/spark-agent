@@ -4,7 +4,7 @@ This guide separates **official-submission models** from **local-only comparison
 
 ## 1. GLM 5.2 — eligible official model
 
-The current PLE model documentation lists `google-cloud/glm-5.2` among the twelve Google-sponsored models accepted for entries. SPARK already uses the OpenAI-compatible Chat Completions transport, and its reasoning-effort defaults recognize GLM.
+The current PLE model documentation lists `google-cloud/glm-5.2` among the twelve Google-sponsored models accepted for entries. SPARK uses the OpenAI-compatible Chat Completions transport; `glm-5.2` is routed to `reasoning_effort: max` by default. A regression test now locks this behavior. The matching local comparison preset is `configs/models/glm-5.2.yaml`.
 
 For an official submission, the only eligible GLM declaration is:
 
@@ -12,7 +12,9 @@ For an official submission, the only eligible GLM declaration is:
 model_api: google-cloud/glm-5.2
 ```
 
-For a local run using the Google-sponsored gateway, configure the PLE model proxy and run the ordinary kit workflow. The evaluator supplies its own model URL/key during official evaluation; never put credentials in `submission.yaml`, source files, artifacts, or logs.
+For a local run using the Google-sponsored gateway, authenticate with Google Cloud ADC, set `VERTEXAI_PROJECT` and `MODEL_PROXY_KEY`, start `kit/model_proxy/start.sh`, then set `MODEL_PROXY_URL` to the proxy URL (normally `http://localhost:4000`). Keep these values in the PLE-side env file, outside the SPARK repository. The PLE kit reads `MODEL_PROXY_URL` and `MODEL_PROXY_KEY` from the environment or `--env-file`; the proxy process itself needs the Google Cloud project and ADC. During official evaluation the evaluator supplies the model URL/key. Never put credentials in `submission.yaml`, source files, artifacts, or logs.
+
+To use the supplied preset for a local dev run, copy `configs/models/glm-5.2.yaml` over `submission.yaml` only in a dedicated working copy, then run the PLE dev evaluator. Do not change the official branch's root `submission.yaml` merely to add the option.
 
 ## 2. ChatGPT / OpenAI API — local comparison only
 
