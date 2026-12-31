@@ -31,6 +31,11 @@ SPARK runs a staged pipeline with a time budget derived from the task's
 | `submission.yaml` | Entry declaration: model, install, serve |
 | `serve.py` | WebSocket endpoint; hands each task to `spark.agent.solve` |
 | `taskbridge.py` | Competition protocol implementation (vendored from the PLE repo, Apache 2.0) |
+| `requirements.txt` | The only third-party imports: `openai`, `websockets`, `==`-pinned |
+| `INSTALL.md` | Local install, run, and offline smoke (developer) |
+| `OPERATIONS.md` | Owner runbook: kit check, dev set, artifacts, submit |
+| `scripts/serve_smoke.sh` | Offline serve smoke: build venv, drive one task, no Docker or key |
+| `tests/` | Pytest suite, including `test_submission.py` (schema, deps, hygiene) |
 | `spark/agent.py` | The pipeline and the generic tool-calling runner |
 | `spark/llm.py` | Model transport: retries, usage, effort levels |
 | `spark/context.py` | Conversation state: clipping, shortening, cache marks |
@@ -44,7 +49,16 @@ SPARK runs a staged pipeline with a time budget derived from the task's
 
 ## Running locally
 
-From a clone of the [competition repository](https://github.com/google-research/ple):
+Offline, with nothing but Python 3.12 and uv (see `INSTALL.md`):
+
+```bash
+scripts/serve_smoke.sh    # builds the submission venv, then: RESULT: PASS (7/7 checks)
+python -m pytest tests/   # 20 passed, 1 skipped until artifacts/ is committed
+```
+
+Against the real evaluation stack, from a clone of the
+[competition repository](https://github.com/google-research/ple) with this
+repository beside it (see `OPERATIONS.md` for the full runbook):
 
 ```bash
 uv run python -m kit check ../spark-agent     # build, model, listen, smoke
@@ -53,7 +67,7 @@ uv run python eval/run.py ../spark-agent      # dev set; writes artifacts/
 
 The dev set needs Docker, a Hugging Face read token for the gated PLE
 dataset, and (for `google-cloud` models) the local model proxy from
-`kit/model_proxy`. Tests without any of those:
+`kit/model_proxy`; the offline tests need none of those:
 
 ```bash
 python -m pytest tests/
