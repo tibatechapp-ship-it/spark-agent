@@ -1,0 +1,17 @@
+"""SPARK: a plan-work-verify engineering agent harness for PLE-Bench.
+
+Package layout (one owner per module; public signatures are contracts):
+
+- ``agent``      task pipeline: orient, plan, work, verify, fix, deliver
+- ``llm``        model transport: retries, usage reporting, effort levels
+- ``context``    conversation state: clipping, shortening, cache marks
+- ``prompts``    role system prompts for planner, worker, verifier
+- ``discovery``  project file inventory and preview inside the task container
+- ``disciplines`` discipline detection and engineering guidance packs
+- ``retrieval``  lightweight relevance ranking over indexed file text
+- ``ledger``     evidence ledger: engineering values tied to their sources
+- ``mcp``        task MCP server integration (when the task provides servers)
+- ``verify``     programmatic deliverable checks independent of the model
+"""
+
+__version__ = "0.1.0"
