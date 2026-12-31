@@ -127,6 +127,8 @@ uv run python eval/run.py ../spark-agent --env-file local.env
 
 ## 5b. Model selection (one line in `submission.yaml`)
 
+For the current official model allowlist and local-only model comparison rules, see [`docs/MODEL_OPTIONS_AND_PLE_COMPLIANCE.md`](docs/MODEL_OPTIONS_AND_PLE_COMPLIANCE.md). `google-cloud/glm-5.2` is an eligible official choice; OpenAI/ChatGPT API models are for local comparison only and must not be declared in the submitted entry.
+
 The published benchmark runs put the competition-eligible models roughly
 at: `gemini-4-neon` 0.52 (best), `claude-opus-5-5` 0.47–0.49,
 `gemini-helium` 0.48 (at ~$3/task — outstanding value for local runs),
