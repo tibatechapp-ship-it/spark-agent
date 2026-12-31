@@ -127,7 +127,7 @@ uv run python eval/run.py ../spark-agent --env-file local.env
 
 ## 5b. Model selection (one line in `submission.yaml`)
 
-For the current official model allowlist and local-only model comparison rules, see [`docs/MODEL_OPTIONS_AND_PLE_COMPLIANCE.md`](docs/MODEL_OPTIONS_AND_PLE_COMPLIANCE.md). `google-cloud/glm-5.2` is an eligible official choice; OpenAI/ChatGPT API models are for local comparison only and must not be declared in the submitted entry.
+For the current official model allowlist and local-only model comparison rules, see [`docs/MODEL_OPTIONS_AND_PLE_COMPLIANCE.md`](docs/MODEL_OPTIONS_AND_PLE_COMPLIANCE.md). `google-cloud/glm-5.2` is an eligible official choice with a ready preset at `configs/models/glm-5.2.yaml`; OpenAI/ChatGPT API models are for local comparison only and must not be declared in the submitted entry.
 
 The published benchmark runs put the competition-eligible models roughly
 at: `gemini-4-neon` 0.52 (best), `claude-opus-5-5` 0.47–0.49,
@@ -136,10 +136,11 @@ at: `gemini-4-neon` 0.52 (best), `claude-opus-5-5` 0.47–0.49,
 The harness itself shifts a given model by up to ~±0.05 on average (more
 for some Gemini pairings).
 
-Recommended path: run the dev set once on `claude-opus-5-5` (declared
-now, strongest tool-calling discipline), then once on `gemini-4-neon`
-(change `model_api` in `submission.yaml`, nothing else) and compare
-scores. Submit the better one; keep the second scored submission as a
+Recommended path: run the dev set on `claude-opus-5-5` (declared
+now, strongest tool-calling discipline), `gemini-4-neon`, and optionally
+`glm-5.2` using its preset
+(copying each preset into `submission.yaml` in the same isolated working
+entry before that run) and compare scores. Submit the better one; keep the second scored submission as a
 repair slot. Both models reach the harness through the same env vars —
 no code changes. `SPARK_REASONING_EFFORT` overrides the reasoning level
 if you ever need to (defaults: max for Claude/GLM, xhigh for
