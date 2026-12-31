@@ -39,7 +39,7 @@ PLAIN_FORMATS = (
 OFFICE_FORMATS = (".docx", ".xlsx", ".pptx")
 
 # Format families this module knows how to validate.
-ZIP_FORMATS = OFFICE_FORMATS + (".odt", ".ods", ".odp")  # zip containers
+ZIP_FORMATS = OFFICE_FORMATS + (".odt", ".ods", ".odp", ".zip")  # zip containers
 PDF_FORMATS = (".pdf",)
 TEXT_FORMATS = PLAIN_FORMATS + (".ifc", ".dxf", ".eml")  # UTF-8 text
 ZIP_MAGIC = (b"PK\x03\x04", b"PK\x05\x06")  # local-file / empty-archive header
@@ -51,7 +51,7 @@ MAX_DELIVERABLE_BYTES = 95 * 1024 * 1024
 
 _PATH_RE = re.compile(
     r"[\w./-]+\.(?:md|txt|csv|json|ya?ml|py|xlsx?|docx?|pptx?|pdf|ifc|dxf"
-    r"|dwg|xml|html|eml)",
+    r"|dwg|xml|html|eml|zip)",
     re.IGNORECASE,
 )
 
@@ -80,7 +80,7 @@ def extract_paths(plan_text, workdir=""):
     if match.startswith("/"):
       path = "/" + match.lstrip("/")
     else:
-      path = match.lstrip("./")
+      path = match[2:] if match.startswith("./") else match
       if not path:
         continue
     if path.startswith("/"):
@@ -232,7 +232,17 @@ async def _check_format(session, path):
                       " (wrong magic bytes)")
     else:
       try:
-        zipfile.ZipFile(io.BytesIO(data)).namelist()
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+          names = zf.namelist()
+          if ext == ".zip":
+            if not names:
+              problems.append(f"format: {path} is an empty zip archive")
+            else:
+              bad = zf.testzip()
+              if bad is not None:
+                problems.append(
+                    f"format: {path} has corrupt zip entry {bad}"
+                )
       except Exception as exc:  # pylint: disable=broad-exception-caught
         problems.append(
             f"format: {path} is not a valid zip archive"
@@ -268,7 +278,7 @@ async def _check_format(session, path):
   return problems
 
 
-async def verify_deliverables(session, plan, summary):
+async def verify_deliverables(session, plan, summary, *, constraint_ledger=None):
   """Runs every programmatic check on the deliverables.
 
   Extracts the paths the plan and summary promised, checks each for
@@ -288,12 +298,15 @@ async def verify_deliverables(session, plan, summary):
     positively verified. Never raises: check failures are reported, not
     thrown (a cancellation still propagates).
   """
+  gate_problems = hard_gate_problems(constraint_ledger)
   try:
     text = "\n".join(part for part in (plan, summary) if isinstance(part, str))
     paths = extract_paths(text, getattr(session, "workdir", "") or "")
     if not paths:
-      return ["note: no deliverable path recognized in the plan or summary;"
-              " check the task's requested files exist"]
+      return gate_problems + [
+          "note: no deliverable path recognized in the plan or summary;"
+          " check the task's requested files exist"
+      ]
     try:
       status = await _stat(session, paths)
     except taskbridge.Cancelled:
@@ -316,8 +329,32 @@ async def verify_deliverables(session, plan, summary):
     for path in paths:
       if status.get(path, ("unknown",))[0] == "ok":
         problems += await _check_format(session, path)
-    return problems
+    return gate_problems + problems
   except taskbridge.Cancelled:
     raise
   except Exception as exc:  # pylint: disable=broad-exception-caught
     return [f"verify error: {type(exc).__name__}: {exc}"]
+
+
+def hard_gate_problems(constraint_ledger):
+  """Returns hard-constraint failure strings (PLE G=0 gate)."""
+  if constraint_ledger is None:
+    return []
+  failed = getattr(constraint_ledger, "failed_hard", None)
+  if not callable(failed):
+    return []
+  out = []
+  for item in failed():
+    ev = f" ({item.evidence})" if getattr(item, "evidence", "") else ""
+    out.append(
+        f"constraint G=0 FAILED [{item.cid}]: {item.description}{ev}"
+    )
+  return out
+
+
+async def audit_formats(session, paths):
+  """Validates format integrity for each path using ``_check_format``."""
+  problems = []
+  for path in paths:
+    problems.extend(await _check_format(session, path))
+  return problems

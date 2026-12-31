@@ -37,6 +37,7 @@ import asyncio
 import inspect
 import json
 import os
+import re
 
 import taskbridge
 
@@ -66,7 +67,7 @@ CHECK_SHARE = float(os.environ.get("SPARK_CHECK_SHARE", "0.25"))
 MAX_FIX_ROUNDS = int(os.environ.get("SPARK_MAX_FIX_ROUNDS", "2"))
 
 
-def _tool(name, description, *, required=None, **params):
+def _tool(name, _description, /, *, required=None, **params):
   """Builds an OpenAI function-tool definition.
 
   Args:
@@ -83,7 +84,7 @@ def _tool(name, description, *, required=None, **params):
       "type": "function",
       "function": {
           "name": name,
-          "description": description,
+          "description": _description,
           "parameters": {
               "type": "object",
               "properties": {k: {"type": v} for k, v in params.items()},
@@ -165,6 +166,42 @@ TOOLS = [
         "list_engineering_tools",
         "Catalog of the deterministic engineering tools: parameters,"
         " example units, outputs, formulas, and assumptions for each.",
+    ),
+    _tool(
+        "edit_file",
+        "Replace an exact unique substring inside a text file without"
+        " rewriting the whole file.",
+        path="string",
+        old_text="string",
+        new_text="string",
+    ),
+    _tool(
+        "check_constraint",
+        "Record a hard or soft engineering constraint check for the PLE"
+        " G=0/G=1 feasibility gate. status must be pass, fail, or unknown.",
+        cid="string",
+        description="string",
+        kind="string",
+        status="string",
+        evidence="string",
+        margin="string",
+        required=("cid", "description", "status"),
+    ),
+]
+MCP_CATALOG_TOOLS = [
+    _tool(
+        "mcp_find",
+        "Search the deferred MCP tool catalog by keyword to discover"
+        " server name, tool name, and parameter schema.",
+        query="string",
+    ),
+    _tool(
+        "mcp_call",
+        "Call any MCP tool discovered via mcp_find by server name,"
+        " tool name, and JSON object arguments.",
+        server="string",
+        tool="string",
+        arguments="string",
     ),
 ]
 READ_ONLY = TOOLS[:2]
@@ -284,7 +321,28 @@ def _evidence_footer(state):
   return ("\n\n---\nSPARK evidence\n" + "\n".join(lines)) if lines else ""
 
 
-async def run_tool(session, fn, mcp_map=None, ledger=None, state=None):
+def _is_pass(verdict):
+  """Returns True only for a clean PASS verdict with no listed gaps."""
+  text = (verdict or "").strip()
+  if not text:
+    return True
+  cleaned = text.strip("*_. \r\n\t").upper()
+  if cleaned == "PASS":
+    return True
+  lines = [ln.strip(" *_.\t") for ln in text.splitlines() if ln.strip()]
+  if not lines:
+    return True
+  last = lines[-1].upper()
+  if last == "PASS" and not any(
+      re.match(r"^(?:\d+[.)]|-|\*|FAIL\b|GAP\b|MISSING\b|ERROR\b)", ln, re.I)
+      for ln in lines[:-1]
+  ):
+    return True
+  return False
+
+
+async def run_tool(session, fn, mcp_map=None, ledger=None, state=None,
+                   constraint_ledger=None, mcp_catalog=None):
   """Executes one tool call in the task container and returns its output.
 
   Rewrites ``fn["arguments"]`` as canonical JSON (or ``"{}"`` if invalid) so
@@ -437,6 +495,66 @@ async def run_tool(session, fn, mcp_map=None, ledger=None, state=None):
           }
           for k, v in engineering.TOOLS.items()
       }, ensure_ascii=False))
+    if name == "edit_file":
+      raw_path = str(args["path"])
+      full = (
+          raw_path if os.path.isabs(raw_path)
+          else os.path.join(getattr(session, "workdir", "") or "", raw_path)
+      )
+      data = (await session.read_file(full)).decode("utf-8")
+      old_text = str(args["old_text"])
+      new_text = str(args["new_text"])
+      if not old_text:
+        return "error: old_text must not be empty"
+      count = data.count(old_text)
+      if count == 0:
+        return f"error: old_text not found in {full}"
+      if count > 1:
+        return (
+            f"error: old_text matched {count} places in {full}; include"
+            " more surrounding context"
+        )
+      updated = data.replace(old_text, new_text, 1)
+      wrote = await session.write_file(full, updated)
+      if state is not None:
+        state["files"].add(full)
+      return f"replaced 1 occurrence in {full} ({wrote} bytes)"
+    if name == "check_constraint":
+      if constraint_ledger is None:
+        return "error: no constraint ledger is active in this step"
+      item = constraint_ledger.record(
+          args["cid"],
+          args["description"],
+          kind=args.get("kind") or "hard",
+          status=args["status"],
+          evidence=args.get("evidence") or "",
+          margin=args.get("margin"),
+      )
+      gate = constraint_ledger.hard_gate()
+      return f"constraint {item.cid} [{item.kind}]={item.status} (G={gate})"
+    if name == "mcp_find":
+      if not mcp_catalog:
+        return "no deferred MCP catalog available"
+      matches = mcp.find_tools(mcp_catalog, str(args.get("query") or ""))
+      if not matches:
+        return "no matching MCP tools found"
+      return context.clip(json.dumps([
+          {
+              "server": server,
+              "name": tool.get("name"),
+              "description": (tool.get("description") or "")[:240],
+              "parameters": tool.get("inputSchema") or {},
+          }
+          for server, tool in matches
+      ], ensure_ascii=False))
+    if name == "mcp_call":
+      raw_args = args.get("arguments") or "{}"
+      parsed = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+      if not isinstance(parsed, dict):
+        return "error: arguments must be a JSON object"
+      return context.clip(await mcp.call_by_name(
+          session, str(args["server"]), str(args["tool"]), parsed
+      ))
     if mcp_map and name in mcp_map:
       server, _ = mcp_map[name]
       return context.clip(await mcp.call(session, server, name, args))
@@ -448,7 +566,8 @@ async def run_tool(session, fn, mcp_map=None, ledger=None, state=None):
 
 
 async def run_role(session, client, ctx, tools, until, final=False,
-                   mcp_map=None, ledger=None, state=None):
+                   mcp_map=None, ledger=None, state=None,
+                   constraint_ledger=None, mcp_catalog=None):
   """Runs the tool-calling loop on `ctx` until the model answers.
 
   Prompts the model to wrap up once fewer than `until` seconds remain on
@@ -490,6 +609,13 @@ async def run_role(session, client, ctx, tools, until, final=False,
       timeout = min(WRAP_UP_SEC, left)
     else:
       timeout = max(1.0, left - until)
+    if not wrap_up and hasattr(ctx, "compact"):
+      try:
+        async def _ctx_log(msg):
+          await _safe_log(session, msg)
+        await ctx.compact(client=client, force=False, log=_ctx_log)
+      except Exception:  # pylint: disable=broad-exception-caught
+        pass
     try:
       reply = await asyncio.wait_for(
           client.chat(
@@ -505,6 +631,14 @@ async def run_role(session, client, ctx, tools, until, final=False,
     except llm.ContextFullError:
       if ctx.shorten():
         continue
+      if hasattr(ctx, "compact"):
+        try:
+          async def _ctx_log(msg):
+            await _safe_log(session, msg)
+          if await ctx.compact(client=client, force=True, log=_ctx_log):
+            continue
+        except Exception:  # pylint: disable=broad-exception-caught
+          pass
       return best or head  # nothing left to shorten: answer so far
     text = head + reply.text
     if text:
@@ -536,7 +670,10 @@ async def run_role(session, client, ctx, tools, until, final=False,
       await _safe_log(
           session, f"{fn['name']} {str(fn['arguments'] or '')[:200]}"
       )
-      content = await run_tool(session, fn, mcp_map, ledger, state)
+      content = await run_tool(
+          session, fn, mcp_map, ledger, state,
+          constraint_ledger=constraint_ledger, mcp_catalog=mcp_catalog,
+      )
       ctx.add_tool(call["id"], content)
     if left is not None:
       ctx.messages[-1]["content"] += (
@@ -632,13 +769,19 @@ async def solve(session):
       else "\n\n## Project files\n(none found; list with bash)"
   )
 
-  extra_tools, mcp_map = [], {}
+  extra_tools, mcp_map, mcp_catalog = [], {}, []
   if mcp.available(session):
     try:
       pairs = await mcp.list_tools(session)
+      mcp_catalog = list(pairs)
       selected = mcp.select(pairs, task)
-      extra_tools = mcp.to_openai_tools(selected)
-      mcp_map = {t["name"]: (server, t) for server, t in selected}
+      extra_tools = mcp.to_openai_tools(selected, session=session)
+      mcp_map = {
+          tool_def["function"]["name"]: (server, t)
+          for tool_def, (server, t) in zip(extra_tools, selected)
+      }
+      if len(pairs) > len(selected):
+        extra_tools = extra_tools + MCP_CATALOG_TOOLS
       await _safe_log(
           session, f"mcp: {len(pairs)} tools, {len(selected)} exposed"
       )
@@ -647,15 +790,33 @@ async def solve(session):
           session, f"mcp: unavailable ({type(exc).__name__}: {exc})"
       )
 
-  # The evidence ledger receives the worker's record_fact calls; the run
-  # state collects files written and computations solved for the footer.
+  # The evidence and constraint ledgers receive the worker's record_fact and
+  # check_constraint calls; run state collects evidence for the footer.
   lg = None
+  clg = None
   try:
     lg = ledger.FactLedger()
+    clg = ledger.ConstraintLedger()
   except Exception as exc:  # pylint: disable=broad-exception-caught
     await _safe_log(session, f"ledger: unavailable ({type(exc).__name__})")
   state = {"files": set(), "solves": []}
 
+  try:
+    return await _run_pipeline(
+        session, client, task, paths, files_note,
+        extra_tools, mcp_map, mcp_catalog, lg, clg, state,
+        until, time_for,
+    )
+  finally:
+    mcp.cleanup_session(session)
+    discovery.cleanup_session(session)
+
+
+async def _run_pipeline(
+    session, client, task, paths, files_note,
+    extra_tools, mcp_map, mcp_catalog, lg, clg, state,
+    until, time_for,
+):
   # Plan (a failed planner degrades to planless work).
   plan = ""
   if client is not None:
@@ -678,17 +839,23 @@ async def solve(session):
         p for p in paths
         if p.lower().endswith(tuple(discovery.TEXT_EXT))
     ]
-    if len(paths) > 15 and text_paths:
+    rich_paths = [
+        p for p in paths
+        if p.lower().endswith(tuple(discovery.EXTRACT_EXT))
+    ]
+    if len(paths) > 15 and (text_paths or rich_paths):
       index = retrieval.ProjectIndex()
-      for p in text_paths[:40]:
+      for p in text_paths[:35]:
         index.add_doc(p, await discovery.preview(session, p, limit=1500))
+      for p in rich_paths[:10]:
+        index.add_doc(p, await discovery.text_extract(session, p, limit=1500))
       relevant = _ranked_files(index, [task, plan[:1500]], k=12)
   except Exception as exc:  # pylint: disable=broad-exception-caught
     relevant = []
     await _safe_log(session, f"retrieval: skipped ({type(exc).__name__})")
 
   # Work (a failed worker keeps its last summary; verification still runs).
-  guidance = disciplines.guidance_for(task, paths)
+  guidance = disciplines.multi_guidance_for(task, paths)
   work_prompt = task
   if guidance:
     work_prompt += "\n\n## Discipline guidance\n" + guidance
@@ -696,6 +863,12 @@ async def solve(session):
     work_prompt += "\n\n## Files most relevant to this task\n" + "\n".join(
         relevant
     )
+  if mcp_catalog and len(mcp_catalog) > len(mcp_map):
+    cat = mcp.catalog_text(mcp_catalog)
+    if cat:
+      work_prompt += (
+          "\n\n## Additional MCP tools (use mcp_find / mcp_call)\n" + cat
+      )
   work_prompt += files_note
   if plan:
     work_prompt += "\n\n## Plan\n" + plan
@@ -708,7 +881,7 @@ async def solve(session):
       summary = await run_role(
           session, client, work_ctx, TOOLS + extra_tools,
           until(CHECK_SHARE), final=True, mcp_map=mcp_map, ledger=lg,
-          state=state,
+          state=state, constraint_ledger=clg, mcp_catalog=mcp_catalog,
       )
     except taskbridge.Cancelled:
       # The task was cancelled mid-work: deliver the best summary so far
@@ -737,6 +910,12 @@ async def solve(session):
       except Exception:  # pylint: disable=broad-exception-caught
         pass
 
+  if clg is not None and clg.all():
+    await _safe_log(
+        session,
+        f"constraints: {len(clg.all())} recorded, G={clg.hard_gate()}",
+    )
+
   # Verify and fix.
   for _ in range(MAX_FIX_ROUNDS):
     try:
@@ -764,6 +943,13 @@ async def solve(session):
               "\n\nRecorded values disagree, check the sources:\n"
               + "\n".join(lines)
           )
+      if clg is not None:
+        c_rendered = clg.render()
+        if c_rendered:
+          review += (
+              f"\n\n## Constraint checks (G={clg.hard_gate()})\n"
+              + c_rendered
+          )
       verdict_ctx = context.Context(
           prompts.VERIFIER.format(workdir=session.workdir), review
       )
@@ -771,12 +957,11 @@ async def solve(session):
                                until(CHECK_SHARE / 2))
       await _safe_log(session, f"verifier: {verdict[:1000]}")
       problems = await verify.verify_deliverables(
-          session, plan, summary or session.final_message
+          session, plan, summary or session.final_message,
+          constraint_ledger=clg,
       )
-      # PASS alone in any letter case (emphasis marks and spaces aside),
-      # or an empty reply, names no gaps.
       gaps = []
-      if verdict.strip("*_. \r\n\t").upper() not in ("", "PASS"):
+      if not _is_pass(verdict):
         gaps += [line for line in verdict.splitlines() if line.strip()]
       gaps += problems
       if not gaps or not time_for(WRAP_UP_SEC):
@@ -793,7 +978,8 @@ async def solve(session):
       summary = (
           await run_role(session, client, work_ctx, TOOLS + extra_tools,
                          WRAP_UP_SEC, final=True, mcp_map=mcp_map,
-                         ledger=lg, state=state)
+                         ledger=lg, state=state,
+                         constraint_ledger=clg, mcp_catalog=mcp_catalog)
           or summary
       )
     except taskbridge.Cancelled:

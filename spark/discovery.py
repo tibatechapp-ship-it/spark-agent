@@ -446,3 +446,12 @@ async def text_extract(session, path, limit=4000):
       return await preview(session, path, limit)
     except Exception:  # pylint: disable=broad-exception-caught
       return f"[could not extract {path}]"
+
+
+# Rich document/CAD extensions handled by text_extract().
+EXTRACT_EXT = (".pdf", ".xlsx", ".xlsm", ".xls", ".docx", ".pptx", ".ifc", ".dxf")
+
+
+def cleanup_session(session):
+  """Releases cached probe results for ``session``."""
+  _PROBE_CACHE.pop(_session_key(session), None)

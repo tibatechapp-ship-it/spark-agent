@@ -210,13 +210,53 @@ _PACKS = {
 
 
 def guidance_for(instruction, paths=()):
-  """Renders the discipline guidance fragment for the worker prompt.
-
-  Args:
-    instruction: The task instruction text.
-    paths: Project file paths for the detection signal.
-
-  Returns:
-    A short guidance string for the detected discipline, or "".
-  """
+  """Renders the primary discipline guidance pack (60-120 words), or \"\"."""
   return _PACKS.get(detect(instruction, paths), "")
+
+
+def multi_guidance_for(instruction, paths=()):
+  """Renders primary + optional secondary discipline packs + PLE G=1 gate."""
+  primary = detect(instruction, paths)
+  parts = []
+  if primary in _PACKS:
+    parts.append(_PACKS[primary])
+  secondary = detect_secondary(instruction, paths)
+  if secondary and secondary in _PACKS and secondary != primary:
+    parts.append("Cross-discipline check — " + _PACKS[secondary])
+  parts.append(PLE_GATE_NOTE.strip())
+  return "\n\n".join(parts)
+
+
+PLE_GATE_NOTE = (
+    " Two-stage scoring gate (s = 0.4*p + 0.6*G*O'): "
+    "Stage 1 — satisfy EVERY hard safety, code, clearance, and unit constraint "
+    "so G=1 (one broken hard constraint caps the score at 0.4). Record each "
+    "hard/soft check with check_constraint. "
+    "Stage 2 — once G=1 holds, optimize the objective (cost, margin, efficiency, "
+    "completeness) toward the best feasible solution (O' -> 1.0). "
+    "Verify whether deliverables must be packaged into submission.zip."
+)
+
+
+def ranked(instruction, paths=()):
+  """Returns disciplines sorted by signal score descending."""
+  text = " ".join((instruction,) + tuple(paths)).lower()
+  flat = text.replace("-", " ")
+  scores = {
+      d: sum(weight for term, weight in signals if _matches(term, text, flat))
+      for d, signals in _SIGNALS
+  }
+  return sorted(
+      ((s, d) for d, s in scores.items() if s > 0),
+      key=lambda item: (-item[0], item[1]),
+  )
+
+
+def detect_secondary(instruction, paths=(), min_ratio=0.45):
+  """Returns a secondary discipline when a task spans two domains."""
+  hits = ranked(instruction, paths)
+  if len(hits) < 2:
+    return None
+  top_score, _ = hits[0]
+  sec_score, sec_name = hits[1]
+  return sec_name if sec_score >= top_score * min_ratio else None

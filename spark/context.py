@@ -1,39 +1,66 @@
 """Conversation state for one model role.
 
 Owns the message list and every transformation applied to it:
-
 - middle-clipping of long tool results (``clip``),
-- progressive shortening of older tool results when the context is full
-  (``shorten``), which keeps Claude thinking blocks intact,
+- token estimation (``estimate_prompt_tokens``) for proactive compaction
+  before hitting an HTTP 400 context overflow,
+- two-stage ``compact()``: truncates older tool outputs while protecting
+  unread tool results and the most recent ``KEEP_RECENT_RESULTS``, then
+  optionally summarizes older turns into working notes (never modifying
+  assistant thinking blocks),
+- backward-compatible ``shorten()`` for synchronous fallback,
 - Claude prompt-cache marks on the system prompt and newest message
   (``marked``); other providers cache prefixes automatically.
-
-The pipeline appends raw turns from :class:`spark.llm.Reply` and tool
-results, and reads ``messages`` (or ``marked()``) for each API call.
 """
 
-RESULT_CHARS = 20_000  # a longer tool result loses its middle
-CUT_KEEP = 1000  # characters a tool result keeps once the context is full
-MAX_NUDGES = 3  # times in a row an empty or cut-off reply gets a "continue"
+import json
+import os
+
+RESULT_CHARS = 20_000
+CUT_KEEP = 1000
+UNREAD_KEEP = 600
+KEEP_RECENT_RESULTS = 12
+COMPACT_AT_TOKENS = int(os.environ.get("SPARK_COMPACT_AT_TOKENS", "150000"))
+MAX_NUDGES = 3
+
+SUMMARY_PROMPT = (
+    "The conversation is getting long, so earlier turns will be removed. "
+    "Write concise, exact engineering notes so you can continue without them: "
+    "(1) required deliverable paths and formats, (2) verified project facts "
+    "with units and drawing revisions, (3) every file you created or modified "
+    "and its current state, (4) hard safety/code constraints passed or failed, "
+    "and (5) remaining work. Never invent numbers."
+)
 
 
-def clip(text):
-  """Truncates `text` in the middle if it exceeds :data:`RESULT_CHARS`.
-
-  Args:
-    text: Tool output string to clip.
-
-  Returns:
-    The original string if within the limit, else head and tail joined by a
-    note of how many characters were cut.
-  """
-  if len(text) <= RESULT_CHARS:
+def clip(text, limit=None):
+  """Truncates ``text`` in the middle if it exceeds ``limit`` characters."""
+  cap = RESULT_CHARS if limit is None else limit
+  if len(text) <= cap:
     return text
-  half = RESULT_CHARS // 2
+  half = cap // 2
   return (
-      f"{text[:half]}\n[... {len(text) - RESULT_CHARS} characters cut"
+      f"{text[:half]}\n[... {len(text) - cap} characters cut"
       f" ...]\n{text[-half:]}"
   )
+
+
+def _message_chars(message):
+  content = message.get("content")
+  total = 0
+  if isinstance(content, str):
+    total += len(content)
+  elif isinstance(content, list):
+    for part in content:
+      if isinstance(part, dict):
+        total += len(str(part.get("text") or ""))
+  tool_calls = message.get("tool_calls")
+  if tool_calls:
+    try:
+      total += len(json.dumps(tool_calls, default=str))
+    except Exception:  # pylint: disable=broad-exception-caught
+      total += 200
+  return total
 
 
 class Context:
@@ -44,6 +71,7 @@ class Context:
         {"role": "system", "content": system},
         {"role": "user", "content": user},
     ]
+    self.last_prompt_tokens = 0
 
   def add(self, message):
     """Appends a raw message dict (assistant turn or user nudge)."""
@@ -56,25 +84,26 @@ class Context:
     )
 
   def last_is(self, message):
-    """Whether `message` is already the newest message (nudge guard)."""
+    """Whether ``message`` is already the newest message (nudge guard)."""
     return self.messages[-1:] == [message]
 
+  def estimate_prompt_tokens(self):
+    """Conservative ~4 chars/token estimate across the full conversation."""
+    return sum(_message_chars(m) for m in self.messages) // 4
+
+  def unread(self):
+    """Returns tool result messages appended after the last assistant turn."""
+    last = max(
+        (n for n, m in enumerate(self.messages) if m["role"] == "assistant"),
+        default=0,
+    )
+    return [m for m in self.messages[last:] if m["role"] == "tool"]
+
   def marked(self, claude=None):
-    """Returns the messages to send, cache-marked for Claude models.
-
-    Marks the system prompt and the newest message with
-    ``cache_control: ephemeral`` (2 of Claude's 4 breakpoints) so each turn
-    reads the prior conversation from cache. Other models get the list as
-    is. An empty conversation is returned unchanged (nothing to mark), and
-    a single-message conversation marks that one message once.
-
-    Args:
-      claude: override for the Claude detection (defaults to the model name
-        known at import time).
-    """
-    from . import llm  # late import: llm reads env at import time
-
-    if not (llm.CACHE_MARK if claude is None else claude):
+    """Returns the messages to send, cache-marked for Claude models."""
+    from . import llm  # late import: keeps model lookup dynamic
+    use_cache = llm.is_claude() if claude is None else claude
+    if not use_cache:
       return self.messages
     out = list(self.messages)
     for i in {i for i in (0, len(out) - 1) if 0 <= i < len(out)}:
@@ -92,27 +121,103 @@ class Context:
         out[i] = {**message, "cache_control": {"type": "ephemeral"}}
     return out
 
-  def shorten(self):
-    """Truncates the older half of long tool results to :data:`CUT_KEEP`.
+  def shorten(self, keep_recent=0):
+    """Truncates older long tool results to ``CUT_KEEP``.
 
-    Repeated calls truncate progressively newer results. Assistant turns are
-    never touched: Claude's thinking blocks are self-contained and Claude
-    rejects tool loops if the latest assistant turn loses its thinking block.
-
-    Returns:
-      Whether any tool result was truncated (``False``: nothing left to cut).
+    Assistant turns are never touched so Claude thinking blocks stay valid.
+    Unread tool results (after the last assistant turn) are protected unless
+    no older tool results remain.
     """
-    long = [
+    unread_ids = {id(m) for m in self.unread()}
+    all_long = [
         n
         for n, m in enumerate(self.messages)
         if m["role"] == "tool" and len(m["content"]) > 2 * CUT_KEEP
     ]
-    if not long:
+    candidates = [n for n in all_long if id(self.messages[n]) not in unread_ids]
+    if keep_recent > 0 and len(candidates) > keep_recent:
+      candidates = candidates[:-keep_recent]
+    if not candidates:
+      # Last resort: shorten unread tool results to keep making progress.
+      candidates = all_long
+    if not candidates:
       return False
-    cut = long[: max(1, len(long) // 2)]
+    cut = candidates[: max(1, len(candidates) // 2)]
     for n in cut:
       self.messages[n]["content"] = (
           self.messages[n]["content"][:CUT_KEEP]
           + "\n[... cut to save context; run the tool again if needed]"
       )
     return True
+
+  async def compact(self, client=None, force=False, threshold=None,
+                    log=None):
+    """Proactively or reactively compacts the conversation.
+
+    Stage 1: trims old tool outputs outside ``KEEP_RECENT_RESULTS`` and
+    outside unread tool results. Stage 2 (when ``client`` is supplied and
+    still over threshold): asks the model to write working notes and replaces
+    older turns cleanly without breaking tool-call/result pairing.
+    """
+    limit = COMPACT_AT_TOKENS if threshold is None else threshold
+    est = max(self.estimate_prompt_tokens(),
+              self.last_prompt_tokens if force else 0)
+    if not force and est < limit:
+      return False
+    unread_ids = {id(m) for m in self.unread()}
+    tool_rows = [
+        (n, m) for n, m in enumerate(self.messages) if m["role"] == "tool"
+    ]
+    pool = tool_rows if force else tool_rows[:-KEEP_RECENT_RESULTS]
+    cuts = 0
+    for _, msg in pool:
+      if id(msg) in unread_ids:
+        continue
+      content = msg.get("content") or ""
+      if len(content) > 600:
+        msg["content"] = (
+            content[:400]
+            + "\n[... cut to save context; run the tool again if needed]"
+        )
+        cuts += 1
+    if cuts and log:
+      await log(f"context: trimmed {cuts} old tool result(s)")
+    est = self.estimate_prompt_tokens()
+    if cuts and (not force or est < limit):
+      self.last_prompt_tokens = est
+      return True
+    if client is not None and len(self.messages) >= 12:
+      cut = len(self.messages) - 6
+      # Never leave orphaned tool results at the start of the kept suffix.
+      while cut > 3 and self.messages[cut]["role"] == "tool":
+        cut -= 1
+      if cut >= 10:
+        try:
+          notes = await client.chat(
+              self.messages[:cut] + [{"role": "user", "content": SUMMARY_PROMPT}],
+              tools=None,
+              max_tokens=4000,
+          )
+          summary_text = (notes.text or "").strip()
+          if summary_text:
+            self.messages = (
+                self.messages[:2]
+                + [{
+                    "role": "user",
+                    "content": (
+                        "Working notes from earlier turns (summarized to "
+                        "save context):\n" + summary_text
+                    ),
+                }]
+                + self.messages[cut:]
+            )
+            self.last_prompt_tokens = self.estimate_prompt_tokens()
+            if log:
+              await log(f"context: summarized {cut - 2} earlier message(s)")
+            return True
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+          if log:
+            await log(f"context: summary skipped ({type(exc).__name__})")
+    if force:
+      return self.shorten(keep_recent=0)
+    return bool(cuts)

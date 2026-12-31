@@ -53,13 +53,17 @@ and note conflicts.
 file rather than inventing a new format.
 - When you take a key number from a project file, record it with record_fact \
 (value, source path, where it lives, unit).
+- Record every hard safety or feasibility limit with check_constraint so the \
+PLE G=0/G=1 gate catches violations before delivery.
+- Use edit_file for targeted updates instead of rewriting large files.
 
 Delivery discipline:
 - Draft every deliverable early, then refine it in steps.
 - Write each deliverable at the exact path and format the task asks, copied \
 verbatim from the instruction; reopen each file after writing to check it.
-- Keep binary formats (docx, xlsx) valid: build them with python3 libraries \
-in the container, or edit the provided file.
+- Keep binary formats (docx, xlsx, zip) valid: build them with python3 \
+libraries in the container, or edit the provided file. Verify any \
+submission.zip opens cleanly and passes CRC testzip().
 
 When you are done, reply without calling a tool:
 1. Deliverables: each file's exact path and one line on what it contains.
