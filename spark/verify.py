@@ -385,58 +385,57 @@ async def _check_format(session, path):
             try:
                 with zipfile.ZipFile(io.BytesIO(data)) as zf:
                     infos = zf.infolist()
-                    if ext == ".zip":
-                        if not infos:
-                            problems.append(f"format: {path} is an empty zip archive")
-                        elif len(infos) > MAX_ZIP_ENTRIES:
+                    if not infos:
+                        problems.append(f"format: {path} is an empty zip archive")
+                    elif len(infos) > MAX_ZIP_ENTRIES:
+                        problems.append(
+                            f"format: {path} has too many zip entries ({len(infos)})"
+                        )
+                    else:
+                        total_uncomp = sum(i.file_size for i in infos)
+                        suspicious = any(
+                            i.file_size > 10 * 1024 * 1024
+                            and i.file_size > max(1, i.compress_size) * MAX_ZIP_RATIO
+                            for i in infos
+                        )
+                        if total_uncomp > MAX_ZIP_UNCOMPRESSED_BYTES or suspicious:
                             problems.append(
-                                f"format: {path} has too many zip entries ({len(infos)})"
+                                f"format: {path} skipped in-memory CRC (uncompressed size"
+                                f" {total_uncomp} bytes exceeds safety cap)"
                             )
                         else:
-                            total_uncomp = sum(i.file_size for i in infos)
-                            suspicious = any(
-                                i.file_size > 10 * 1024 * 1024
-                                and i.file_size > max(1, i.compress_size) * MAX_ZIP_RATIO
-                                for i in infos
-                            )
-                            if total_uncomp > MAX_ZIP_UNCOMPRESSED_BYTES or suspicious:
+                            bad = zf.testzip()
+                            if bad is not None:
                                 problems.append(
-                                    f"format: {path} skipped in-memory CRC (uncompressed size"
-                                    f" {total_uncomp} bytes exceeds safety cap)"
+                                    f"format: {path} has corrupt zip entry {bad}"
                                 )
-                            else:
-                                bad = zf.testzip()
-                                if ext == ".xlsx" and bad is None:
-                                    problems += scan_xlsx_errors(data, path)
-                                elif ext == ".docx" and bad is None:
-                                    problems += scan_docx_placeholders(data, path)
-                                elif ext == ".zip" and bad is None:
-                                    for info in zf.infolist()[:120]:
-                                        lname = info.filename.lower()
-                                        if lname.endswith(".xlsx") and 0 < info.file_size <= 12 * 1024 * 1024:
-                                            try:
-                                                problems += scan_xlsx_errors(
-                                                    zf.read(info.filename), f"{path}:{info.filename}"
-                                                )
-                                            except Exception:  # pylint: disable=broad-exception-caught
-                                                pass
-                                        elif lname.endswith(".docx") and 0 < info.file_size <= 12 * 1024 * 1024:
-                                            try:
-                                                problems += scan_docx_placeholders(
-                                                    zf.read(info.filename), f"{path}:{info.filename}"
-                                                )
-                                            except Exception:  # pylint: disable=broad-exception-caught
-                                                pass
-                                        elif lname.endswith(".ifc") and 0 < info.file_size <= 12 * 1024 * 1024:
-                                            try:
-                                                ifc_txt = zf.read(info.filename).decode("utf-8", errors="ignore")
-                                                problems += check_ifc_sanity(ifc_txt, f"{path}:{info.filename}")
-                                            except Exception:  # pylint: disable=broad-exception-caught
-                                                pass
-                                if bad is not None:
-                                    problems.append(
-                                        f"format: {path} has corrupt zip entry {bad}"
-                                    )
+                            elif ext == ".xlsx":
+                                problems += scan_xlsx_errors(data, path)
+                            elif ext == ".docx":
+                                problems += scan_docx_placeholders(data, path)
+                            elif ext == ".zip":
+                                for info in zf.infolist()[:120]:
+                                    lname = info.filename.lower()
+                                    if lname.endswith(".xlsx") and 0 < info.file_size <= 12 * 1024 * 1024:
+                                        try:
+                                            problems += scan_xlsx_errors(
+                                                zf.read(info.filename), f"{path}:{info.filename}"
+                                            )
+                                        except Exception:  # pylint: disable=broad-exception-caught
+                                            pass
+                                    elif lname.endswith(".docx") and 0 < info.file_size <= 12 * 1024 * 1024:
+                                        try:
+                                            problems += scan_docx_placeholders(
+                                                zf.read(info.filename), f"{path}:{info.filename}"
+                                            )
+                                        except Exception:  # pylint: disable=broad-exception-caught
+                                            pass
+                                    elif lname.endswith(".ifc") and 0 < info.file_size <= 12 * 1024 * 1024:
+                                        try:
+                                            ifc_txt = zf.read(info.filename).decode("utf-8", errors="ignore")
+                                            problems += check_ifc_sanity(ifc_txt, f"{path}:{info.filename}")
+                                        except Exception:  # pylint: disable=broad-exception-caught
+                                            pass
             except Exception as exc:  # pylint: disable=broad-exception-caught
                 problems.append(
                     f"format: {path} is not a valid zip archive"

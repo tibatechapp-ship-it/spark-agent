@@ -18,7 +18,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import pytest  # pylint: disable=wrong-import-position
 
-from conftest import FakeModel, FakeSession, reply  # pylint: disable=wrong-import-position
+from conftest import FakeSession  # pylint: disable=wrong-import-position
+from test_agent import FakeModel, FakeSession as AgentFakeSession, reply  # pylint: disable=wrong-import-position
 from spark import agent, prompts  # pylint: disable=wrong-import-position
 from spark import llm as llm_mod  # pylint: disable=wrong-import-position
 from spark.ledger import ConstraintLedger  # pylint: disable=wrong-import-position
@@ -284,7 +285,7 @@ def test_dedup_gaps_normalizes_bullets_numbers_and_case():
 async def test_solve_logs_fix_round_economics(tmp_path, monkeypatch):
     """W2: solve() logs per-round gap counts, dispositions, and summary."""
     (tmp_path / "report.md").write_text("Complete engineering report.\n", encoding="utf-8")
-    session = FakeSession("Write report.md", workdir=str(tmp_path))
+    session = AgentFakeSession("Write report.md", workdir=str(tmp_path))
     model = FakeModel([
         reply("PLAN: 1. write report.md"),
         reply("summary 1"),

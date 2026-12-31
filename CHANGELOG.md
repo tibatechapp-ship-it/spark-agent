@@ -24,6 +24,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   mapping the official dev set to SPARK's 16 solvers + `aabb_clash_check`
   and prioritizing 8 M2 solver candidates.
 
+### Fixed
+- Standalone `.xlsx`, `.docx`, and `.pptx` deliverables were previously
+  bypassed inside `spark/verify.py` because `testzip()`,
+  `scan_xlsx_errors()`, and `scan_docx_placeholders()` sat inside an
+  `if ext == ".zip":` block (caught by `tests/test_defect_injection.py`).
+  All ZIP-based deliverables now undergo empty-archive, entry-count,
+  zip-bomb, CRC, and format-specific forensic checks.
+
 ## [0.3.0] — 2026-12-31
 
 ### Added

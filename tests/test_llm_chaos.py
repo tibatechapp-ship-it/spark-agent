@@ -73,7 +73,8 @@ def _no_sleep(monkeypatch):
     sleeps = []
 
     async def fake_sleep(seconds):
-        sleeps.append(seconds)
+        if seconds > 0:
+            sleeps.append(seconds)
 
     monkeypatch.setattr(llm.asyncio, "sleep", fake_sleep)
     return sleeps
