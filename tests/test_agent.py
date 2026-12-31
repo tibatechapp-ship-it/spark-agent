@@ -266,6 +266,32 @@ async def test_fix_rounds_bounded(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_worker_without_closing_text_gets_state_summary(
+    tmp_path, monkeypatch
+):
+  # A worker that only emits tool calls (no closing text) and then fails
+  # must not lose its final message: the run state (files written, solves)
+  # becomes the summary the grader reads.
+  session = FakeSession(
+      "Write report.md with the load.", workdir=str(tmp_path)
+  )
+  model = FakeModel([
+      reply("PLAN: 1. write report.md"),
+      reply(calls=[
+          tool_call("c1", "write_file", path="report.md", content="done")
+      ]),
+      RuntimeError("worker model failed"),  # no closing text ever
+      reply("PASS"),
+  ])
+  monkeypatch.setattr(llm_mod, "make_client", lambda: model)
+
+  summary = await solve(session)
+
+  assert "ended before the engineer wrote a closing summary" in summary
+  assert "Deliverables written: report.md" in summary
+  assert session.final_message == summary
+
+
 async def test_worker_failure_keeps_final_message_and_verifies(
     tmp_path, monkeypatch
 ):
@@ -664,3 +690,234 @@ def test_ranked_files_fuses_queries_and_tolerates_failures():
       return [(3.0, "x.md"), (1.0, "y.md"), (0.5, "x.md")]
 
   assert _ranked_files(Fusion(), ["q1", "q2"]) == ["x.md", "y.md"]
+
+
+# ---------------------------------------------------------------------------
+# Deliverable heartbeat, compaction, bash timeout, MCP fallback, binary guard
+# ---------------------------------------------------------------------------
+
+
+def _shifting_clock(session, knobs):
+  """Points session.time_left at a clock the fake model advances."""
+  real = session.time_left
+
+  def shifted():
+    left = real()
+    return None if left is None else left - knobs["shift"]
+
+  session.time_left = shifted
+
+
+class _AdvancingModel:
+  """FakeModel whose every call advances the fake clock by `step`."""
+
+  def __init__(self, script, step):
+    self._inner = FakeModel(script)
+    self.step = step
+    self.messages_seen = []
+
+  async def chat(self, messages, tools=None, *, tool_choice="auto",
+                 max_tokens=None):
+    self.messages_seen.append([dict(m) for m in messages])
+    return await self._inner.chat(messages, tools, tool_choice=tool_choice,
+                                  max_tokens=max_tokens)
+
+
+async def test_heartbeat_nags_when_no_deliverable_late(tmp_path, monkeypatch):
+  # Deep into the worker budget with nothing on disk and nothing tracked:
+  # the heartbeat injects the write-now nudge into the conversation.
+  session = FakeSession(
+      "Write report.md with the load.", workdir=str(tmp_path), budget=1200.0
+  )
+  knobs = {"shift": 0.0}
+  _shifting_clock(session, knobs)
+  model = _AdvancingModel([
+      reply("PLAN: 1. write report.md"),
+      reply(calls=[tool_call("c1", "bash", command="ls -la")]),
+      reply(calls=[tool_call("c2", "bash", command="ls -la")]),
+      reply(calls=[tool_call("c3", "bash", command="ls -la")]),
+      reply(text="Done: report.md written."),
+      reply("PASS"),
+  ], step=400.0)
+
+  async def shift_then_chat(*a, **k):
+    knobs["shift"] += model.step
+    return await model.chat(*a, **k)
+
+  monkeypatch.setattr(
+      llm_mod, "make_client",
+      lambda: type("M", (), {"chat": staticmethod(shift_then_chat)})(),
+  )
+  await solve(session)
+
+  nudges = [
+      m for m in model.messages_seen
+      if "deliverable" in str(m[-1].get("content", "")).lower()
+      and "NOW" in str(m[-1].get("content", ""))
+  ]
+  assert nudges, "the heartbeat nudge never reached the model"
+
+
+async def test_heartbeat_silent_when_deliverable_written(tmp_path, monkeypatch):
+  # A deliverable landed via bash before the trigger: no nudge.
+  session = FakeSession(
+      "Write report.md with the load.", workdir=str(tmp_path), budget=1200.0
+  )
+  knobs = {"shift": 0.0}
+  _shifting_clock(session, knobs)
+  model = _AdvancingModel([
+      reply("PLAN: 1. write report.md"),
+      reply(calls=[
+          tool_call("c1", "bash",
+                    command=f"echo done > {tmp_path}/report.md")
+      ]),
+      reply(calls=[tool_call("c2", "bash", command="ls")]),
+      reply(calls=[tool_call("c3", "bash", command="ls")]),
+      reply(text="Done: report.md written."),
+      reply("PASS"),
+  ], step=400.0)
+
+  async def shift_then_chat(*a, **k):
+    knobs["shift"] += model.step
+    return await model.chat(*a, **k)
+
+  monkeypatch.setattr(
+      llm_mod, "make_client",
+      lambda: type("M", (), {"chat": staticmethod(shift_then_chat)})(),
+  )
+  await solve(session)
+
+  nudges = [
+      m for m in model.messages_seen
+      if "deliverable" in str(m[-1].get("content", "")).lower()
+      and "NOW" in str(m[-1].get("content", ""))
+  ]
+  assert not nudges
+
+
+class _OverflowClient:
+  """Raises ContextFullError on long tool conversations, else answers."""
+
+  def __init__(self):
+    self.summaries = 0
+
+  async def chat(self, messages, tools=None, *, tool_choice="auto",
+                 max_tokens=None):
+    compacted = any("NOTES:" in str(m.get("content", ""))
+                    for m in messages)
+    if tools and len(messages) > 6 and not compacted:
+      raise llm_mod.ContextFullError(
+          "prompt is too long: 999999 tokens exceeds the context window"
+      )
+    if not tools:
+      self.summaries += 1
+      return reply("NOTES: wrote draft.md; load 42 kW from loads.csv")
+    return reply(text="Done after compaction.")
+
+
+async def test_compaction_summarizes_old_exchanges(tmp_path):
+  # Context overflow with nothing left to shorten: the oldest exchanges
+  # become a model-written notes message and the run continues.
+  session = FakeSession("Write report.md.", workdir=str(tmp_path))
+  ctx = context_mod.Context("system", "task")
+  ctx.add({"role": "assistant", "content": "",
+           "tool_calls": [{"id": "t1", "type": "function",
+                           "function": {"name": "bash",
+                                        "arguments": "{}"}}]})
+  ctx.add_tool("t1", "short result")
+  ctx.add({"role": "user", "content": "continue"})
+  for i in range(14):
+    ctx.add({"role": "assistant", "content": f"step {i}",
+             "tool_calls": [{"id": f"c{i}", "type": "function",
+                             "function": {"name": "bash",
+                                          "arguments": "{}"}}]})
+    ctx.add_tool(f"c{i}", "ok")
+    ctx.add({"role": "user", "content": "next"})
+  assert len(ctx.messages) >= 24
+
+  client = _OverflowClient()
+  out = await run_role(session, client, ctx, TOOLS, 0)
+  assert out == "Done after compaction."
+  assert client.summaries == 1
+  assert "NOTES:" in ctx.messages[1]["content"]
+  # Every kept assistant turn still carries its tool results: no orphans.
+  for i, m in enumerate(ctx.messages):
+    if m.get("tool_calls"):
+      following = ctx.messages[i + 1] if i + 1 < len(ctx.messages) else {}
+      assert following.get("role") == "tool"
+
+
+class _RecordingSession(FakeSession):
+  """FakeSession that also records the exec timeout it was given."""
+
+  def __init__(self, *args, **kwargs):
+    super().__init__(*args, **kwargs)
+    self.timeout_calls = []
+
+  async def exec(self, command, timeout_sec=120):
+    self.timeout_calls.append(timeout_sec)
+    return await super().exec(command, timeout_sec)
+
+
+async def test_bash_timeout_param_passes_through(tmp_path):
+  session = _RecordingSession("Anything.", workdir=str(tmp_path))
+  fn = {"name": "bash",
+        "arguments": json.dumps({"command": "echo hi",
+                                 "timeout_sec": 300})}
+  await run_tool(session, fn)
+  assert session.timeout_calls[-1] == 300
+
+
+async def test_bash_timeout_clamped_to_limit(tmp_path):
+  session = _RecordingSession("Anything.", workdir=str(tmp_path))
+  session.limits = {"exec_timeout_sec": 300}
+  fn = {"name": "bash",
+        "arguments": json.dumps({"command": "echo hi",
+                                 "timeout_sec": 900})}
+  await run_tool(session, fn)
+  assert session.timeout_calls[-1] == 300
+
+
+async def test_read_file_binary_guard(tmp_path):
+  (tmp_path / "blob.docx").write_bytes(b"PK\x03\x04" + b"\x00" * 100)
+  session = FakeSession("Anything.", workdir=str(tmp_path))
+  fn = {"name": "read_file",
+        "arguments": json.dumps({"path": "blob.docx"})}
+  out = await run_tool(session, fn)
+  assert out.startswith("[binary file")
+  assert "bash" in out
+
+
+async def test_mcp_find_and_call_fallback(tmp_path):
+  from spark import mcp as mcp_mod
+
+  catalog = [
+      ("apps", {"name": "read_document",
+                "description": "read a project document by id"}),
+      ("apps", {"name": "send_email",
+                "description": "send an email to a contact"}),
+      ("cad", {"name": "export_dxf",
+               "description": "export a drawing to DXF"}),
+  ]
+  session = FakeSession("Anything.", workdir=str(tmp_path))
+
+  fn = {"name": "mcp_find",
+        "arguments": json.dumps({"query": "email a contact"})}
+  out = await run_tool(session, fn, mcp_map={}, mcp_catalog=catalog)
+  hits = json.loads(out)
+  assert hits and hits[0]["tool"] == "send_email"
+  assert hits[0]["server"] == "apps"
+
+  async def fake_call(session_, server, tool, arguments):
+    return f"called {server}/{tool} with {json.dumps(arguments)}"
+
+  original_call = mcp_mod.call
+  mcp_mod.call = fake_call
+  try:
+    fn = {"name": "mcp_call",
+          "arguments": json.dumps({"server": "apps", "tool": "send_email",
+                                   "arguments": {"to": "x@y.z"}})}
+    out = await run_tool(session, fn, mcp_map={}, mcp_catalog=catalog)
+    assert out == 'called apps/send_email with {"to": "x@y.z"}'
+  finally:
+    mcp_mod.call = original_call

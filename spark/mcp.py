@@ -252,8 +252,18 @@ def _parameters(tool):
   return schema
 
 
+def find(tools, query, k=10):
+  """Searches the whole catalog by query, returning the best matches."""
+  return select(tools, query, k=k)
+
+
 def to_openai_tools(tools, session=None):
-  """Converts selected MCP tools to OpenAI function-tool definitions."""
+  """Converts selected MCP tools to OpenAI tool definitions.
+
+  Each tool's name is rewritten to its mangled ``server__tool`` form (on
+  the tool dict itself, so the pipeline's exposed-name map stays in sync)
+  and recorded in the alias table that :func:`call` resolves through.
+  """
   state = _state(session)
   definitions = []
   used = set()

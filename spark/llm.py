@@ -1,23 +1,31 @@
 """Model transport for the SPARK harness.
 
-Wraps the OpenAI-compatible Chat Completions API (with streaming enabled by
-default per PLE protocol recommendations, plus parameter auto-remedy and
-Responses API fallback) so every supported Google-sponsored model works
-reliably across 6-hour tasks:
+Wraps the OpenAI-compatible Chat Completions API (the evaluator provides
+``OPENAI_BASE_URL`` / ``OPENAI_API_KEY`` / ``MODEL_NAME`` for every supported
+model) with the behavior the PLE protocol demands:
 
-- streaming Chat Completions keeps the egress proxy connection alive and
-  unlocks 65,536-token outputs on Gemini 4 Argon / Carbon,
-- preserves provider extra fields on streamed tool calls and assistant
-  messages (Gemini ``thought_signature`` / ``extra_content``, Claude
-  signed thinking blocks),
-- retries rate limits, timeouts, 5xx errors, dropped streams, and empty
-  choices with deadline-capped exponential backoff,
-- never retries plain 400s except targeted parameter auto-remedy and
-  raises :class:`ContextFullError` on context-window overflow,
-- reports token usage through ``on_usage`` and transport notes via
-  ``on_error``,
-- resolves environment variables dynamically at client construction so
-  late configuration and tests never read stale import-time values.
+- **streaming by default** (``SPARK_STREAM=0`` disables): the egress proxy
+  closes connections idle for 30 minutes, and a max-effort reasoning turn
+  can think silently for a quarter hour before its first byte — a stream
+  keeps bytes flowing and per-chunk reads well inside the client timeout.
+  A stream that ends without a finish reason, or with nothing at all, is a
+  transient fault and is retried from scratch (partial output discarded so
+  the model never sees a truncated turn);
+- **400 parameter remedies**: when an endpoint rejects a field this client
+  sends (``stream_options``, ``max_completion_tokens``, or a
+  ``reasoning_effort`` level it does not support), the field is dropped or
+  downgraded once and the call retried, before the error is surfaced;
+- retry with exponential backoff on rate limits, server errors, dropped
+  connections, and empty replies; never on plain 400s except context
+  overflow (raised as :class:`ContextFullError` for the caller to shorten
+  the conversation);
+- retry sleeps capped at the task deadline (``time_left`` hook) and a log
+  hook (``on_error``) so the pipeline can trace transport problems;
+- token usage reporting through a callback the pipeline wires to
+  ``session.usage``.
+
+The module exposes :func:`make_client` as the single construction point so
+tests can substitute a scripted fake model without touching the pipeline.
 """
 
 import asyncio
@@ -29,68 +37,47 @@ import re
 import openai
 
 MODEL = os.environ.get("MODEL_NAME", "")
-
-# Highest reasoning effort per model family per PLE docs/models.md:
-# max for Claude, GLM, GPT-6, DeepSeek-V4; xhigh (mapped from max on Chat
-# Completions) for Gemini 4 Neon, Gemini 4 Hydrogen, Gemini Helium; high for
-# the other Gemini models (Argon, Carbon, 3.8 Flash, 3.1 Pro).
+# Highest reasoning effort per model family: max for Claude, GLM, GPT-6 and
+# DeepSeek-V4; xhigh for the Gemini models whose gateway tops out there
+# (Neon, Hydrogen, Helium — sending their default "high" instead would
+# silently downgrade them); high for the rest. Overridable.
 MAX_EFFORT_MODELS = ("claude", "glm", "gpt-6", "deepseek-v4")
-XHIGH_EFFORT_MODELS = ("gemini-4-neon", "gemini-4-hydrogen", "gemini-helium")
-
-
+XHIGH_EFFORT_MODELS = ("neon", "hydrogen", "helium")
 def _default_effort(model_name):
+  """Returns the highest supported reasoning effort for `model_name`."""
   low = (model_name or "").lower()
-  if os.environ.get("SPARK_REASONING_EFFORT"):
-    return os.environ["SPARK_REASONING_EFFORT"]
-  if any(m in low for m in XHIGH_EFFORT_MODELS):
-    return "xhigh"
   if any(m in low for m in MAX_EFFORT_MODELS):
     return "max"
+  if any(m in low for m in XHIGH_EFFORT_MODELS):
+    return "xhigh"
   return "high"
 
 
-EFFORT = _default_effort(MODEL)
+EFFORT = os.environ.get("SPARK_REASONING_EFFORT") or (
+    "max" if any(m in MODEL.lower() for m in MAX_EFFORT_MODELS)
+    else "xhigh" if any(m in MODEL.lower() for m in XHIGH_EFFORT_MODELS)
+    else "high"
+)
 MAX_OUTPUT_TOKENS = int(os.environ.get("SPARK_MAX_OUTPUT_TOKENS", "32000"))
-STREAM_ENABLED = os.environ.get("SPARK_STREAM", "1") not in ("0", "false", "no")
+# Streaming keeps bytes flowing through the egress proxy; disable with
+# SPARK_STREAM=0 (some proxies and fakes speak only request/response).
+STREAM_ENABLED = os.environ.get("SPARK_STREAM", "1") not in (
+    "0", "false", "no",
+)
+# Seconds between retries once the SDK's own quick retries are exhausted.
 RETRY_WAITS = (5, 15, 30, 60, 120)
-
+# How endpoints word a 400 saying the conversation no longer fits the context
+# window: Claude, OpenAI and vLLM, Gemini, xAI.
 CONTEXT_FULL = re.compile(
-    r"context.?(length|window|size|limit)|maximum context|too many"
-    r" tokens|prompt is too long|maximum prompt length"
-    r"|(input|prompt|request|messages?)\b[^.]{0,40}(too long|exceed)"
+    r"context.?(length|window)|prompt is too long|maximum prompt length"
     r"|exceed[^.]{0,40}(token|context)",
     re.I,
 )
-UNSUPPORTED = re.compile(
-    r"unsupported|unrecogni[sz]ed|unknown|not supported|does not support"
-    r"|not (allowed|permitted)|extra (inputs|fields)|unexpected",
-    re.I,
-)
-RESPONSES_ONLY = re.compile(
-    r"/v1/responses|not supported.{0,80} in /v1/chat/completions",
-    re.I,
-)
-RESPONSES_MODELS = ("gpt-6",)
-CALL_FIELDS = {"index", "id", "type", "function"}
-FUNCTION_FIELDS = {"name", "arguments"}
-DELTA_FIELDS = {
-    "role", "content", "tool_calls", "function_call", "refusal",
-    "audio", "annotations", "reasoning_content", "reasoning",
-}
+# How endpoints word "this parameter/level is not supported".
+UNSUPPORTED = re.compile(r"unsupported|not supported|unrecognized|invalid",
+                         re.I)
 CACHE_MARK = "claude" in MODEL.lower()
 
-
-def is_claude(model_name=None):
-  name = MODEL if model_name is None else model_name
-  return "claude" in (name or "").lower()
-
-
-class ContextFullError(Exception):
-  """The conversation no longer fits the model's context window."""
-
-
-class EmptyReplyError(RuntimeError):
-  """The model answered with no choices or an incomplete stream."""
 
 
 _SECRET_RX = re.compile(
@@ -98,8 +85,9 @@ _SECRET_RX = re.compile(
     r"|ghp_[A-Za-z0-9]{10,}"
     r"|github_pat_[A-Za-z0-9_]{10,}"
     r"|AIza[A-Za-z0-9_\-]{15,}"
-    r"|sk-[A-Za-z0-9_\-]{15,}"
-    r"|api[_-]?key[\"']?\s*[:=]\s*[\"']?[A-Za-z0-9._\-]{8,})",
+    r"|sk-[A-Za-z0-9_\-]{12,}"
+    r"|hf_[A-Za-z0-9]{12,}"
+    r'|api[_-]?key["\']?\s*[:=]\s*["\']?[A-Za-z0-9._\-]{10,})',
     re.I,
 )
 
@@ -109,73 +97,121 @@ def _redact_secrets(text):
   return _SECRET_RX.sub("[REDACTED]", str(text or ""))
 
 
+def _strip_images(messages):
+  """Returns a copy of `messages` with image_url content blocks replaced by text."""
+  changed = False
+  out = []
+  for msg in messages:
+    content = msg.get("content")
+    if isinstance(content, list):
+      parts = []
+      for item in content:
+        if isinstance(item, dict) and item.get("type") in ("image_url", "input_image"):
+          changed = True
+          parts.append({"type": "text", "text": "[image omitted: gateway rejected multimodal input]"})
+        else:
+          parts.append(item)
+      out.append({**msg, "content": parts})
+    else:
+      out.append(msg)
+  return out, changed
+
+
+class ContextFullError(Exception):
+  """The conversation no longer fits the model's context window."""
+
+
+class EmptyReplyError(RuntimeError):
+  """The model answered with nothing at all (a transient gateway fault)."""
+
+
 class StreamCutError(RuntimeError):
-  """A streaming response ended without a finish reason."""
+  """A stream ended without a finish reason; the reply is incomplete."""
 
 
 class Reply:
   """One model response: text, tool calls, finish reason, and usage.
 
-  ``turn`` is the raw assistant message dict (preserving Gemini thought
-  signatures / extra_content and Claude thinking blocks) ready to append
-  to the conversation history.
+  ``turn`` is the raw assistant message dict (with fields such as Gemini
+  thought signatures kept intact) ready to append to the conversation.
   """
 
   def __init__(self, text, tool_calls, finish_reason, usage, turn):
     self.text = text
-    self.tool_calls = tool_calls
-    self.finish_reason = finish_reason
-    self.usage = usage
-    self.turn = turn
+    self.tool_calls = tool_calls  # list of raw tool-call dicts
+    self.finish_reason = finish_reason  # may be None from some gateways
+    self.usage = usage  # (input_tokens, output_tokens, cache_read_tokens)
+    self.turn = turn  # raw assistant message dict
 
 
-def _usage_tuple(usage_obj):
-  if not usage_obj:
+def _usage_tuple(usage):
+  """Extracts ``(input, output, cache_read)`` from a usage object or None."""
+  if not usage:
     return None
-  details = getattr(usage_obj, "prompt_tokens_details", None)
-  cached = getattr(details, "cached_tokens", 0) or 0
-  prompt = getattr(usage_obj, "prompt_tokens", None)
-  if prompt is None:
-    prompt = getattr(usage_obj, "input_tokens", 0) or 0
-  completion = getattr(usage_obj, "completion_tokens", None)
-  if completion is None:
-    completion = getattr(usage_obj, "output_tokens", 0) or 0
-  return (int(prompt or 0), int(completion or 0), int(cached or 0))
+  details = getattr(usage, "prompt_tokens_details", None)
+  return (
+      getattr(usage, "prompt_tokens", 0) or 0,
+      getattr(usage, "completion_tokens", 0) or 0,
+      getattr(details, "cached_tokens", 0) or 0,
+  )
 
 
-def _model_dump_safe(obj):
-  if isinstance(obj, dict):
-    return dict(obj)
-  if hasattr(obj, "model_dump"):
-    return obj.model_dump(exclude_none=True)
-  return {}
+def _model_dump_safe(message):
+  """Dumps a pydantic message/delta to a dict, tolerating plain dicts."""
+  if isinstance(message, dict):
+    return dict(message)
+  dump = getattr(message, "model_dump", None)
+  if dump is not None:
+    try:
+      return dump(exclude_none=True)
+    except TypeError:
+      return dump()
+  return dict(vars(message))
 
 
-def _merge_extra(target, source, standard_keys):
+def _merge_extra(target, source, skip):
+  """Copies unknown `source` keys into `target` for round-trip safety.
+
+  Some gateways attach fields the OpenAI schema does not name (Gemini
+  thought signatures, provider routing hints); dropping them breaks
+  endpoints that require them back verbatim, so anything not explicitly
+  handled is carried onto the outgoing turn.
+
+  Args:
+    target: Dict receiving the extra keys (modified in place).
+    source: Raw delta/tool-call dict.
+    skip: Key names this caller already handles.
+  """
   for key, value in source.items():
-    if key in standard_keys or value is None:
-      continue
-    if isinstance(value, dict) and isinstance(target.get(key), dict):
-      target[key].update(value)
-    else:
+    if key not in skip and key not in target and value is not None:
       target[key] = value
 
 
 def _collect_stream_chunk(chunk, state):
-  """Accumulates one Chat Completions stream chunk into ``state``."""
+  """Accumulates one Chat Completions stream chunk into `state`.
+
+  Args:
+    chunk: One streamed chunk object (or dict) from the endpoint.
+    state: Accumulator dict with ``text``, ``calls``, ``finish_reason``,
+      ``usage``, ``reasoning``, and ``extra`` keys.
+  """
   usage = getattr(chunk, "usage", None)
   if usage:
     state["usage"] = _usage_tuple(usage)
-  choices = getattr(chunk, "choices", None) or []
-  if not choices:
-    return
-  choice = choices[0]
-  if getattr(choice, "finish_reason", None):
-    state["finish_reason"] = choice.finish_reason
-  delta = getattr(choice, "delta", None)
-  if delta is None:
-    return
-  raw_delta = _model_dump_safe(delta)
+  if isinstance(chunk, dict):
+    choices = chunk.get("choices") or []
+    choice = choices[0] if choices else None
+    delta = choice.get("delta") if isinstance(choice, dict) else None
+    finish = choice.get("finish_reason") if isinstance(choice, dict) else None
+    raw_delta = delta if isinstance(delta, dict) else {}
+  else:
+    choices = getattr(chunk, "choices", None) or []
+    choice = choices[0] if choices else None
+    delta = getattr(choice, "delta", None)
+    finish = getattr(choice, "finish_reason", None)
+    raw_delta = _model_dump_safe(delta) if delta is not None else {}
+  if finish:
+    state["finish_reason"] = finish
   content = raw_delta.get("content")
   if isinstance(content, str):
     state["text"].append(content)
@@ -184,155 +220,181 @@ def _collect_stream_chunk(chunk, state):
       if isinstance(part, dict) and isinstance(part.get("text"), str):
         state["text"].append(part["text"])
   for key in ("reasoning_content", "reasoning"):
-    val = raw_delta.get(key)
-    if isinstance(val, str) and val:
-      state[key] = state.get(key, "") + val
-  _merge_extra(state["extra"], raw_delta, DELTA_FIELDS)
-  for tc in raw_delta.get("tool_calls") or []:
-    idx = tc.get("index", 0)
+    value = raw_delta.get(key)
+    if isinstance(value, str) and value:
+      state["reasoning"] = state.get("reasoning", "") + value
+  _merge_extra(state["extra"], raw_delta,
+               {"content", "tool_calls", "reasoning_content", "reasoning",
+                "role"})
+  for call in raw_delta.get("tool_calls") or []:
     entry = state["calls"].setdefault(
-        idx, {"id": "", "type": "function", "function": {"name": "", "arguments": ""}}
+        call.get("index", 0),
+        {"id": "", "type": "function",
+         "function": {"name": "", "arguments": ""}},
     )
-    if tc.get("id"):
-      entry["id"] = tc["id"]
-    if tc.get("type"):
-      entry["type"] = tc["type"]
-    fn = tc.get("function") or {}
-    if fn.get("name"):
-      entry["function"]["name"] += fn["name"]
-    if fn.get("arguments"):
-      entry["function"]["arguments"] += fn["arguments"]
-    _merge_extra(entry["function"], fn, FUNCTION_FIELDS)
-    _merge_extra(entry, tc, CALL_FIELDS)
+    if call.get("id"):
+      entry["id"] = call["id"]
+    if call.get("type"):
+      entry["type"] = call["type"]
+    function = call.get("function") or {}
+    if function.get("name"):
+      entry["function"]["name"] += function["name"]
+    if function.get("arguments"):
+      entry["function"]["arguments"] += function["arguments"]
+    _merge_extra(entry, call, {"index", "id", "type", "function"})
+    _merge_extra(entry["function"], function, {"name", "arguments"})
 
 
 class ModelClient:
-  """OpenAI-compatible client with streaming, retries, and usage tracking."""
+  """Chat Completions client with streaming, retries, and usage reporting.
 
-  def __init__(self, model=None, effort=None, stream=None, max_tokens=None):
-    self.model = model if model is not None else os.environ.get("MODEL_NAME", MODEL)
-    self.effort = effort if effort is not None else _default_effort(self.model)
+  Attributes:
+    on_usage: optional async callable ``(model, input, output, cached)`` the
+      pipeline sets to report token usage per call.
+    on_error: optional sync or async callable taking one short string,
+      invoked for every model call that is retried (transport log).
+    time_left: optional callable returning the seconds left on the task
+      clock (or ``None``); retry sleeps never outlast it.
+    stream: whether requests stream (default :data:`STREAM_ENABLED`).
+  """
+
+  def __init__(self, model=None, effort=None, stream=None):
+    self.model = model or MODEL
+    self.effort = effort or EFFORT
     self.stream = STREAM_ENABLED if stream is None else bool(stream)
-    self.max_tokens = (
-        int(max_tokens)
-        if max_tokens is not None
-        else int(os.environ.get("SPARK_MAX_OUTPUT_TOKENS", str(MAX_OUTPUT_TOKENS)))
-    )
     self.on_usage = None
     self.on_error = None
     self.time_left = None
-    self._use_responses = any(m in (self.model or "").lower() for m in RESPONSES_MODELS)
-    self._drop_reasoning_effort = False
-    self._use_max_tokens_field = False
+    # Per-read timeout: with streaming this bounds the gap between chunks
+    # (the egress proxy's own idle limit is 30 minutes); without streaming
+    # it bounds the whole silent wait for a max-effort reply.
+    self._client = openai.AsyncOpenAI(max_retries=5, timeout=900)
+    # 400 remedies, each applied at most once per client:
     self._drop_stream_options = False
-    base_url = os.environ.get("OPENAI_BASE_URL") or os.environ.get("MODEL_BASE_URL")
-    api_key = os.environ.get("OPENAI_API_KEY") or os.environ.get("MODEL_API_KEY") or None
-    kwargs = {"max_retries": 0, "timeout": 900}
-    if base_url:
-      kwargs["base_url"] = base_url
-    if api_key:
-      kwargs["api_key"] = api_key
-    self._client = openai.AsyncOpenAI(**kwargs)
+    self._use_max_tokens_field = False
+    self._drop_reasoning_effort = False
+    self._drop_images = False
 
   async def _note(self, text):
+    """Reports `text` to ``on_error`` when set (sync or async callable)."""
     if self.on_error:
       result = self.on_error(_redact_secrets(text))
       if inspect.isawaitable(result):
         await result
 
-  async def _report_usage(self, usage):
-    if usage and self.on_usage:
-      await self.on_usage(self.model, usage[0], usage[1], usage[2])
+  def _build_request(self, messages, tools, tool_choice, max_tokens):
+    """Builds the Chat Completions request body for the current remedies.
 
-  def _build_chat_request(self, messages, tools, tool_choice, max_tokens, stream):
-    req = {
+    Args:
+      messages: OpenAI chat messages (already cache-marked if needed).
+      tools: OpenAI tool definitions, or ``None``/empty for a plain turn.
+      tool_choice: "auto", "none", or a named choice (only sent with tools).
+      max_tokens: Output cap; ``None`` uses :data:`MAX_OUTPUT_TOKENS`.
+
+    Returns:
+      The request kwargs dict for ``chat.completions.create``.
+    """
+    request = {
         "model": self.model,
-        "messages": messages,
+        "messages": _strip_images(messages)[0] if self._drop_images else messages,
+        "max_completion_tokens": max_tokens or MAX_OUTPUT_TOKENS,
     }
-    cap = max_tokens or self.max_tokens
     if self._use_max_tokens_field:
-      req["max_tokens"] = cap
-    else:
-      req["max_completion_tokens"] = cap
+      # An endpoint that rejected max_completion_tokens gets max_tokens.
+      del request["max_completion_tokens"]
+      request["max_tokens"] = max_tokens or MAX_OUTPUT_TOKENS
     if self.effort and not self._drop_reasoning_effort:
-      req["reasoning_effort"] = self.effort
+      request["reasoning_effort"] = self.effort
     if tools:
-      req["tools"] = tools
+      # A plain turn omits tools and tool_choice entirely: several gateways
+      # reject a "tools": null body with a 400.
+      request["tools"] = tools
       if tool_choice is not None:
-        # Claude Opus 5.5 rejects forced tool_choice ("required" or named).
-        if is_claude(self.model) and tool_choice not in ("auto", "none"):
-          req["tool_choice"] = "auto"
-        else:
-          req["tool_choice"] = tool_choice
-    if stream:
-      req["stream"] = True
+        is_claude_model = "claude" in (self.model or "").lower()
+        if not (is_claude_model and tool_choice not in ("auto",)):
+          request["tool_choice"] = tool_choice
+    if self.stream:
+      request["stream"] = True
       if not self._drop_stream_options:
-        req["stream_options"] = {"include_usage": True}
-    return req
+        request["stream_options"] = {"include_usage": True}
+    return request
 
   def _maybe_remedy_400(self, err_text):
-    """Adjusts request parameters once when an endpoint rejects a field."""
+    """Adjusts one request parameter an endpoint rejected, once each.
+
+    Args:
+      err_text: The 400 error message text.
+
+    Returns:
+      True when a remedy was applied and the call should be retried.
+    """
     lower = err_text.lower()
-    if RESPONSES_ONLY.search(err_text) and not self._use_responses:
-      self._use_responses = True
-      return True
     if "stream_options" in lower and not self._drop_stream_options:
       self._drop_stream_options = True
       return True
     if "max_completion_tokens" in lower and not self._use_max_tokens_field:
       self._use_max_tokens_field = True
       return True
-    if "reasoning_effort" in lower and (
-        UNSUPPORTED.search(err_text)
-        or "invalid value" in lower
-        or "must be one of" in lower
-    ):
-      if self.effort == "xhigh":
-        self.effort = "high"
-        return True
-      if self.effort == "max":
-        self.effort = "high"
+    if ("reasoning_effort" in lower or ("reasoning" in lower and "effort" in lower)) and UNSUPPORTED.search(err_text):
+      if self.effort in ("max", "xhigh"):
+        self.effort = "high"  # the highest level the endpoint supports
         return True
       if not self._drop_reasoning_effort:
         self._drop_reasoning_effort = True
         return True
+    if any(k in lower for k in ("image_url", "image input", "multimodal", "does not support image")):
+      if not self._drop_images:
+        self._drop_images = True
+        return True
     return False
 
-  async def _chat_once_stream(self, request):
-    response = await self._client.chat.completions.create(**request)
-    # Support non-streaming fakes returned in unit tests.
+  def _parse_non_stream(self, response):
+    """Turns a non-streamed response object into a :class:`Reply`."""
+    choices = getattr(response, "choices", None) or []
+    if not choices or getattr(choices[0], "message", None) is None:
+      raise EmptyReplyError("the model returned no choices")
+    message = choices[0].message
+    turn = _model_dump_safe(message)
+    return Reply(
+        text=getattr(message, "content", None) or "",
+        tool_calls=turn.get("tool_calls") or [],
+        finish_reason=getattr(choices[0], "finish_reason", None),
+        usage=_usage_tuple(getattr(response, "usage", None)),
+        turn=turn,
+    )
+
+  async def _consume_stream(self, response):
+    """Accumulates a streamed response into a :class:`Reply`.
+
+    Args:
+      response: The async-iterable stream from ``create``; a non-iterable
+        object with ``choices`` (a unit-test fake) is parsed directly.
+
+    Returns:
+      The assembled :class:`Reply`.
+
+    Raises:
+      EmptyReplyError: The stream carried nothing at all.
+      StreamCutError: The stream ended without a finish reason and with no
+        tool calls (the reply is incomplete; retry from scratch).
+    """
     if hasattr(response, "choices") and not hasattr(response, "__aiter__"):
       return self._parse_non_stream(response)
-    state = {
-        "text": [],
-        "calls": {},
-        "finish_reason": None,
-        "usage": None,
-        "extra": {},
-    }
+    state = {"text": [], "calls": {}, "finish_reason": None, "usage": None,
+             "reasoning": "", "extra": {}}
     async for chunk in response:
       _collect_stream_chunk(chunk, state)
-    if state["finish_reason"] is None and not state["calls"] and not state["text"]:
+    if not state["finish_reason"] and not state["calls"] and not state["text"]:
       raise EmptyReplyError("the model returned an empty stream")
-    if state["finish_reason"] is None:
-      if not state["calls"]:
-        raise StreamCutError("stream ended without a finish_reason")
-      for call in state["calls"].values():
-        raw_args = (call.get("function") or {}).get("arguments") or "{}"
-        try:
-          json.loads(raw_args)
-        except ValueError as exc:
-          raise StreamCutError(
-              "stream ended mid tool-call JSON arguments"
-          ) from exc
+    if not state["finish_reason"] and not state["calls"]:
+      raise StreamCutError("stream ended without a finish_reason")
     text = "".join(state["text"])
     tool_calls = [state["calls"][k] for k in sorted(state["calls"])]
     turn = {"role": "assistant", "content": text}
     if tool_calls:
       turn["tool_calls"] = tool_calls
-    for key in ("reasoning_content", "reasoning"):
-      if state.get(key):
-        turn[key] = state[key]
+    if state["reasoning"]:
+      turn["reasoning_content"] = state["reasoning"]
     _merge_extra(turn, state["extra"], set())
     return Reply(
         text=text,
@@ -342,142 +404,46 @@ class ModelClient:
         turn=turn,
     )
 
-  def _parse_non_stream(self, response):
-    choices = getattr(response, "choices", None) or []
-    if not choices or getattr(choices[0], "message", None) is None:
-      raise EmptyReplyError("the model returned no choices")
-    usage = _usage_tuple(getattr(response, "usage", None))
-    message = choices[0].message
-    turn = _model_dump_safe(message)
-    return Reply(
-        text=getattr(message, "content", None) or "",
-        tool_calls=turn.get("tool_calls") or [],
-        finish_reason=getattr(choices[0], "finish_reason", None),
-        usage=usage,
-        turn=turn,
-    )
-
-  async def _chat_once_non_stream(self, request):
-    response = await self._client.chat.completions.create(**request)
-    return self._parse_non_stream(response)
-
-  async def _responses_once(self, messages, tools, tool_choice, max_tokens):
-    """Fallback for OpenAI Responses API-only models (e.g., GPT-6)."""
-    instructions = []
-    items = []
-    for msg in messages:
-      role = msg.get("role")
-      content = msg.get("content")
-      if isinstance(content, list):
-        content = "\n".join(
-            p.get("text", "") for p in content if isinstance(p, dict)
-        )
-      if role == "system":
-        if content:
-          instructions.append(str(content))
-      elif role == "tool":
-        items.append({
-            "type": "function_call_output",
-            "call_id": msg.get("tool_call_id", ""),
-            "output": str(content or ""),
-        })
-      elif role == "assistant":
-        if content:
-          items.append({"role": "assistant", "content": str(content)})
-        for tc in msg.get("tool_calls") or []:
-          fn = tc.get("function") or {}
-          items.append({
-              "type": "function_call",
-              "call_id": tc.get("id", ""),
-              "name": fn.get("name", ""),
-              "arguments": fn.get("arguments", "{}"),
-          })
-      else:
-        items.append({"role": "user", "content": str(content or "")})
-    req = {
-        "model": self.model,
-        "input": items,
-        "max_output_tokens": max_tokens or self.max_tokens,
-    }
-    if instructions:
-      req["instructions"] = "\n\n".join(instructions)
-    if self.effort and not self._drop_reasoning_effort:
-      req["reasoning"] = {"effort": self.effort}
-    if tools:
-      req["tools"] = [
-          {
-              "type": "function",
-              "name": t["function"]["name"],
-              "description": t["function"].get("description", ""),
-              "parameters": t["function"].get("parameters", {"type": "object"}),
-          }
-          for t in tools
-          if t.get("type") == "function"
-      ]
-      if tool_choice is not None:
-        req["tool_choice"] = tool_choice
-    resp = await self._client.responses.create(**req)
-    texts, tool_calls = [], []
-    for item in getattr(resp, "output", None) or []:
-      itype = getattr(item, "type", "")
-      if itype == "message":
-        for part in getattr(item, "content", None) or []:
-          if getattr(part, "type", "") == "output_text":
-            texts.append(getattr(part, "text", "") or "")
-      elif itype == "function_call":
-        tool_calls.append({
-            "id": getattr(item, "call_id", "") or getattr(item, "id", ""),
-            "type": "function",
-            "function": {
-                "name": getattr(item, "name", ""),
-                "arguments": getattr(item, "arguments", "{}"),
-            },
-        })
-    text = "".join(texts)
-    turn = {"role": "assistant", "content": text}
-    if tool_calls:
-      turn["tool_calls"] = tool_calls
-    status = getattr(resp, "status", None)
-    finish = "length" if status == "incomplete" else "stop"
-    return Reply(
-        text=text,
-        tool_calls=tool_calls,
-        finish_reason=finish,
-        usage=_usage_tuple(getattr(resp, "usage", None)),
-        turn=turn,
-    )
-
   async def chat(self, messages, tools=None, *, tool_choice="auto",
                  max_tokens=None):
-    """Sends one model turn and returns a :class:`Reply`."""
+    """Sends one chat completion request and returns a :class:`Reply`.
+
+    Retries rate limits, server errors, dropped connections, empty replies,
+    and cut-off streams with backoff; applies a one-time parameter remedy
+    when an endpoint rejects a field this client sends. Raises
+    :class:`ContextFullError` on a 400 that says the conversation is too
+    long (the caller should shorten it and retry), and re-raises any other
+    error once the retries are exhausted.
+
+    Args:
+      messages: OpenAI chat messages (already cache-marked if needed).
+      tools: OpenAI tool definitions, or ``None``/empty for a plain turn.
+      tool_choice: "auto", "none", or a named choice (sent only with tools).
+      max_tokens: output cap; defaults to :data:`MAX_OUTPUT_TOKENS`.
+
+    Returns:
+      The assembled :class:`Reply`.
+    """
     waits = iter(RETRY_WAITS)
     remedies_left = 4
     while True:
+      request = self._build_request(messages, tools, tool_choice, max_tokens)
       try:
-        if self._use_responses and hasattr(self._client, "responses"):
-          reply = await self._responses_once(
-              messages, tools, tool_choice, max_tokens
-          )
-        elif self.stream:
-          request = self._build_chat_request(
-              messages, tools, tool_choice, max_tokens, stream=True
-          )
-          reply = await self._chat_once_stream(request)
-        else:
-          request = self._build_chat_request(
-              messages, tools, tool_choice, max_tokens, stream=False
-          )
-          reply = await self._chat_once_non_stream(request)
+        response = await self._client.chat.completions.create(**request)
+        reply = (await self._consume_stream(response) if self.stream
+                 else self._parse_non_stream(response))
       except (openai.APIError, EmptyReplyError, StreamCutError) as exc:
         status = getattr(exc, "status_code", None)
-        err_text = str(exc)
-        if isinstance(exc, openai.APIError) and status == 400:
-          if CONTEXT_FULL.search(err_text):
-            raise ContextFullError(err_text) from exc
-          if remedies_left > 0 and self._maybe_remedy_400(err_text):
-            remedies_left -= 1
-            await self._note(f"model parameter remedy: {err_text[:160]}")
-            continue
+        if (isinstance(exc, openai.APIError) and status == 400
+            and CONTEXT_FULL.search(str(exc))):
+          raise ContextFullError(str(exc)) from exc
+        if (isinstance(exc, openai.APIError) and status == 400
+            and remedies_left > 0 and self._maybe_remedy_400(str(exc))):
+          remedies_left -= 1
+          await self._note(
+              f"model parameter remedy applied ({str(exc)[:160]})"
+          )
+          continue
         wait = next(waits, None)
         retryable = (
             isinstance(exc, (EmptyReplyError, StreamCutError))
@@ -489,13 +455,17 @@ class ModelClient:
           raise
         left = self.time_left() if self.time_left else None
         if left is not None:
+          # Never sleep past the task deadline: wake just before it ends.
           wait = min(wait, max(0.1, left - 1))
         await self._note(
-            f"model call failed ({err_text[:200]}); retrying in {wait:.0f} s"
+            f"model call failed ({str(exc)[:200]}); retrying in {wait:.0f} s"
         )
         await asyncio.sleep(wait)
         continue
-      await self._report_usage(reply.usage)
+      if reply.usage and self.on_usage:
+        result = self.on_usage(self.model, *reply.usage)
+        if inspect.isawaitable(result):
+          await result
       return reply
 
 

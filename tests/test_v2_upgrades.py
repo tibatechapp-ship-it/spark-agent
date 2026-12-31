@@ -211,14 +211,13 @@ class TestLLMTransport(unittest.TestCase):
     os.environ["OPENAI_API_KEY"] = "test-key"
     try:
       c = llm.ModelClient(model="claude-opus-5-5", effort="max")
-      req = c._build_chat_request(
+      req = c._build_request(
           [{"role": "user", "content": "hi"}],
           [{"type": "function", "function": {"name": "bash", "parameters": {}}}],
           tool_choice="required",
           max_tokens=1000,
-          stream=True,
       )
-      self.assertEqual(req["tool_choice"], "auto")
+      self.assertNotIn("tool_choice", req)
       self.assertTrue(req["stream"])
     finally:
       if old_key is None:
@@ -355,7 +354,7 @@ class TestVerifyAndAgent(unittest.IsolatedAsyncioTestCase):
       bad_json = Path(td) / "broken.json"
       bad_json.write_text("{bad json", encoding="utf-8")
       good_ifc = Path(td) / "model.ifc"
-      good_ifc.write_text("ISO-10303-21;\nHEADER;\nENDSEC;\n", encoding="utf-8")
+      good_ifc.write_text("ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n#1=IFCPIPESEGMENT('x',$,$,$,$,$,$,$);\nENDSEC;\nEND-ISO-10303-21;\n", encoding="utf-8")
       bad_pdf = Path(td) / "bad.pdf"
       bad_pdf.write_bytes(b"NOTAPDF")
       empty_zip = Path(td) / "empty.zip"

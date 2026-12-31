@@ -164,6 +164,106 @@ def pipe_headloss(D, L, Q, rho, mu, eps):
   return result
 
 
+
+
+def lmtd_heat_exchanger(m_dot, cp, T_h_in, T_h_out, T_c_in, T_c_out, U,
+                        counterflow=1.0):
+  """Heat exchanger sizing using LMTD and energy balance Q = m_dot*cp*dT."""
+  _pos(m_dot=m_dot, cp=cp, U=U)
+  dT_h = T_h_in - T_h_out
+  if dT_h <= 0 or (T_c_out - T_c_in) <= 0:
+    raise EngineeringError("hot fluid must cool and cold fluid must heat")
+  if float(counterflow) >= 0.5:
+    dt1, dt2 = T_h_in - T_c_out, T_h_out - T_c_in
+  else:
+    dt1, dt2 = T_h_in - T_c_in, T_h_out - T_c_out
+  if dt1 <= 0 or dt2 <= 0:
+    raise EngineeringError("temperature cross detected: terminal dT must be > 0")
+  if abs(dt1 - dt2) < 1e-9:
+    lmtd = dt1
+  else:
+    lmtd = (dt1 - dt2) / math.log(dt1 / dt2)
+  Q = m_dot * cp * dT_h
+  UA = Q / lmtd
+  return {"Q": Q, "LMTD": lmtd, "UA": UA, "A_req": UA / U}
+
+
+def duct_friction_loss(a, b, L, Q, rho, mu, eps):
+  """Rectangular HVAC duct loss via Huebscher D_e and Darcy-Weisbach."""
+  _pos(a=a, b=b, L=L, Q=Q, rho=rho, mu=mu)
+  if eps < 0:
+    raise EngineeringError("eps must be >= 0")
+  De = 1.30 * ((a * b) ** 0.625) / ((a + b) ** 0.25)
+  A = a * b
+  v = Q / A
+  Re = rho * v * De / mu
+  if Re < 2300.0:
+    f = 64.0 / Re
+    regime = "laminar"
+  else:
+    f = 0.25 / (math.log10(eps / (3.7 * De) + 5.74 / Re ** 0.9)) ** 2
+    regime = "turbulent"
+  dP = f * (L / De) * (rho * v * v / 2.0)
+  return {"D_eq": De, "v": v, "Re": Re, "f": f, "dP": dP, "regime": regime}
+
+
+def steel_tension_lrfd(Ag, An, Fu, Fy, U, Tu):
+  """AISC 360-style LRFD steel tension capacity (yielding vs rupture)."""
+  _pos(Ag=Ag, An=An, Fu=Fu, Fy=Fy, U=U)
+  if Tu < 0:
+    raise EngineeringError("factored demand Tu must be >= 0")
+  phi_Ty = 0.90 * Fy * Ag
+  phi_Tr = 0.75 * Fu * (U * An)
+  cap = min(phi_Ty, phi_Tr)
+  mode = "yielding" if phi_Ty <= phi_Tr else "rupture"
+  return {
+      "phi_Pn_yield": phi_Ty,
+      "phi_Pn_rupture": phi_Tr,
+      "phi_Pn": cap,
+      "dc_ratio": Tu / cap,
+      "governing": mode,
+      "passes": Tu <= cap,
+  }
+
+
+def aabb_clash_check(boxes, min_clearance=0.0):
+  """Checks pairwise 3D AABB clashes and clearance violations for MEP/BIM routing.
+
+  Each box is a dict ``{"name", "x0", "y0", "z0", "x1", "y1", "z1"}`` (in metres).
+  """
+  clr = max(0.0, float(min_clearance))
+  norm = []
+  for b in boxes:
+    x0, x1 = sorted((float(b["x0"]), float(b["x1"])))
+    y0, y1 = sorted((float(b["y0"]), float(b["y1"])))
+    z0, z1 = sorted((float(b["z0"]), float(b["z1"])))
+    norm.append((str(b.get("name", "?")), x0, y0, z0, x1, y1, z1))
+  clashes = []
+  min_gap = float("inf")
+  for i in range(len(norm)):
+    n1, ax0, ay0, az0, ax1, ay1, az1 = norm[i]
+    for j in range(i + 1, len(norm)):
+      n2, bx0, by0, bz0, bx1, by1, bz1 = norm[j]
+      gx = max(bx0 - ax1, ax0 - bx1, 0.0)
+      gy = max(by0 - ay1, ay0 - by1, 0.0)
+      gz = max(bz0 - az1, az0 - bz1, 0.0)
+      gap = math.sqrt(gx * gx + gy * gy + gz * gz)
+      min_gap = min(min_gap, gap)
+      if gap <= 1e-9 or gap < clr:
+        clashes.append({
+            "a": n1, "b": n2,
+            "kind": "hard_clash" if gap <= 1e-9 else "clearance_violation",
+            "gap_m": round(gap, 4),
+        })
+  return {
+      "boxes_checked": len(norm),
+      "clash_count": len(clashes),
+      "min_gap_m": None if min_gap == float("inf") else round(min_gap, 4),
+      "clashes": clashes,
+      "ok": len(clashes) == 0,
+  }
+
+
 TOOLS = {
     "beam_udl": {
         "discipline": "structural",
@@ -244,6 +344,43 @@ TOOLS = {
         "formulas": ["P_h=rho g Q H", "P_shaft=P_h/eta"],
         "assumptions": ["incompressible fluid",
                         "eta overall pump efficiency"],
+    },
+    "lmtd_heat_exchanger": {
+        "discipline": "mechanical",
+        "fn": lmtd_heat_exchanger,
+        "params": {"m_dot": (0, 1, -1, 0), "cp": (2, 0, -2, 0),
+                   "T_h_in": DIMLESS, "T_h_out": DIMLESS,
+                   "T_c_in": DIMLESS, "T_c_out": DIMLESS,
+                   "U": (0, 1, -3, 0), "counterflow": DIMLESS},
+        "example_units": {"m_dot": "kg/s", "cp": "J/kg", "T_h_in": "",
+                          "T_h_out": "", "T_c_in": "", "T_c_out": "",
+                          "U": "W/m^2", "counterflow": ""},
+        "outputs": {"Q": POWER, "LMTD": DIMLESS, "UA": POWER, "A_req": (2, 0, 0, 0)},
+        "formulas": ["Q=m_dot*cp*(T_h_in-T_h_out)", "LMTD=(dT1-dT2)/ln(dT1/dT2)", "A=Q/(U*LMTD)"],
+        "assumptions": ["steady-state adiabatic exchanger", "constant cp and U", "1=counterflow, 0=parallel"],
+    },
+    "duct_friction_loss": {
+        "discipline": "mechanical",
+        "fn": duct_friction_loss,
+        "params": {"a": LEN, "b": LEN, "L": LEN, "Q": FLOW,
+                   "rho": RHO, "mu": MU, "eps": LEN},
+        "example_units": {"a": "m", "b": "m", "L": "m", "Q": "m^3/s",
+                          "rho": "kg/m^3", "mu": "cP", "eps": "mm"},
+        "outputs": {"D_eq": LEN, "v": VEL, "Re": DIMLESS, "f": DIMLESS, "dP": STRESS},
+        "formulas": ["D_eq=1.30*(ab)^0.625/(a+b)^0.25", "dP=f*(L/D_eq)*(rho*v^2/2)"],
+        "assumptions": ["Huebscher equivalent circular diameter", "Darcy-Weisbach friction"],
+    },
+    "steel_tension_lrfd": {
+        "discipline": "structural",
+        "fn": steel_tension_lrfd,
+        "params": {"Ag": (2, 0, 0, 0), "An": (2, 0, 0, 0),
+                   "Fu": STRESS, "Fy": STRESS, "U": DIMLESS, "Tu": FORCE},
+        "example_units": {"Ag": "m^2", "An": "m^2", "Fu": "MPa",
+                          "Fy": "MPa", "U": "", "Tu": "kN"},
+        "outputs": {"phi_Pn_yield": FORCE, "phi_Pn_rupture": FORCE,
+                    "phi_Pn": FORCE, "dc_ratio": DIMLESS},
+        "formulas": ["phi*Pn_y=0.90*Fy*Ag", "phi*Pn_r=0.75*Fu*U*An"],
+        "assumptions": ["AISC 360 LRFD tension yielding and rupture limit states"],
     },
     "pipe_headloss": {
         "discipline": "mechanical",

@@ -189,6 +189,52 @@ def v_pipe(p, o):
   return checks
 
 
+
+
+def v_lmtd(p, o):
+  """LMTD exchanger: UA*LMTD identity and arithmetic-mean upper bound."""
+  dt1 = (p["T_h_in"] - p["T_c_out"]) if p["counterflow"] >= 0.5 else (p["T_h_in"] - p["T_c_in"])
+  dt2 = (p["T_h_out"] - p["T_c_in"]) if p["counterflow"] >= 0.5 else (p["T_h_out"] - p["T_c_out"])
+  amtd = 0.5 * (dt1 + dt2)
+  return [
+      _chk("heat_rate_balance", _close(o["UA"] * o["LMTD"], o["Q"], 1e-9), "UA*LMTD=Q"),
+      _chk("lmtd_le_amtd", o["LMTD"] <= amtd + 1e-9, "LMTD<=AMTD"),
+      _chk("area_recompute", _close(o["A_req"] * p["U"] * o["LMTD"], o["Q"], 1e-9), "U*A*LMTD=Q"),
+  ]
+
+
+def v_duct(p, o):
+  """Duct: Huebscher D_e recompute and iterative Colebrook when turbulent."""
+  a, b, L, Q, rho, mu, eps = p["a"], p["b"], p["L"], p["Q"], p["rho"], p["mu"], p["eps"]
+  De = o["D_eq"]
+  Re = o["Re"]
+  checks = [_chk("continuity_vA", _close(o["v"] * a * b, Q, 1e-9), "v*a*b=Q")]
+  if Re >= 2300.0:
+    x = 1.0 / math.sqrt(o["f"])
+    for _ in range(60):
+      x = -2.0 * math.log10(eps / (3.7 * De) + 2.51 * x / Re)
+    fc = 1.0 / (x * x)
+    dp2 = fc * (L / De) * (rho * o["v"] * o["v"] / 2.0)
+    checks.append(_chk("colebrook_duct", _close(dp2, o["dP"], 0.03), "dP via Colebrook"))
+  else:
+    fc = 64.0 / Re
+    dp2 = fc * (L / De) * (rho * o["v"] * o["v"] / 2.0)
+    checks.append(_chk("laminar_duct", _close(dp2, o["dP"], 1e-6), "dP laminar"))
+  return checks
+
+
+def v_steel_tension(p, o):
+  """LRFD steel tension: independent min capacity and D/C ratio check."""
+  py = 0.90 * p["Fy"] * p["Ag"]
+  pr = 0.75 * p["Fu"] * p["U"] * p["An"]
+  return [
+      _chk("yielding_capacity", _close(py, o["phi_Pn_yield"], 1e-9), "0.90*Fy*Ag"),
+      _chk("rupture_capacity", _close(pr, o["phi_Pn_rupture"], 1e-9), "0.75*Fu*U*An"),
+      _chk("governing_min", _close(min(py, pr), o["phi_Pn"], 1e-9), "min(yield, rupture)"),
+      _chk("dc_recompute", _close(p["Tu"] / min(py, pr), o["dc_ratio"], 1e-9), "Tu/(phi*Pn)"),
+  ]
+
+
 INDEP = {
     "beam_udl": v_beam,
     "column_buckling": v_buckling,
@@ -197,6 +243,9 @@ INDEP = {
     "three_phase_power": v_3ph,
     "voltage_drop": v_vdrop,
     "pump_power": v_pump,
+    "lmtd_heat_exchanger": v_lmtd,
+    "duct_friction_loss": v_duct,
+    "steel_tension_lrfd": v_steel_tension,
     "pipe_headloss": v_pipe,
 }
 
