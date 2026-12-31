@@ -14,7 +14,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   mention, long narrative memo). Extended `tests/test_defect_injection.py`
   to assert every `fix_round:`/`fix_economics:` field. ROADMAP now records
   the formula and the offline measurement; the live dev-set false-gap rate
-  still requires the Docker run.
+  still requires the Docker run. Exact verified offline suite count synced
+  to `347 passed, 2 skipped, 5 subtests passed` across `ROADMAP.md`,
+  `OPERATIONS.md`, and `docs/MODEL_COMPARISON_REPORT.md`.
 
 ### Changed
 - Refreshed `docs/TOOL_GAP_ANALYSIS.md` against the v0.3.8 catalog (25
