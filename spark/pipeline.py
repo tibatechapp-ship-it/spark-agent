@@ -103,6 +103,28 @@ def _dedup_gaps(gaps):
     return unique, dropped
 
 
+FALSE_GAP_RATE_LIMIT = 0.10
+
+
+def _false_gap_rate(true_gaps, false_gaps):
+    """Computes the reference-set false-gap rate.
+
+    A *gap* is one deduplicated problem string handed to a fix round.
+    ``true_gaps`` counts gap strings matched to a labeled defect in the
+    reference case; ``false_gaps`` counts gap strings with no matching
+    defect (including any gap raised on a clean control).
+
+    Definition: ``false_gaps / (true_gaps + false_gaps)``, or ``0.0`` when
+    no gaps were reported. The target is below ``FALSE_GAP_RATE_LIMIT``.
+    """
+    true_gaps = int(true_gaps)
+    false_gaps = int(false_gaps)
+    total = true_gaps + false_gaps
+    if total <= 0:
+        return 0.0
+    return false_gaps / total
+
+
 def _fix_round_record(round_no, verifier_gaps, prog_gaps, unique_gaps,
                       dropped, disposition, empty_verifier=False):
     """Builds a structured telemetry dict for one verify->fix round."""

@@ -281,6 +281,25 @@ def test_dedup_gaps_normalizes_bullets_numbers_and_case():
     assert unique[1] == "2) Check footing load unit (kN vs N)"
 
 
+def test_fix_round_record_counts_and_flags():
+    """Economics counts are defined from the raw inputs and flags."""
+    rec = agent._fix_round_record(
+        2, ["verifier gap"], ["file gap", "second file gap"],
+        ["verifier gap", "file gap"], 1, "fix_dispatched",
+        empty_verifier=True,
+    )
+    assert rec == {
+        "round": 2,
+        "verifier_gaps": 1,
+        "programmatic_gaps": 2,
+        "reported": 3,
+        "deduped": 2,
+        "duplicates_dropped": 1,
+        "empty_verifier": True,
+        "disposition": "fix_dispatched",
+    }
+
+
 @pytest.mark.asyncio
 async def test_solve_logs_fix_round_economics(tmp_path, monkeypatch):
     """W2: solve() logs per-round gap counts, dispositions, and summary."""
@@ -302,11 +321,20 @@ async def test_solve_logs_fix_round_economics(tmp_path, monkeypatch):
         if line.startswith("fix_round: ")
     ]
     assert len(round_logs) == 2
+    assert round_logs[0]["round"] == 1
     assert round_logs[0]["reported"] == 2
+    assert round_logs[0]["reported"] == (
+        round_logs[0]["verifier_gaps"] + round_logs[0]["programmatic_gaps"]
+    )
     assert round_logs[0]["deduped"] == 1
     assert round_logs[0]["duplicates_dropped"] == 1
+    assert round_logs[0]["empty_verifier"] is False
     assert round_logs[0]["disposition"] == "fix_dispatched"
+    assert "delta_from_prev" not in round_logs[0]
+    assert round_logs[1]["round"] == 2
+    assert round_logs[1]["reported"] == 0
     assert round_logs[1]["deduped"] == 0
+    assert round_logs[1]["delta_from_prev"] == -1
     assert round_logs[1]["disposition"] == "pass"
     econ_logs = [
         json.loads(line.split("fix_economics: ", 1)[1])
@@ -314,6 +342,12 @@ async def test_solve_logs_fix_round_economics(tmp_path, monkeypatch):
         if line.startswith("fix_economics: ")
     ]
     assert len(econ_logs) == 1
-    assert econ_logs[0]["rounds"] == 2
-    assert econ_logs[0]["resolved"] == 1
-    assert econ_logs[0]["duplicates_dropped"] == 1
+    assert econ_logs[0] == {
+        "rounds": 2,
+        "peak_gaps": 1,
+        "final_gaps": 0,
+        "resolved": 1,
+        "duplicates_dropped": 1,
+        "total_reported": 2,
+        "final_disposition": "pass",
+    }

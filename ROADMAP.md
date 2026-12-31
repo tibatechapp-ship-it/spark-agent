@@ -72,10 +72,14 @@ Cover the calculations the dev set actually asks for.
   18 injected defect cases across formats/constraints/missing files
   measured against clean controls (target ≥90% catch rate, 0% false
   positives).
-- Fix-round economics *(logging shipped in `spark/agent.py`; dev-set
+- Fix-round economics *(logging shipped in `spark/agent.py`; offline
+  labeled reference set shipped in `tests/test_false_gap_rate.py`; dev-set
   false-gap rate measurement pending Docker run)*: logs per-round gap
   counts, dedup drops, and dispositions plus a `fix_economics:` run
-  summary.
+  summary. False-gap rate = false gaps / (true gaps + false gaps) over
+  deduplicated gap strings, where a gap is false when its category has no
+  matching defect (or it is raised on a clean control); target <10%
+  (`spark.pipeline.FALSE_GAP_RATE_LIMIT`).
 
 ### W3 — Transport robustness
 
@@ -129,7 +133,7 @@ Cover the calculations the dev set actually asks for.
 | Risk | Likelihood | Impact | Mitigation | Trigger to act |
 |---|---|---|---|---|
 | Verifier false PASS (over-trust) | Medium | High | programmatic checks stay mandatory; injected-defect suite (W2) | defect catch rate <90% |
-| False gaps burn fix rounds | Medium | Medium | input-context extraction (shipped in 0.2.0); gap dedup; per-round economics logging | false-gap rate >10% |
+| False gaps burn fix rounds | Medium | Medium | input-context extraction (shipped in 0.2.0); gap dedup; per-round economics logging; labeled reference set (`tests/test_false_gap_rate.py`) | false-gap rate >10% (`spark.pipeline._false_gap_rate`) |
 | Context exhaustion on long tasks | Medium | Medium | clipping and shortening (shipped); ledger render caps; usage telemetry | any task ends without `done` |
 | Protocol drift from the competition repo | Low | High | vendored `taskbridge.py` pinned; diff on upstream release | upstream protocol release |
 | Model variance across runs | High | Medium | repeat-run variance measurement (5 tasks × 3 runs) before drawing tuning conclusions | variance exceeds the score trend |

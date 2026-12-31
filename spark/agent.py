@@ -58,9 +58,11 @@ from .budget import (  # pylint: disable=unused-import
     WRAP_UP_SEC,
 )
 from .pipeline import (  # pylint: disable=unused-import
+    FALSE_GAP_RATE_LIMIT,
     _best_effort,
     _dedup_gaps,
     _evidence_footer,
+    _false_gap_rate,
     _fix_round_record,
     _is_pass,
     _ranked_files,
@@ -93,6 +95,7 @@ __all__ = [
     "COMPACT_MIN_MESSAGES",
     "COMPACT_TOKENS",
     "DEBUG",
+    "FALSE_GAP_RATE_LIMIT",
     "MCP_CATALOG_TOOLS",
     "MAX_FIX_ROUNDS",
     "MIN_STEP_SEC",
@@ -107,6 +110,7 @@ __all__ = [
     "_dedup_gaps",
     "_evidence_footer",
     "_exc_note",
+    "_false_gap_rate",
     "_fix_round_record",
     "_is_pass",
     "_param_si",
