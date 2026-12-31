@@ -1,66 +1,137 @@
-# SPARK Agent
+<div align="center">
 
-A plan-work-verify engineering agent harness for the
-[PLE](https://github.com/google-research/ple) (Physical-Engineering's Last
-Exam) harness competition: one WebSocket server that drives a
-Google-sponsored model through each task over the competition protocol.
+# ⚡ SPARK Agent
 
-## How it works
+**Plan · Work · Verify — an engineering agent harness for [PLE-Bench](https://ple-bench.com)**
 
-For every task the evaluator connects to `serve.py` and sends the task;
-SPARK runs a staged pipeline with a time budget derived from the task's
-`agent_timeout_sec`:
+[![CI](https://github.com/tibatechapp-ship-it/spark-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/tibatechapp-ship-it/spark-agent/actions/workflows/ci.yml)
+[![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-007EC6)](LICENSE)
+[![Benchmark](https://img.shields.io/badge/benchmark-PLE--Bench-009FDB)](https://ple-bench.com)
 
-1. **Orient** (programmatic): inventory the project files, detect the
-   discipline, discover the task's MCP tool servers when present.
-2. **Plan**: a planner role (read-only tools) inspects the files and writes
-   a per-deliverable plan: exact paths, formats, data sources, method, and
-   checks.
-3. **Work**: a worker role executes the plan — computing with code, keeping
-   units, writing each deliverable exactly where the task asks, drafting
-   early and refining.
-4. **Verify**: an independent verifier role re-opens every deliverable and
-   recomputes the key numbers; programmatic checks confirm paths, formats,
-   and sizes. Gaps go back to the worker for up to two fix rounds.
-5. **Deliver**: the worker's last summary is the `final_message`.
+</div>
 
-## Layout
+SPARK Agent is a harness for the **Physical-Engineering's Last Exam (PLE)**
+competition: an 85-task benchmark of real professional engineering work —
+calculation packages, design reviews, drawing revisions, technical memos —
+across **structural, civil, electrical, and mechanical** disciplines.
+
+Given a task, SPARK drives a Google-sponsored model over the competition's
+WebSocket protocol: it reads the project's files (drawings, spreadsheets,
+specifications, correspondence), plans the deliverables, computes with
+code, writes each file exactly where the task asks, and verifies its own
+work — independently — before delivering.
+
+## Why it works
+
+| | |
+|---|---|
+| 🧭 **Staged pipeline** | orient → plan → work → verify → fix, on a time budget derived from each task's own deadline — the agent always delivers before the clock runs out |
+| 🧮 **Compute, don't guess** | the worker computes with code, carries units through every calculation, and records key values in an evidence ledger with conflict detection |
+| 🔍 **Independent verification** | a fresh verifier conversation re-opens every deliverable and recomputes the numbers; programmatic checks confirm paths, formats, and sizes — gaps go back for bounded fix rounds |
+| 🏗️ **Engineering-aware** | discipline detection tunes guidance (units, formulas, code checks) for civil, structural, electrical, and mechanical tasks |
+| 🔌 **Protocol-native** | built on the official `taskbridge` implementation; task MCP tool servers are discovered and exposed selectively when a task provides them |
+
+## Architecture
+
+```mermaid
+flowchart TB
+    subgraph env["Competition environment"]
+        EV["Evaluator"]
+        TC["Task container<br>(project files, no network)"]
+    end
+    subgraph spark["SPARK harness (this repository)"]
+        SV["serve.py + taskbridge.py<br>WebSocket protocol"]
+        AG["spark.agent.solve"]
+        OR["orient<br>inventory · discipline · MCP"]
+        PL["plan<br>planner role (read-only)"]
+        WK["work<br>worker role + evidence ledger"]
+        VF["verify<br>verifier role + programmatic checks"]
+    end
+    EV -->|"task · cancel"| SV
+    SV --> AG --> OR --> PL --> WK --> VF
+    VF -->|"gaps (≤ 2 fix rounds)"| WK
+    VF -->|"done · final message"| SV
+    SV -->|"exec · read_file · write_file · MCP"| TC
+```
+
+### Time budget
+
+| Stage | Wraps up when |
+|---|---|
+| Planner | 15% of the task time is used (`SPARK_PLAN_SHARE`) |
+| Worker | 25% of the task time remains (`SPARK_CHECK_SHARE`) |
+| Verifier | 12.5% of the task time remains |
+| Fix rounds | at most 2, with 4 minutes reserved for wrap-up |
+
+A step only starts when enough time remains to finish it, and every model
+call is bounded so the harness always sends `done` before the deadline —
+deliverables already written still count even if time runs out.
+
+## Quick start
+
+```bash
+# install and run the tests
+uv venv && uv pip install -r requirements.txt -r requirements-dev.txt
+python -m pytest tests/ -q
+
+# start the server (speaks the competition protocol on $PORT)
+PORT=8900 MODEL_NAME=claude-opus-5-5 python serve.py
+```
+
+Running the full dev set (29 public tasks) additionally needs Docker, the
+gated [Hugging Face dataset](https://huggingface.co/datasets/google/physical-engineerings-last-exam),
+and the model proxy — see [OPERATIONS.md](OPERATIONS.md) and the
+[competition quick start](https://github.com/google-research/ple#quick-start).
+
+## Configuration
+
+Environment variables (all optional):
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `SPARK_PLAN_SHARE` | `0.15` | fraction of task time for planning |
+| `SPARK_CHECK_SHARE` | `0.25` | task-time fraction reserved for verify + fix |
+| `SPARK_MAX_FIX_ROUNDS` | `2` | verifier → worker fix rounds |
+| `SPARK_MAX_OUTPUT_TOKENS` | `32000` | per-call output cap |
+| `SPARK_REASONING_EFFORT` | model-specific | override the reasoning level |
+
+The model endpoint comes from the evaluator at runtime (`MODEL_NAME`,
+`OPENAI_BASE_URL`, `OPENAI_API_KEY`) — the harness itself contains no keys
+and makes no network calls beyond the model endpoint it is given.
+
+## Repository layout
 
 | Path | Purpose |
 |---|---|
-| `submission.yaml` | Entry declaration: model, install, serve |
-| `serve.py` | WebSocket endpoint; hands each task to `spark.agent.solve` |
-| `taskbridge.py` | Competition protocol implementation (vendored from the PLE repo, Apache 2.0) |
-| `spark/agent.py` | The pipeline and the generic tool-calling runner |
+| `submission.yaml` | Entry declaration for the competition |
+| `serve.py` | WebSocket endpoint |
+| `taskbridge.py` | Competition protocol (vendored from the PLE repo, Apache 2.0) |
+| `spark/agent.py` | The pipeline and the tool-calling runner |
 | `spark/llm.py` | Model transport: retries, usage, effort levels |
 | `spark/context.py` | Conversation state: clipping, shortening, cache marks |
-| `spark/prompts.py` | Planner / worker / verifier prompts |
+| `spark/prompts.py` | Role prompts for planner, worker, verifier |
 | `spark/discovery.py` | Project file inventory and previews |
 | `spark/disciplines.py` | Discipline detection and guidance packs |
-| `spark/retrieval.py` | Relevance ranking over indexed file text |
-| `spark/ledger.py` | Evidence ledger: values tied to sources |
+| `spark/retrieval.py` | BM25 + reciprocal-rank fusion over indexed file text |
+| `spark/ledger.py` | Evidence ledger with quantity-aware conflict detection |
 | `spark/mcp.py` | Task MCP server integration |
 | `spark/verify.py` | Programmatic deliverable checks |
+| `tests/` | Unit, integration, and end-to-end protocol tests |
 
-## Running locally
+## Documentation
 
-From a clone of the [competition repository](https://github.com/google-research/ple):
+- [CONTRIBUTING.md](CONTRIBUTING.md) — development setup and conventions
+- [OPERATIONS.md](OPERATIONS.md) — running the dev set and submitting
+- [CHANGELOG.md](CHANGELOG.md)
+- [SECURITY.md](SECURITY.md)
+- Protocol reference: [`docs/protocol.md`](https://github.com/google-research/ple/blob/main/docs/protocol.md) in the competition repository
 
-```bash
-uv run python -m kit check ../spark-agent     # build, model, listen, smoke
-uv run python eval/run.py ../spark-agent      # dev set; writes artifacts/
-```
+## Acknowledgments
 
-The dev set needs Docker, a Hugging Face read token for the gated PLE
-dataset, and (for `google-cloud` models) the local model proxy from
-`kit/model_proxy`. Tests without any of those:
-
-```bash
-python -m pytest tests/
-```
+- The [PLE benchmark](https://github.com/google-research/ple) team (Google Research)
+- `taskbridge.py` is vendored from the competition repository (Apache 2.0)
 
 ## License
 
-Apache 2.0. `taskbridge.py` is vendored from the PLE competition
-repository; the pipeline builds on the plan-work-verify pattern of its
-`plan-verify` sample.
+Apache 2.0 — see [LICENSE](LICENSE).

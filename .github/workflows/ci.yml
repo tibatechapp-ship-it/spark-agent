@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main, integration]
+  pull_request:
+    branches: [main, integration]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+      - name: Run tests
+        run: python -m pytest tests/ -q
+
+  submission:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check submission schema
+        run: |
+          python - <<'EOF'
+          import re
+          import sys
+
+          text = open("submission.yaml").read()
+          checks = [
+              (len(text) <= 16 * 1024, "submission.yaml exceeds 16 KiB"),
+              (bool(re.search(r"^name: [a-z0-9][a-z0-9-]{1,38}$", text, re.M)),
+               "name must be 2-39 chars of a-z, 0-9, -"),
+              (bool(re.search(r"^model_api: google-cloud/", text, re.M)),
+               "model_api must declare a google-cloud model"),
+              ("{" not in text.replace("{src}", "").replace("{port}", ""),
+               "only {src} and {port} placeholders are allowed"),
+          ]
+          failures = [message for ok, message in checks if not ok]
+          for message in failures:
+              print(f"FAIL: {message}")
+          sys.exit(1 if failures else 0)
+          EOF
