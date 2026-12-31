@@ -105,3 +105,10 @@ def test_preflight_mode_exits_after_pinned_dataset_download():
     assert guard < regrade
     assert "PREFLIGHT PASSED" in runner[guard:regrade]
     assert "--preflight-only" in runner
+
+
+def test_preflight_does_not_require_model_proxy_credentials():
+    wrapper = (ROOT / "scripts" / "docker_eval.sh").read_text(encoding="utf-8")
+    assert 'if [[ "$arg" == "--preflight-only" ]]' in wrapper
+    assert "REQUIRED_KEYS=(HF_TOKEN)" in wrapper
+    assert "REQUIRED_KEYS+=(MODEL_PROXY_URL MODEL_PROXY_KEY)" in wrapper
