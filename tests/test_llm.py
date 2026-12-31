@@ -476,3 +476,11 @@ def test_effort_defaults_per_model_family(monkeypatch):
     # restore the module state for the rest of the suite
     monkeypatch.setenv("MODEL_NAME", "fake-model")
     importlib.reload(llm)
+
+
+def test_claude_keeps_none_tool_choice_for_wrap_up():
+    client = llm.ModelClient(model="claude-opus-5-5", effort="max", stream=False)
+    req_none = client._build_request(MESSAGES, TOOLS, tool_choice="none", max_tokens=100)
+    assert req_none.get("tool_choice") == "none"
+    req_req = client._build_request(MESSAGES, TOOLS, tool_choice="required", max_tokens=100)
+    assert "tool_choice" not in req_req
