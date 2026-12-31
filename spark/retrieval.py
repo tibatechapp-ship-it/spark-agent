@@ -1,18 +1,34 @@
-"""Lightweight relevance ranking over indexed project file text.
+"""Relevance ranking over indexed project file text.
 
 Projects in PLE average ~61 files; the planner cannot read everything, so
 the pipeline indexes the text previews it has already fetched and ranks
-which files to open next. The baseline scores by simple token overlap; the
-integration stage replaces it with a BM25-style ranker adapted from the
-SPARK retrieval engine's scoring approach, keeping these signatures. Pure
-Python, no dependencies: this runs inside the serve container, which has no
-network and only the pinned requirements.
+which files to open next. Scoring is Okapi BM25 adapted from the SPARK
+retrieval engine: length-normalized term frequency, Robertson IDF with a
+small floor so terms common to more than half the corpus still match, and
+a deterministic path-ascending tie-break. Multiple queries (task text,
+deliverable names) fuse with reciprocal-rank fusion — each query
+contributes ``1 / (60 + rank)`` to every document it ranks, so a document
+relevant to several queries outranks one that tops a single query. Pure
+Python, no dependencies: this runs inside the serve container, which has
+no network and only the pinned requirements.
 """
 
 import math
 import re
+from collections import Counter
 
 _TOKEN = re.compile(r"[a-z0-9.]+")
+
+# Okapi BM25 parameters (the SPARK engine's arithmetic with k1 tuned to the
+# classic 1.5; b = 0.75 length-normalizes as there).
+BM25_K1 = 1.5
+BM25_B = 0.75
+# IDF floor: a term present in over half the corpus would otherwise score
+# negative and stop matching; floored it still matches, just barely.
+IDF_FLOOR = 1e-6
+# Reciprocal-rank fusion constant (the SPARK engine's default): rank 1 in
+# one query contributes 1 / (RRF_K + 1); deeper ranks ever less.
+RRF_K = 60
 
 
 def _tokens(text):
@@ -23,8 +39,9 @@ class ProjectIndex:
   """Accumulates file text and ranks files against a query."""
 
   def __init__(self):
-    self._docs = {}  # path -> token list
-    self._lengths = {}
+    self._docs = {}  # path -> Counter(term -> frequency)
+    self._lengths = {}  # path -> token count
+    self._df = {}  # term -> number of documents containing it
     self._avg_len = 0.0
 
   def add_doc(self, path, text):
@@ -34,10 +51,20 @@ class ProjectIndex:
       path: File path (used as the key and returned in results).
       text: The document's text (a preview is fine).
     """
-    tokens = _tokens(text)
-    self._docs[path] = tokens
-    self._lengths[path] = len(tokens)
-    if self._docs:
+    counts = Counter(_tokens(text))
+    old = self._docs.get(path)
+    if old is not None:  # re-indexing: retire the previous terms first
+      for term in old:
+        remaining = self._df.get(term, 0) - 1
+        if remaining > 0:
+          self._df[term] = remaining
+        else:
+          self._df.pop(term, None)
+    self._docs[path] = counts
+    for term in counts:
+      self._df[term] = self._df.get(term, 0) + 1
+    self._lengths[path] = sum(counts.values())
+    if self._lengths:
       self._avg_len = sum(self._lengths.values()) / len(self._lengths)
 
   def __contains__(self, path):
@@ -46,29 +73,84 @@ class ProjectIndex:
   def __len__(self):
     return len(self._docs)
 
-  def search(self, query, k=8):
-    """Ranks indexed files against `query`.
+  def _idf(self, term):
+    """Robertson IDF for a term; 0.0 when absent from the corpus."""
+    df = self._df.get(term, 0)
+    if not df:
+      return 0.0
+    idf = math.log((len(self._docs) - df + 0.5) / (df + 0.5))
+    return idf if idf > 0.0 else IDF_FLOOR
 
-    Uses term-frequency overlap normalized by document length (a BM25
-    placeholder without IDF until the integration stage lands).
+  def _rank(self, query):
+    """Full BM25 ranking of every document matching a query term.
+
+    Args:
+      query: Free-text query.
+
+    Returns:
+      A list of ``(score, path)`` tuples, best first, ties broken by path.
+    """
+    terms = set(_tokens(query))
+    if not terms or not self._docs:
+      return []
+    scores = {}
+    for term in terms:
+      idf = self._idf(term)
+      if idf <= 0.0:
+        continue
+      for path, counts in self._docs.items():
+        freq = counts.get(term, 0)
+        if not freq:
+          continue
+        # freq > 0 implies a positive length, so avg_len is positive too.
+        norm = BM25_K1 * (
+            1.0 - BM25_B + BM25_B * self._lengths[path] / self._avg_len)
+        scores[path] = scores.get(path, 0.0) + idf * (
+            freq * (BM25_K1 + 1.0)) / (freq + norm)
+    return sorted(
+        ((score, path) for path, score in scores.items()),
+        key=lambda hit: (-hit[0], hit[1]),
+    )
+
+  def search(self, query, k=8):
+    """Ranks indexed files against `query` with Okapi BM25.
 
     Args:
       query: Free-text query (task instruction, deliverable name, ...).
       k: Maximum number of results.
 
     Returns:
-      A list of ``(score, path)`` tuples, best first.
+      A list of ``(score, path)`` tuples, best first (ties broken by
+      path); only documents containing at least one query term appear.
     """
-    q = set(_tokens(query))
-    if not q or not self._docs:
+    if not k or k <= 0:
       return []
-    scores = []
-    for path, tokens in self._docs.items():
-      hits = [t for t in tokens if t in q]
-      if not hits:
-        continue
-      length = self._lengths[path] or 1
-      score = len(hits) / math.sqrt(length)
-      scores.append((score, path))
-    scores.sort(reverse=True)
-    return scores[:k]
+    return self._rank(query)[:k]
+
+  def search_many(self, queries, k=8):
+    """Fuses the BM25 rankings of several queries (reciprocal-rank fusion).
+
+    Each query contributes ``1 / (RRF_K + rank)`` to every document it
+    ranks (rank 1 is its best match), so documents relevant to several
+    queries outrank documents that top only one.
+
+    Args:
+      queries: A list of query strings; a single string is treated as one
+        query, and empty queries simply contribute nothing.
+      k: Maximum number of results.
+
+    Returns:
+      A list of ``(fused_score, path)`` tuples, best first, ties broken
+      by path.
+    """
+    if isinstance(queries, str):
+      queries = [queries]
+    fused = {}
+    for query in queries or []:
+      for rank, hit in enumerate(self._rank(query), start=1):
+        path = hit[1]
+        fused[path] = fused.get(path, 0.0) + 1.0 / (RRF_K + rank)
+    if not k or k <= 0:
+      return []
+    ranked = sorted(fused.items(), key=lambda item: (-item[1], item[0]))
+    return [(score, path) for path, score in ranked[:k]]

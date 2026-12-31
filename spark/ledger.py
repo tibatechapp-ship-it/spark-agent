@@ -3,26 +3,75 @@
 Every number the worker extracts from the project files can be recorded here
 with its source path and location detail (page, sheet, cell, revision), so
 verification can ask "where did this value come from?" and detect
-conflicting values for the same quantity. The baseline is a small in-memory
-store; the integration stage replaces it with a design adapted from the
-AgentX fact ledger (facts without sources are rejected; conflicts are
-reported, not silently resolved), keeping these signatures.
+conflicting values for the same quantity. The design is adapted from the
+AgentX fact ledger: a fact without a source is rejected outright and every
+fact keeps its provenance as an auditable trail. AgentX silently overwrites
+a repeated fact (last write wins); that part is deliberately not adopted —
+conflicts are reported here, never silently resolved.
+
+Facts group by *quantity*: an explicit ``quantity`` key when the caller
+knows what is being measured (e.g. ``"feeder_load_kw"``), else the
+``(source_path, detail)`` the fact was recorded under. The same quantity
+recorded with two different values is a conflict wherever the values came
+from, and numeric spellings of equal magnitude (``"42"``, ``"42.0"``,
+``"4.2e1"``) count as one value. The store is bounded — the oldest facts
+are evicted past ``max_items`` — so a 6-hour task cannot grow it without
+limit, and the whole ledger round-trips through ``to_dict`` /
+``from_dict``.
 """
 
+import math
 import time
+
+#: Facts kept at once; ``render`` caps what reaches a prompt anyway.
+DEFAULT_MAX_ITEMS = 500
+
+
+def _clean_quantity(quantity):
+  """Normalizes an explicit quantity key (stripped; blank becomes ``None``)."""
+  if quantity is None:
+    return None
+  return str(quantity).strip() or None
+
+
+def _quantity_key(item):
+  """Returns the key that groups facts about one quantity."""
+  if item.quantity:
+    return ("q", item.quantity)
+  return ("s", item.source_path, item.detail)
+
+
+def _values_differ(a, b):
+  """Whether two recorded values disagree.
+
+  Values are compared as recorded, but two strings that parse as equal
+  numbers (``"42"`` vs ``"42.0"``) are the same value; anything that does
+  not parse as a number compares as text. Conflicts are for a reviewer to
+  resolve, so an ambiguous pair is reported rather than silently merged.
+  """
+  if a == b:
+    return False
+  try:
+    fa, fb = float(a), float(b)
+  except (TypeError, ValueError):
+    return True
+  if math.isnan(fa) and math.isnan(fb):
+    return False
+  return fa != fb
 
 
 class Evidence:
   """One recorded value with its provenance."""
 
   def __init__(self, value, source_path, detail="", unit=None,
-               discipline=None, recorded_at=None):
+               discipline=None, recorded_at=None, quantity=None):
     self.value = value
     self.source_path = source_path
     self.detail = detail  # e.g. "page 12", "sheet E-204, Rev C", "B7"
     self.unit = unit
     self.discipline = discipline
     self.recorded_at = recorded_at or time.time()
+    self.quantity = quantity  # explicit quantity key, e.g. "feeder_load_kw"
 
   def to_dict(self):
     return {
@@ -32,16 +81,30 @@ class Evidence:
         "unit": self.unit,
         "discipline": self.discipline,
         "recorded_at": self.recorded_at,
+        "quantity": self.quantity,
     }
 
 
 class FactLedger:
   """In-memory ledger of evidenced engineering values."""
 
-  def __init__(self):
+  def __init__(self, max_items=None):
+    """Builds an empty ledger.
+
+    Args:
+      max_items: Maximum facts kept; the oldest are evicted past it.
+        Defaults to :data:`DEFAULT_MAX_ITEMS`.
+
+    Raises:
+      ValueError: If ``max_items`` is less than 1.
+    """
+    self._max_items = DEFAULT_MAX_ITEMS if max_items is None else int(max_items)
+    if self._max_items < 1:
+      raise ValueError("max_items must be at least 1")
     self._items = []
 
-  def add(self, value, source_path, detail="", unit=None, discipline=None):
+  def add(self, value, source_path, detail="", unit=None, discipline=None,
+          quantity=None):
     """Records a value; rejects facts without a source.
 
     Args:
@@ -50,6 +113,9 @@ class FactLedger:
       detail: Where in the file (page, sheet, cell, revision).
       unit: The unit the value is expressed in.
       discipline: Discipline key, if known.
+      quantity: Explicit quantity key. When given, facts recorded under it
+        conflict with each other across sources; when omitted, the
+        ``(source_path, detail)`` above is the quantity key.
 
     Returns:
       The recorded :class:`Evidence`.
@@ -59,7 +125,12 @@ class FactLedger:
     """
     if not source_path:
       raise ValueError("a fact without a source is not recorded")
-    item = Evidence(str(value), source_path, detail, unit, discipline)
+    item = Evidence(
+        str(value), source_path, detail, unit, discipline,
+        quantity=_clean_quantity(quantity),
+    )
+    if len(self._items) >= self._max_items:
+      del self._items[0]  # bounded: drop the oldest fact
     self._items.append(item)
     return item
 
@@ -68,20 +139,79 @@ class FactLedger:
     return list(self._items)
 
   def conflicts(self):
-    """Finds values recorded twice from the same source+detail with
-    different values.
+    """Finds quantities recorded with more than one distinct value.
+
+    Facts group by quantity key (see :meth:`add`). Within a group the
+    first-recorded entry is paired with the first entry of every other
+    distinct value, so two spellings of one number yield no pair while
+    three distinct values yield two.
 
     Returns:
       A list of ``(evidence_a, evidence_b)`` pairs.
     """
-    out, seen = [], {}
+    groups = {}
     for item in self._items:
-      key = (item.source_path, item.detail, item.unit)
-      if key in seen and seen[key].value != item.value:
-        out.append((seen[key], item))
-      else:
-        seen[key] = item
+      groups.setdefault(_quantity_key(item), []).append(item)
+    out = []
+    for entries in groups.values():
+      if len(entries) < 2:
+        continue
+      first, others = entries[0], []
+      for item in entries[1:]:
+        if _values_differ(first.value, item.value) and all(
+            _values_differ(item.value, other.value) for other in others):
+          others.append(item)
+      out.extend((first, other) for other in others)
     return out
+
+  def to_dict(self):
+    """Serializes the whole ledger (facts in recording order plus the cap)."""
+    return {
+        "max_items": self._max_items,
+        "facts": [item.to_dict() for item in self._items],
+    }
+
+  @classmethod
+  def from_dict(cls, data):
+    """Rebuilds a ledger from :meth:`to_dict` output (or a bare facts list).
+
+    Entries are validated exactly like :meth:`add`: an entry without a
+    source (or without a value) is rejected. When the payload holds more
+    facts than the cap, the oldest are dropped first, matching eviction.
+
+    Args:
+      data: A dict as produced by :meth:`to_dict`, a list of fact dicts,
+        or ``None`` for an empty ledger.
+
+    Returns:
+      A new :class:`FactLedger`.
+
+    Raises:
+      ValueError: If any entry lacks a value or a non-empty source.
+    """
+    if isinstance(data, list):
+      facts, max_items = data, None
+    else:
+      data = data or {}
+      facts = data.get("facts") or []
+      max_items = data.get("max_items")
+    ledger = cls(max_items=max_items)
+    for entry in facts:
+      if not isinstance(entry, dict) or "value" not in entry:
+        raise ValueError("a fact entry must be an object with 'value'")
+      if not entry.get("source_path"):
+        raise ValueError("a fact without a source is not recorded")
+      if len(ledger._items) >= ledger._max_items:
+        del ledger._items[0]
+      ledger._items.append(Evidence(
+          str(entry["value"]), entry["source_path"],
+          detail=entry.get("detail") or "",
+          unit=entry.get("unit"),
+          discipline=entry.get("discipline"),
+          recorded_at=entry.get("recorded_at"),
+          quantity=_clean_quantity(entry.get("quantity")),
+      ))
+    return ledger
 
   def render(self, limit=100):
     """Renders the ledger as a compact markdown table for prompts.
@@ -90,13 +220,20 @@ class FactLedger:
       limit: Maximum number of rows rendered.
 
     Returns:
-      A markdown string "value | unit | source | detail", one row per fact.
+      A markdown string "value | unit | source | detail", one row per fact
+      oldest first, with a count note when facts are left out; "" when the
+      ledger is empty or `limit` is not positive.
     """
+    if not self._items or limit <= 0:
+      return ""
+    shown = self._items[:limit]
     rows = [
         f"| {i.value} | {i.unit or ''} | {i.source_path} | {i.detail or ''} |"
-        for i in self._items[:limit]
+        for i in shown
     ]
-    if not rows:
-      return ""
     head = "| value | unit | source | detail |\n|---|---|---|---|"
-    return head + "\n" + "\n".join(rows)
+    table = head + "\n" + "\n".join(rows)
+    hidden = len(self._items) - len(shown)
+    if hidden > 0:
+      table += f"\n\n({hidden} more fact{'s' if hidden != 1 else ''} not shown)"
+    return table
