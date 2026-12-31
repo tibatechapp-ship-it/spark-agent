@@ -2,40 +2,129 @@
 
 ``detect`` guesses the task's discipline (civil, structural, electrical,
 mechanical, or general) from the instruction text and the project's file
-names; ``guidance_for`` renders a short, factual prompt fragment for the
-worker role. The baseline uses keyword tables; the engineering stage
-replaces the packs with reviewed per-discipline checklists (units, common
-calculations, codes, and deliverable pitfalls) keyed to the PLE task
-families.
+names; ``guidance_for`` renders a compact, factual prompt fragment for the
+worker role. Signal words are weighted (a term such as "voltage drop" says
+more than a bare "load"), short terms match on word boundaries so "duct"
+never fires inside "product", and longer terms match as substrings so stems
+like "structur" catch "structural". Each pack carries the discipline's
+standard units, named checks and formulas, deliverable pitfalls, and the
+safety-critical constraints to respect.
 """
+
+import re
 
 DISCIPLINES = ("civil", "structural", "electrical", "mechanical")
 
-# Keyword table: (discipline, keywords) in priority order.
-_KEYWORDS = (
+# Weighted signal words: (discipline, ((term, weight), ...)). Terms holding
+# a space, digit, dot, or hyphen match as substrings; terms of at most four
+# letters match on word boundaries (with an optional plural "s"); longer
+# bare terms are stems or specific words and match as substrings.
+_SIGNALS = (
     ("structural", (
-        "structur", "seismic", "wind", "diaphragm", "shear wall", "column",
-        "beam", "girder", "foundation", "footing", "steel", "concrete",
-        "rebar", "moment", "axial", "deflection", "AISC", "ACI", "ASCE 7",
+        ("diaphragm", 3), ("shear wall", 3), ("seismic", 3), ("asce 7", 3),
+        ("load combination", 3), ("lrfd", 3), ("aisc", 3), ("aci 318", 3),
+        ("girder", 3), ("rebar", 3), ("lateral force", 3),
+        ("moment frame", 3), ("braced frame", 3), ("roof deck", 3),
+        ("steel deck", 3), ("deflection", 3), ("story drift", 3),
+        ("chord force", 3), ("collector", 3), ("masonry", 3),
+        ("hold-down", 3), ("anchorage", 3), ("wind load", 2),
+        ("wind uplift", 2), ("structur", 2), ("column", 2), ("beam", 2),
+        ("steel", 2), ("connection", 2), ("joist", 2), ("truss", 2),
+        ("drift", 2), ("composite", 2), ("pile cap", 2), ("footing", 1),
+        ("foundation", 1), ("slab", 1), ("axial", 1), ("bending", 1),
+        ("shear", 1), ("framing", 1),
     )),
     ("civil", (
-        "site", "grading", "drainage", "settlement", "bearing capacity",
-        "soil", "geotech", "boring", "excavation", "shoring", "spillway",
-        "detention", "pavement", "earthwork", "compaction", "utility",
-        "sewer", "stormwater", "estimate", "quantity",
+        ("grading", 3), ("drainage", 3), ("stormwater", 3), ("detention", 3),
+        ("bearing capacity", 3), ("geotech", 3), ("soil", 3), ("boring", 3),
+        ("settlement", 3), ("compaction", 3), ("proctor", 3), ("earthwork", 3),
+        ("spillway", 3), ("shoring", 3), ("excavation", 3), ("trench", 3),
+        ("pavement", 3), ("subgrade", 3), ("aggregate pier", 3),
+        ("quantity takeoff", 3), ("site plan", 3), ("erosion control", 3),
+        ("swale", 3), ("culvert", 3), ("manning", 3), ("sewer", 3),
+        ("landscape", 3), ("cut and fill", 3), ("overtopping", 3),
+        ("method statement", 3), ("construction method", 3),
+        ("constructability", 3), ("temporary work", 3), ("formwork", 3),
+        ("falsework", 3), ("crane", 3), ("rigging", 3), ("sanitary", 3),
+        ("site", 1), ("civil", 2), ("estimate", 2), ("fill", 2),
+        ("backfill", 2), ("pad", 2), ("clay", 2), ("silt", 2), ("sand", 2),
+        ("groundwater", 2), ("embankment", 2), ("basin", 2), ("weir", 2),
+        ("orifice", 2), ("runoff", 2), ("hydrolog", 2), ("borrow", 2),
+        ("campus", 2), ("utility", 2), ("utilities", 3), ("survey", 2),
+        ("bid", 2), ("dam", 2), ("levee", 2),
     )),
     ("electrical", (
-        "electric", "voltage", "cable", "conductor", "load", "panel",
-        "switchgear", "breaker", "grounding", "earthing", "energiz",
-        "photovoltaic", "solar", "inverter", "kVA", "kW", "ampacity",
-        "NEC", "IEEE", "single-line", "one-line", "MV", "LV",
+        ("voltage drop", 3), ("ampacity", 3), ("nec", 3), ("feeder", 3),
+        ("switchgear", 3), ("switchboard", 3), ("panelboard", 3),
+        ("single-line", 3), ("one-line", 3), ("breaker", 3),
+        ("overcurrent", 3), ("grounding", 3), ("earthing", 3), ("conduit", 3),
+        ("cable tray", 3), ("busway", 3), ("bus duct", 3), ("inverter", 3),
+        ("photovoltaic", 3), ("interconnection", 3), ("division 26", 3),
+        ("medium-voltage", 3), ("duct bank", 3), ("arc flash", 3),
+        ("short circuit", 3), ("fault current", 3), ("protective relay", 3),
+        ("transformer", 3), ("ground grid", 3), ("load schedule", 3),
+        ("demand factor", 3), ("derating", 3), ("service entrance", 3),
+        ("electric", 2), ("voltage", 2), ("conductor", 2), ("cable", 1),
+        ("panel", 2), ("circuit", 2), ("solar", 2), ("pv", 3), ("kva", 2),
+        ("kv", 2), ("kw", 2), ("energiz", 2), ("backfeed", 2),
+        ("distribution", 2), ("metering", 2), ("impedance", 2),
+        ("harmonic", 2), ("power factor", 2), ("disconnect", 2),
+        ("load", 1), ("current", 1), ("power", 1), ("phase", 1),
+        ("wire", 1), ("wiring", 1), ("device", 1), ("relay", 1),
     )),
     ("mechanical", (
-        "hvac", "cooling", "chiller", "ahu", "duct", "pipe", "pump",
-        "flow", "thermal", "heat", "refrigerat", "cfd", "mesh", "tank",
-        "pressure", "mechanical", "ashrae", "ventilat", "flush",
+        ("hvac", 3), ("chiller", 3), ("ahu", 3), ("air handler", 3),
+        ("cooling tower", 3), ("chilled water", 3), ("condenser water", 3),
+        ("heat rejection", 3), ("heat exchanger", 3), ("duct", 3),
+        ("ductwork", 3), ("ducting", 3), ("airflow", 3), ("refrigerant", 3),
+        ("compressor", 3), ("condenser", 3), ("evaporator", 3), ("mep", 3),
+        ("cfd", 3), ("fire simulation", 3), ("furnace test", 3),
+        ("fire resistance", 3), ("flushing", 3),
+        ("passivation", 3), ("process cooling", 3), ("cooling load", 3),
+        ("heat load", 3), ("thermal load", 3), ("mesh", 3),
+        ("large-eddy", 3), ("hrr", 3), ("sprinkler", 3), ("cooling", 2),
+        ("heating", 2), ("ventilation", 2), ("ventilat", 2), ("ashrae", 2),
+        ("pump", 2), ("pipe", 2), ("piping", 2), ("pipeline", 2),
+        ("flow rate", 2), ("thermal", 2), ("heat transfer", 2),
+        ("pressure drop", 2), ("mechanical", 2), ("wet bulb", 2),
+        ("fan", 2), ("coil", 2), ("valve", 2), ("hydronic", 2), ("steam", 2),
+        ("boiler", 2), ("tank", 2), ("vessel", 2), ("velocity", 2),
+        ("turbulence", 2), ("convergence", 2), ("steady-state", 2),
+        ("btu", 2), ("clash", 3), ("cooling water", 2), ("water", 1),
+        ("temperature", 1), ("heat", 1), ("flow", 1), ("energy", 1),
+        ("efficiency", 1), ("fluid", 1),
     )),
 )
+
+_BOUNDARY = {}
+
+
+def _matches(term, text, flat):
+  """Whether `term` occurs in `text` under the term's matching rule.
+
+  Args:
+    term: Signal term (lowercase).
+    text: Lowercase haystack (instruction plus file paths).
+    flat: `text` with hyphens opened to spaces, so "chilled water" also
+      matches "chilled-water".
+
+  Returns:
+    True when the term is present.
+  """
+  if any(ch in term for ch in " -0123456789."):
+    return term.replace("-", " ") in flat
+  if len(term) <= 4:
+    pattern = _BOUNDARY.get(term)
+    if pattern is None:
+      # An optional plural "s" is allowed unless the term ends in one
+      # (so "les" never matches "less").
+      plural = "" if term.endswith("s") else "s?"
+      pattern = re.compile(
+          r"(?<![a-z0-9])" + re.escape(term) + plural + r"(?![a-z0-9])"
+      )
+      _BOUNDARY[term] = pattern
+    return pattern.search(text) is not None
+  return term in text
 
 
 def detect(instruction, paths=()):
@@ -49,37 +138,73 @@ def detect(instruction, paths=()):
     One of :data:`DISCIPLINES`, or "general" when nothing matches.
   """
   text = " ".join((instruction,) + tuple(paths)).lower()
-  scores = {
-      d: sum(1 for kw in kws if kw.lower() in text) for d, kws in _KEYWORDS
-  }
-  best = max(scores, key=lambda d: scores[d])
+  flat = text.replace("-", " ")
+  scores = {d: 0 for d in DISCIPLINES}
+  for discipline, signals in _SIGNALS:
+    scores[discipline] = sum(
+        weight for term, weight in signals if _matches(term, text, flat)
+    )
+  best = max(DISCIPLINES, key=lambda d: scores[d])
   return best if scores[best] > 0 else "general"
 
 
 _PACKS = {
     "civil": (
-        "Civil engineering task. Check: soil parameters against boring logs;\n"
-        "settlement and bearing against allowable limits; drainage paths and\n"
-        "gradients; quantities against the drawing set. State units (m, mm,\n"
-        "kPa, kN) in every result."
+        "Civil checks. Units: m, mm, kPa, kN/m³, m³. Bearing: Terzaghi"
+        " qult = c·Nc + γ·Df·Nq + 0.5·γ·B·Nγ with allowable bearing ≤ qult/3;"
+        " settlement from boring-log strata (consolidation"
+        " s = Cc·H/(1+e0)·log((σ'0+Δσ)/σ'0)) against the project's limits."
+        " Grading and drainage: minimum slopes about 1–2% to positive"
+        " drainage; spillway/weir Q = C·L·H^1.5, pipes by Manning"
+        " Q = (1.49/n)·A·R^(2/3)·S^(1/2). Reconcile quantity takeoffs and"
+        " earthwork volumes (average end area) to the plans; compaction as a"
+        " percent of maximum dry density per the project spec. Deliverable"
+        " pitfalls: exact requested path and format; reuse provided"
+        " templates; state units and assumptions. Safety-critical:"
+        " groundwater and excavation stability, spillway capacity, utility"
+        " clearance."
     ),
     "structural": (
-        "Structural engineering task. Check: load combinations per the code\n"
-        "the task names; member and connection capacity vs. demand; deflection\n"
-        "and drift limits; seismic/wind parameters against the site data.\n"
-        "State units (kN, kPa, mm) in every result."
+        "Structural checks. Units: kN, kN·m, kPa, MPa, mm. Combine loads per"
+        " ASCE 7 (LRFD: 1.2D+1.6L+0.5(Lr or S or R); 1.2D+1.0E+0.2S;"
+        " 1.2D+1.0W+0.5S, or ASD). Check every member, connection, and deck"
+        " fastener for demand ≤ capacity: φMn ≥ Mu, φVn ≥ Vu, φPn ≥ Pu"
+        " (AISC 360, ACI 318). Diaphragm unit shear v = V/b; chord force"
+        " T = M/b; story drift ≤ 0.02·hsx; deflection ≤ L/360 live load,"
+        " L/240 total. Take capacities from the standards and tables"
+        " provided, never memory. Deliverable pitfalls: write the exact"
+        " requested path and format; reuse provided templates; show"
+        " formulas, units, and assumptions. Safety-critical: complete load"
+        " paths, connection and bearing capacity, code drift and deflection"
+        " limits."
     ),
     "electrical": (
-        "Electrical engineering task. Check: load sums against panel and\n"
-        "feeder capacities; voltage drop against limits; cable ampacity and\n"
-        "derating against the install conditions; protection coordination.\n"
-        "State units (V, A, kW, kVA, km, m) in every result."
+        "Electrical checks. Units: V, A, kW, kVA, Ω, m. Aggregate loads per"
+        " NEC 220 demand factors; continuous loads ×1.25 (NEC 215.2,"
+        " 210.20). Voltage drop VD ≈ 2·L·R·I single-phase, √3·L·R·I"
+        " three-phase; keep ≈3% branch, 5% combined (NEC 215.2, 210.19"
+        " notes). Ampacity from NEC 310.15 tables with ambient-temperature"
+        " and conduit-fill derating; kVA = kW/pf. Verify protection ratings,"
+        " available fault current, and coordination; carry kV class"
+        " verbatim. Deliverable pitfalls: write the exact requested path and"
+        " format; reuse provided workbook templates; keep Office files"
+        " valid. Safety-critical: energization or backfeed only after"
+        " interconnection requirements clear; lockout/tagout; arc-flash"
+        " boundaries and clearances."
     ),
     "mechanical": (
-        "Mechanical engineering task. Check: loads and flows against equipment\n"
-        "capacity; pressure drops; temperatures and heat balance; physical\n"
-        "clearances and clashes. State units (kW, L/s, Pa, C, m) in every\n"
-        "result."
+        "Mechanical checks. Units: kW, L/s, kPa, °C, kg/s. Heat balance"
+        " Q = ṁ·cp·ΔT; equipment capacity ≥ peak load with margin. Pressure"
+        " drop ΔP = f·(L/D)·(ρ·v²/2) (Darcy); pump power P = ρ·g·H·Q/η"
+        " checked against the pump curve; cooling tower approach ="
+        " cold-water temperature − wet bulb. Apply ASHRAE 90.1 efficiencies"
+        " and 62.1 ventilation minimums. Fire/CFD: fire size"
+        " D* = (Q̇/(ρ∞·cp·T∞·√g))^(2/5), resolve D*/δx ≈ 4–16, and confirm"
+        " solver convergence before trusting results. Deliverable pitfalls:"
+        " write the exact requested path and format; reuse provided"
+        " templates; keep Office deliverables valid. Safety-critical: flush"
+        " and passivation chemistry limits, interlocks, pressure and"
+        " temperature ratings."
     ),
 }
 

@@ -2,12 +2,17 @@
 
 Everything runs over the competition protocol (``session.exec`` /
 ``session.read_file``), so nothing here needs tools beyond bash in the task
-container. The baseline provides a recursive inventory and a safe text
-preview; the engineering stage extends it with file classification (drawings,
-tables, specifications, CAD/BIM, mail) and smarter previews per file type.
+container. :func:`inventory` lists the project files (the same ``find``
+also captures sizes), :func:`inventory_detailed` exposes path and size
+pairs, :func:`probe_tools` detects which extraction tools the container
+offers (one exec, cached per session id), and :func:`text_extract` pulls
+readable text out of PDFs, spreadsheets, and Office documents with whatever
+is available — always degrading to :func:`preview` or a placeholder, never
+raising.
 """
 
-import re
+import os
+import shlex
 
 # Text-like extensions previewed with read_file; others are listed only.
 TEXT_EXT = {
@@ -16,12 +21,114 @@ TEXT_EXT = {
 }
 SKIP_DIRS = {"node_modules", ".git", "__pycache__"}
 
+# find -printf format: size <TAB> path. Busybox find lacks -printf, so a
+# plain listing is the fallback when the sized listing comes back empty.
+_PRINT_FORMAT = "-printf '%s\\t%p\\n'"
+
+# Container tools probed by probe_tools, all reported as booleans.
+PROBE_KEYS = (
+    "pdftotext", "python3", "unzip", "libreoffice",  # binaries
+    "openpyxl", "xlrd", "pandas", "docx", "pypdf", "pdfminer",  # modules
+)
+
+_PROBE_COMMAND = (
+    "command -v pdftotext >/dev/null 2>&1 && echo bin:pdftotext;"
+    "command -v python3 >/dev/null 2>&1 && echo bin:python3;"
+    "command -v unzip >/dev/null 2>&1 && echo bin:unzip;"
+    "command -v libreoffice >/dev/null 2>&1 && echo bin:libreoffice;"
+    "for m in openpyxl xlrd pandas docx pypdf PyPDF2 pdfminer; do"
+    ' python3 -c "import $m" >/dev/null 2>&1 && echo "py:$m"; done; true'
+)
+
+_PROBE_CACHE = {}
+
+
+def _session_key(session):
+  """Returns a stable cache key for the session.
+
+  Args:
+    session: Active session object.
+
+  Returns:
+    The protocol session id when the task message carries one, else the
+    object identity.
+  """
+  task = getattr(session, "task", None)
+  if isinstance(task, dict):
+    sid = task.get("session")
+    if isinstance(sid, str) and sid:
+      return sid
+  return "id:" + str(id(session))
+
+
+def _find_command(sized):
+  """Builds the recursive project-listing find command.
+
+  Args:
+    sized: Whether to emit "size<TAB>path" lines (GNU find) or bare paths.
+
+  Returns:
+    The bash command string.
+  """
+  prune = " ".join(f"-name {d} -prune -o" for d in sorted(SKIP_DIRS))
+  listing = _PRINT_FORMAT if sized else "-print"
+  return f"find . {prune} -type f {listing} 2>/dev/null | head -n 500"
+
+
+def _parse_find(output):
+  """Parses find output into (path, size or None) pairs.
+
+  Args:
+    output: Raw find output; sized lines are "size<TAB>path".
+
+  Returns:
+    A list of (path, size) tuples with "./" stripped and .git skipped.
+  """
+  entries = []
+  for line in output.splitlines():
+    line = line.rstrip("\r")
+    if not line:
+      continue
+    size, tab, path = line.partition("\t")
+    if tab and size.isdigit():
+      entry_size = int(size)
+    else:
+      path, entry_size = line, None
+    if path.startswith("./"):
+      path = path[2:]
+    if path and not path.startswith(".git/"):
+      entries.append((path, entry_size))
+  return entries
+
+
+async def inventory_detailed(session):
+  """Lists the project files with their sizes.
+
+  Runs one GNU ``find -printf`` (a second, plain ``find`` only when the
+  container's find cannot print sizes) and returns path/size dicts sorted
+  by path.
+
+  Args:
+    session: Active ``taskbridge.Session``.
+
+  Returns:
+    A list of ``{"path": str, "size": int|None}`` dicts, possibly empty if
+    the listing fails.
+  """
+  entries = []
+  for sized in (True, False):
+    try:
+      result = await session.exec(_find_command(sized))
+    except Exception:  # pylint: disable=broad-exception-caught
+      return [{"path": p, "size": s} for p, s in sorted(entries)]
+    entries = _parse_find(result.get("output", ""))
+    if entries:
+      break
+  return [{"path": p, "size": s} for p, s in sorted(entries)]
+
 
 async def inventory(session):
   """Lists the project files under ``session.workdir``.
-
-  Runs one ``find`` command (skipping bulky or irrelevant directories) and
-  returns the paths relative to the workdir, sorted.
 
   Args:
     session: Active ``taskbridge.Session``.
@@ -29,16 +136,7 @@ async def inventory(session):
   Returns:
     A list of file paths (strings), possibly empty if the listing fails.
   """
-  prune = " ".join(f"-name {d} -prune -o" for d in sorted(SKIP_DIRS))
-  result = await session.exec(
-      f"find . {prune} -type f -print 2>/dev/null | head -n 500"
-  )
-  paths = [
-      p.strip("./")
-      for p in result["output"].splitlines()
-      if p.strip() and not p.strip().startswith(".git/")
-  ]
-  return sorted(paths)
+  return [entry["path"] for entry in await inventory_detailed(session)]
 
 
 async def preview(session, path, limit=4000):
@@ -62,6 +160,36 @@ async def preview(session, path, limit=4000):
   return content[:limit] + ("\n[...preview cut...]" if len(content) > limit else "")
 
 
+async def probe_tools(session):
+  """Detects which extraction tools the task container offers.
+
+  Runs one exec checking binaries (``command -v``) and Python modules, and
+  caches the result per session id.
+
+  Args:
+    session: Active ``taskbridge.Session``.
+
+  Returns:
+    A dict mapping every name in :data:`PROBE_KEYS` to a boolean.
+  """
+  key = _session_key(session)
+  if key in _PROBE_CACHE:
+    return dict(_PROBE_CACHE[key])
+  tools = {name: False for name in PROBE_KEYS}
+  try:
+    result = await session.exec(_PROBE_COMMAND)
+    for line in result.get("output", "").splitlines():
+      kind, _, name = line.strip().partition(":")
+      if name == "PyPDF2":
+        name = "pypdf"
+      if kind in ("bin", "py") and name in tools:
+        tools[name] = True
+  except Exception:  # pylint: disable=broad-exception-caught
+    pass
+  _PROBE_CACHE[key] = tools
+  return dict(tools)
+
+
 def classify(paths):
   """Groups file paths by role in an engineering project.
 
@@ -70,7 +198,7 @@ def classify(paths):
 
   Returns:
     A dict of category name to path list. Categories: drawings, tables,
-    documents, specifications, cad_bim, mail, data, other.
+    documents, specifications, mail, data, other.
   """
   buckets = {
       "drawings": (".dwg", ".dxf", ".ifc", ".pdf"),
@@ -89,3 +217,226 @@ def classify(paths):
     else:
       out["other"].append(p)
   return out
+
+
+def _clip(text, limit):
+  """Trims extracted text to `limit` characters with a cut marker."""
+  text = text.strip()
+  return text[:limit] + ("\n[...truncated...]" if len(text) > limit else "")
+
+
+async def _run(session, command):
+  """Runs one extraction command, returning "" unless it succeeds.
+
+  Args:
+    session: Active session.
+    command: Bash command string.
+
+  Returns:
+    The command's output, or "" on any failure.
+  """
+  try:
+    result = await session.exec(command)
+  except Exception:  # pylint: disable=broad-exception-caught
+    return ""
+  if result.get("exit_code") != 0 or result.get("timed_out"):
+    return ""
+  return result.get("output", "")
+
+
+async def _plain_text(session, path, limit):
+  """Reads a text-format file (IFC, DXF) directly, "" when unreadable."""
+  try:
+    content = (await session.read_file(path)).decode("utf-8", "replace")
+  except Exception:  # pylint: disable=broad-exception-caught
+    return ""
+  return _clip(content, limit)
+
+
+async def _pdf_text(session, path, tools, limit):
+  """Extracts PDF text with pdftotext or a Python library, else ""."""
+  qpath = shlex.quote(path)
+  cap = max(4 * limit, 8192)
+  if tools.get("pdftotext"):
+    out = await _run(
+        session,
+        f"pdftotext -layout -l 30 {qpath} - 2>/dev/null | head -c {cap}",
+    )
+    if out.strip():
+      return _clip(out, limit)
+  if tools.get("python3"):
+    if tools.get("pypdf"):
+      script = (
+          "import sys\n"
+          "try:\n"
+          "    from pypdf import PdfReader\n"
+          "except ImportError:\n"
+          "    from PyPDF2 import PdfReader\n"
+          'print("\\n".join((p.extract_text() or "")\n'
+          "                for p in PdfReader(sys.argv[1]).pages[:30]))"
+      )
+      out = await _run(
+          session,
+          f"python3 -c {shlex.quote(script)} {qpath} 2>/dev/null"
+          f" | head -c {cap}",
+      )
+      if out.strip():
+        return _clip(out, limit)
+    if tools.get("pdfminer"):
+      script = (
+          "import sys\n"
+          "from pdfminer.high_level import extract_text\n"
+          "print(extract_text(sys.argv[1], maxpages=30))"
+      )
+      out = await _run(
+          session,
+          f"python3 -c {shlex.quote(script)} {qpath} 2>/dev/null"
+          f" | head -c {cap}",
+      )
+      if out.strip():
+        return _clip(out, limit)
+  return ""
+
+
+async def _sheet_text(session, path, tools, limit, legacy):
+  """Extracts spreadsheet text via openpyxl/xlrd/pandas, else ""."""
+  if not (tools.get("python3") and (
+      tools.get("openpyxl") and not legacy
+      or tools.get("xlrd") and legacy
+      or tools.get("pandas")
+  )):
+    return ""
+  qpath = shlex.quote(path)
+  cap = max(4 * limit, 8192)
+  if not legacy and tools.get("openpyxl"):
+    script = (
+        "import sys\n"
+        "import openpyxl\n"
+        "wb = openpyxl.load_workbook(sys.argv[1], read_only=True,"
+        " data_only=True)\n"
+        "for ws in wb.worksheets[:10]:\n"
+        '    print("## sheet:", ws.title)\n'
+        "    for i, row in enumerate(ws.iter_rows(values_only=True)):\n"
+        "        if i >= 40:\n"
+        '            print("[...more rows...]")\n'
+        "            break\n"
+        '        print("\\t".join("" if c is None else str(c) for c in row))'
+    )
+  elif legacy and tools.get("xlrd"):
+    script = (
+        "import sys\n"
+        "import xlrd\n"
+        "book = xlrd.open_workbook(sys.argv[1])\n"
+        "for sh in book.sheets()[:10]:\n"
+        '    print("## sheet:", sh.name)\n'
+        "    for r in range(min(40, sh.nrows)):\n"
+        '        print("\\t".join(str(c.value) for c in sh.row(r)))'
+    )
+  else:
+    script = (
+        "import sys\n"
+        "import pandas as pd\n"
+        "xl = pd.ExcelFile(sys.argv[1])\n"
+        "for name in xl.sheet_names[:10]:\n"
+        '    print("## sheet:", name)\n'
+        "    print(xl.parse(name, header=None).head(40)\n"
+        "          .to_string(index=False, header=False))"
+    )
+  out = await _run(
+      session,
+      f"python3 -c {shlex.quote(script)} {qpath} 2>/dev/null | head -c {cap}",
+  )
+  return _clip(out, limit) if out.strip() else ""
+
+
+async def _docx_text(session, path, tools, limit):
+  """Extracts Word text via python-docx, else an unzip XML strip."""
+  qpath = shlex.quote(path)
+  cap = max(4 * limit, 8192)
+  if tools.get("python3") and tools.get("docx"):
+    script = (
+        "import sys\n"
+        "import docx\n"
+        "d = docx.Document(sys.argv[1])\n"
+        "for p in d.paragraphs:\n"
+        "    if p.text.strip():\n"
+        "        print(p.text)\n"
+        "for t in d.tables:\n"
+        "    for row in t.rows:\n"
+        '        print("\\t".join(c.text for c in row.cells))'
+    )
+    out = await _run(
+        session,
+        f"python3 -c {shlex.quote(script)} {qpath} 2>/dev/null"
+        f" | head -c {cap}",
+    )
+    if out.strip():
+      return _clip(out, limit)
+  if tools.get("unzip"):
+    out = await _run(
+        session,
+        f"unzip -p {qpath} word/document.xml 2>/dev/null"
+        " | sed -e 's/<w:p[^>]*>/\\n/g' -e 's/<[^>]*>//g'"
+        f" | head -c {cap}",
+    )
+    if out.strip():
+      return _clip(out, limit)
+  return ""
+
+
+async def _pptx_text(session, path, tools, limit):
+  """Extracts slide text from PowerPoint via an unzip XML strip, else ""."""
+  if not tools.get("unzip"):
+    return ""
+  qpath = shlex.quote(path)
+  cap = max(4 * limit, 8192)
+  out = await _run(
+      session,
+      f"unzip -p {qpath} 'ppt/slides/slide*.xml' 2>/dev/null"
+      " | sed -e 's|</a:t>|\\n|g' -e 's|<[^>]*>||g'"
+      f" | head -c {cap}",
+  )
+  return _clip(out, limit) if out.strip() else ""
+
+
+async def text_extract(session, path, limit=4000):
+  """Best-effort text extraction for one project file.
+
+  Dispatches on the file type to the best tool the container offers (see
+  :func:`probe_tools`): pdftotext or pypdf/pdfminer for PDFs, openpyxl or
+  xlrd or pandas for spreadsheets, python-docx or an unzip XML strip for
+  Word and PowerPoint, plain reads for text, IFC, and DXF. Every failure
+  degrades to :func:`preview` (or its placeholder) — this never raises.
+
+  Args:
+    session: Active ``taskbridge.Session``.
+    path: File path relative to the workdir or absolute.
+    limit: Maximum characters returned.
+
+  Returns:
+    Extracted text, a preview, or a "[...]" placeholder string.
+  """
+  ext = os.path.splitext(str(path))[1].lower()
+  try:
+    tools = await probe_tools(session)
+    text = ""
+    if ext == ".pdf":
+      text = await _pdf_text(session, path, tools, limit)
+    elif ext in (".xlsx", ".xlsm"):
+      text = await _sheet_text(session, path, tools, limit, legacy=False)
+    elif ext == ".xls":
+      text = await _sheet_text(session, path, tools, limit, legacy=True)
+    elif ext == ".docx":
+      text = await _docx_text(session, path, tools, limit)
+    elif ext == ".pptx":
+      text = await _pptx_text(session, path, tools, limit)
+    elif ext in (".ifc", ".dxf"):
+      text = await _plain_text(session, path, limit)
+    if text:
+      return text
+    return await preview(session, path, limit)
+  except Exception:  # pylint: disable=broad-exception-caught
+    try:
+      return await preview(session, path, limit)
+    except Exception:  # pylint: disable=broad-exception-caught
+      return f"[could not extract {path}]"
