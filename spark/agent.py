@@ -625,29 +625,18 @@ async def run_tool(session, fn, mcp_map=None, ledger=None, state=None,
       )
       gate = constraint_ledger.hard_gate()
       return f"constraint {item.cid} [{item.kind}]={item.status} (G={gate})"
-    if name == "mcp_find":
-      if not mcp_catalog:
-        return "no deferred MCP catalog available"
-      matches = mcp.find_tools(mcp_catalog, str(args.get("query") or ""))
-      if not matches:
-        return "no matching MCP tools found"
-      return context.clip(json.dumps(matches, ensure_ascii=False))
-    if name == "mcp_call":
-      raw_args = args.get("arguments") or "{}"
-      parsed = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
-      if not isinstance(parsed, dict):
-        return "error: arguments must be a JSON object"
-      return context.clip(await mcp.call_by_name(
-          session, str(args["server"]), str(args["tool"]), parsed
-      ))
     if mcp_map and name in mcp_map:
       server, _ = mcp_map[name]
       return context.clip(await mcp.call(session, server, name, args))
-    if name == "mcp_find" and mcp_catalog is not None:
+    if name == "mcp_find":
+      if not mcp_catalog:
+        return "no deferred MCP catalog available"
       hits = mcp.find(mcp_catalog, str(args.get("query") or ""), k=10)
+      if not hits:
+        return "no matching MCP tools found"
       return context.clip(json.dumps([
-          {"server": s, "tool": t.get("name"), "description": str(
-              t.get("description") or "")[:200]}
+          {"server": s, "tool": t.get("name"), "name": t.get("name"),
+           "description": str(t.get("description") or "")[:200]}
           for s, t in hits
       ], ensure_ascii=False))
     if name == "mcp_call":
@@ -655,9 +644,11 @@ async def run_tool(session, fn, mcp_map=None, ledger=None, state=None,
       tool = str(args.get("tool") or "")
       if not server or not tool:
         return "error: mcp_call needs server and tool names (see mcp_find)"
-      return context.clip(
-          await mcp.call(session, server, tool, args.get("arguments") or {})
-      )
+      raw_args = args.get("arguments") or {}
+      parsed = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+      if not isinstance(parsed, dict):
+        return "error: arguments must be a JSON object"
+      return context.clip(await mcp.call(session, server, tool, parsed))
     return f"error: there is no tool named {name}"
   # ValueError also covers content with an unpaired surrogate.
   except (taskbridge.TaskError, KeyError, ValueError, TypeError, OSError,

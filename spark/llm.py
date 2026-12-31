@@ -79,6 +79,11 @@ UNSUPPORTED = re.compile(r"unsupported|not supported|unrecognized|invalid",
 CACHE_MARK = "claude" in MODEL.lower()
 
 
+def is_claude(model_name=None):
+  name = MODEL if model_name is None else model_name
+  return "claude" in (name or "").lower()
+
+
 
 _SECRET_RX = re.compile(
     r"(?:Bearer\s+[A-Za-z0-9._\-+/=]{8,}"
