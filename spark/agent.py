@@ -67,7 +67,7 @@ MAX_FIX_ROUNDS = int(os.environ.get("SPARK_MAX_FIX_ROUNDS", "2"))
 
 
 def _tool(name, description, *, required=None, **params):
-  """Builds an OpenAI function-tool definition.
+    """Builds an OpenAI function-tool definition.
 
   Args:
     name: Tool function name.
@@ -79,18 +79,18 @@ def _tool(name, description, *, required=None, **params):
   Returns:
     An OpenAI tool-definition dict.
   """
-  return {
-      "type": "function",
-      "function": {
-          "name": name,
-          "description": description,
-          "parameters": {
-              "type": "object",
-              "properties": {k: {"type": v} for k, v in params.items()},
-              "required": list(required) if required else list(params),
-          },
-      },
-  }
+    return {
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": description,
+            "parameters": {
+                "type": "object",
+                "properties": {k: {"type": v} for k, v in params.items()},
+                "required": list(required) if required else list(params),
+            },
+        },
+    }
 
 
 TOOLS = [
@@ -171,15 +171,15 @@ READ_ONLY = TOOLS[:2]
 
 
 async def _safe_log(session, text):
-  """Logs `text`, ignoring transport failures so no stage is lost."""
-  try:
-    await session.log(text)
-  except Exception:  # pylint: disable=broad-exception-caught
-    pass
+    """Logs `text`, ignoring transport failures so no stage is lost."""
+    try:
+        await session.log(text)
+    except Exception:  # pylint: disable=broad-exception-caught
+        pass
 
 
 def _ranked_files(index, queries, k=12):
-  """Ranks indexed files against `queries`, fusing cues when supported.
+    """Ranks indexed files against `queries`, fusing cues when supported.
 
   Args:
     index: A ``retrieval.ProjectIndex`` already loaded with file text.
@@ -190,27 +190,27 @@ def _ranked_files(index, queries, k=12):
     Up to `k` file paths, best first; empty when ranking fails. Tolerates
     hits returned as ``(score, path)`` or ``(path, score)``.
   """
-  queries = [q for q in queries if q and q.strip()]
-  if not queries:
-    return []
-  try:
-    if hasattr(index, "search_many"):
-      hits = index.search_many(queries, k=k)
-    else:
-      hits = index.search(" ".join(queries), k=k)
-  except Exception:  # pylint: disable=broad-exception-caught
-    return []
-  out = []
-  for hit in hits or []:
-    parts = hit if isinstance(hit, (tuple, list)) else (None, hit)
-    path = next((p for p in reversed(parts) if isinstance(p, str)), None)
-    if path and path not in out:
-      out.append(path)
-  return out
+    queries = [q for q in queries if q and q.strip()]
+    if not queries:
+        return []
+    try:
+        if hasattr(index, "search_many"):
+            hits = index.search_many(queries, k=k)
+        else:
+            hits = index.search(" ".join(queries), k=k)
+    except Exception:  # pylint: disable=broad-exception-caught
+        return []
+    out = []
+    for hit in hits or []:
+        parts = hit if isinstance(hit, (tuple, list)) else (None, hit)
+        path = next((p for p in reversed(parts) if isinstance(p, str)), None)
+        if path and path not in out:
+            out.append(path)
+    return out
 
 
 def _param_si(name, raw, expected_dim):
-  """Normalizes one engineering parameter to SI with a dimension check.
+    """Normalizes one engineering parameter to SI with a dimension check.
 
   Accepts ``{"value": v, "unit": u}``, a ``[v, u]`` pair, or a bare SI
   number; unit spellings are repaired by :func:`spark.units.clean_unit`
@@ -227,27 +227,27 @@ def _param_si(name, raw, expected_dim):
   Raises:
     units.UnitError: If the unit is unknown or dimensionally wrong.
   """
-  if isinstance(raw, dict):
-    val, unit = raw.get("value"), raw.get("unit") or ""
-  elif isinstance(raw, (list, tuple)) and len(raw) > 1:
-    val, unit = raw[0], raw[1]
-  else:
-    val, unit = raw, ""
-  if not unit:
-    # A bare number carries no dimension to check; the tool contract says
-    # bare numbers are SI.
-    return float(val)
-  val_si, dim = units.to_si(val, units.clean_unit(str(unit)))
-  if not units.dim_ok(dim, expected_dim):
-    raise units.UnitError(
-        "parameter %s: unit %r has dimension %s, expected %s"
-        % (name, unit, tuple(dim), tuple(expected_dim))
-    )
-  return val_si
+    if isinstance(raw, dict):
+        val, unit = raw.get("value"), raw.get("unit") or ""
+    elif isinstance(raw, (list, tuple)) and len(raw) > 1:
+        val, unit = raw[0], raw[1]
+    else:
+        val, unit = raw, ""
+    if not unit:
+        # A bare number carries no dimension to check; the tool contract says
+        # bare numbers are SI.
+        return float(val)
+    val_si, dim = units.to_si(val, units.clean_unit(str(unit)))
+    if not units.dim_ok(dim, expected_dim):
+        raise units.UnitError(
+            "parameter %s: unit %r has dimension %s, expected %s"
+            % (name, unit, tuple(dim), tuple(expected_dim))
+        )
+    return val_si
 
 
 def _evidence_footer(state):
-  """Renders the run-evidence footer appended to the final summary.
+    """Renders the run-evidence footer appended to the final summary.
 
   Args:
     state: Run state dict with ``files`` (set of paths written) and
@@ -258,34 +258,34 @@ def _evidence_footer(state):
     verified computations with their independent check counts and warning
     about any unverified ones.
   """
-  if not state:
-    return ""
-  lines = []
-  if state["files"]:
-    lines.append(
-        "Deliverables written: " + ", ".join(sorted(state["files"]))
-    )
-  ok = [s for s in state["solves"] if s["status"] == "verified"]
-  if ok:
-    lines.append(
-        "Verified computations: "
-        + "; ".join(
-            "%s (%d independent checks passed)"
-            % (s["problem"], s["checks_passed"])
-            for s in ok
+    if not state:
+        return ""
+    lines = []
+    if state["files"]:
+        lines.append(
+            "Deliverables written: " + ", ".join(sorted(state["files"]))
         )
-    )
-  bad = [s for s in state["solves"] if s["status"] != "verified"]
-  if bad:
-    lines.append(
-        "Failed/unverified computations (do not trust): "
-        + ", ".join(s["problem"] for s in bad)
-    )
-  return ("\n\n---\nSPARK evidence\n" + "\n".join(lines)) if lines else ""
+    ok = [s for s in state["solves"] if s["status"] == "verified"]
+    if ok:
+        lines.append(
+            "Verified computations: "
+            + "; ".join(
+                "%s (%d independent checks passed)"
+                % (s["problem"], s["checks_passed"])
+                for s in ok
+            )
+        )
+    bad = [s for s in state["solves"] if s["status"] != "verified"]
+    if bad:
+        lines.append(
+            "Failed/unverified computations (do not trust): "
+            + ", ".join(s["problem"] for s in bad)
+        )
+    return ("\n\n---\nSPARK evidence\n" + "\n".join(lines)) if lines else ""
 
 
 async def run_tool(session, fn, mcp_map=None, ledger=None, state=None):
-  """Executes one tool call in the task container and returns its output.
+    """Executes one tool call in the task container and returns its output.
 
   Rewrites ``fn["arguments"]`` as canonical JSON (or ``"{}"`` if invalid) so
   the conversation history stays valid for strict endpoints. A
@@ -307,149 +307,149 @@ async def run_tool(session, fn, mcp_map=None, ledger=None, state=None):
   Returns:
     The clipped tool output or an error string.
   """
-  name = fn["name"]
-  try:
-    args = json.loads(fn["arguments"] or "{}")
-    if not isinstance(args, dict):
-      raise TypeError("not a JSON object")
-    fn["arguments"] = json.dumps(args, allow_nan=False)
-  except (TypeError, ValueError) as exc:
-    fn["arguments"] = "{}"
-    return (
-        f"error: the arguments are not a JSON object ({exc}); send the call"
-        " again"
-    )
-  try:
-    if name == "bash":
-      result = await session.exec(args["command"])
-      return context.clip(f"exit code {result['exit_code']}\n{result['output']}")
-    if name == "read_file":
-      return context.clip(
-          (await session.read_file(args["path"])).decode("utf-8", "replace")
-      )
-    if name == "write_file":
-      wrote = await session.write_file(args["path"], args["content"])
-      if state is not None:
-        state["files"].add(args["path"])
-      return f"wrote {wrote} bytes to {args['path']}"
-    if name == "record_fact":
-      if ledger is None:
-        return "error: no fact ledger is active in this step"
-      kwargs = {
-          "detail": str(args.get("detail") or ""),
-          "unit": str(args["unit"]) if args.get("unit") else None,
-      }
-      # `quantity` is an optional ledger extension: pass it only when the
-      # active ledger implementation understands it.
-      if args.get("quantity"):
-        params = inspect.signature(ledger.add).parameters
-        if "quantity" in params:
-          kwargs["quantity"] = str(args["quantity"])
-      item = ledger.add(str(args["value"]), str(args["source"]), **kwargs)
-      note = f"recorded: {item.value}"
-      if item.unit:
-        note += f" {item.unit}"
-      note += f" from {item.source_path}"
-      return f"{note} ({item.detail})" if item.detail else note
-    if name == "solve_engineering":
-      problem = str(args.get("problem") or "?")
-
-      def _record_fail(exc):
-        if state is not None:
-          state["solves"].append({
-              "problem": problem,
-              "status": "failed",
-              "checks_passed": 0,
-              "error": f"{type(exc).__name__}: {exc}",
-          })
-
-      try:
-        if problem not in engineering.TOOLS:
-          raise ValueError(
-              "unknown problem %r; call list_engineering_tools for the"
-              " catalog" % problem
-          )
-        spec = engineering.TOOLS[problem]
-        params = args.get("params") or {}
-        if not isinstance(params, dict):
-          raise TypeError(
-              "params must be an object of parameter names to values"
-          )
-        si = {}
-        for pname, dim in spec["params"].items():
-          if pname not in params:
-            raise ValueError(
-                f"missing parameter {pname} for {problem}; expected:"
-                f" {', '.join(spec['params'])}"
+    name = fn["name"]
+    try:
+        args = json.loads(fn["arguments"] or "{}")
+        if not isinstance(args, dict):
+            raise TypeError("not a JSON object")
+        fn["arguments"] = json.dumps(args, allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        fn["arguments"] = "{}"
+        return (
+            f"error: the arguments are not a JSON object ({exc}); send the call"
+            " again"
+        )
+    try:
+        if name == "bash":
+            result = await session.exec(args["command"])
+            return context.clip(f"exit code {result['exit_code']}\n{result['output']}")
+        if name == "read_file":
+            return context.clip(
+                (await session.read_file(args["path"])).decode("utf-8", "replace")
             )
-          si[pname] = _param_si(pname, params[pname], dim)
-        out = spec["fn"](**si)
-        checks, ok = engverify.verify(problem, si, out)
-        display = {}
-        for key, unit in (args.get("report_units") or {}).items():
-          try:
-            factor, dim = units.parse_unit(units.clean_unit(str(unit)))
-            expected = spec["outputs"].get(key)
-            if key in out and expected is not None and units.dim_ok(
-                dim, expected
-            ):
-              display[key] = {"value": out[key] / factor, "unit": unit}
-          except units.UnitError:
-            pass  # a wrong report unit is skipped, never trusted
-        if state is not None:
-          state["solves"].append({
-              "problem": problem,
-              "status": "verified" if ok else "needs_review",
-              "checks_passed": sum(1 for c in checks if c["passed"]),
-          })
-        return context.clip(json.dumps({
-            "status": "verified" if ok else "needs_review",
-            "problem": problem,
-            "discipline": spec["discipline"],
-            "answer_si": out,
-            "answer_display": display,
-            "formulas": spec["formulas"],
-            "assumptions": spec["assumptions"],
-            "checks": checks,
-        }, ensure_ascii=False))
-      except (units.UnitError, engineering.EngineeringError, ValueError,
-              TypeError, KeyError) as exc:
-        _record_fail(exc)
+        if name == "write_file":
+            wrote = await session.write_file(args["path"], args["content"])
+            if state is not None:
+                state["files"].add(args["path"])
+            return f"wrote {wrote} bytes to {args['path']}"
+        if name == "record_fact":
+            if ledger is None:
+                return "error: no fact ledger is active in this step"
+            kwargs = {
+                "detail": str(args.get("detail") or ""),
+                "unit": str(args["unit"]) if args.get("unit") else None,
+            }
+            # `quantity` is an optional ledger extension: pass it only when the
+            # active ledger implementation understands it.
+            if args.get("quantity"):
+                params = inspect.signature(ledger.add).parameters
+                if "quantity" in params:
+                    kwargs["quantity"] = str(args["quantity"])
+            item = ledger.add(str(args["value"]), str(args["source"]), **kwargs)
+            note = f"recorded: {item.value}"
+            if item.unit:
+                note += f" {item.unit}"
+            note += f" from {item.source_path}"
+            return f"{note} ({item.detail})" if item.detail else note
+        if name == "solve_engineering":
+            problem = str(args.get("problem") or "?")
+
+            def _record_fail(exc):
+                if state is not None:
+                    state["solves"].append({
+                        "problem": problem,
+                        "status": "failed",
+                        "checks_passed": 0,
+                        "error": f"{type(exc).__name__}: {exc}",
+                    })
+
+            try:
+                if problem not in engineering.TOOLS:
+                    raise ValueError(
+                        "unknown problem %r; call list_engineering_tools for the"
+                        " catalog" % problem
+                    )
+                spec = engineering.TOOLS[problem]
+                params = args.get("params") or {}
+                if not isinstance(params, dict):
+                    raise TypeError(
+                        "params must be an object of parameter names to values"
+                    )
+                si = {}
+                for pname, dim in spec["params"].items():
+                    if pname not in params:
+                        raise ValueError(
+                            f"missing parameter {pname} for {problem}; expected:"
+                            f" {', '.join(spec['params'])}"
+                        )
+                    si[pname] = _param_si(pname, params[pname], dim)
+                out = spec["fn"](**si)
+                checks, ok = engverify.verify(problem, si, out)
+                display = {}
+                for key, unit in (args.get("report_units") or {}).items():
+                    try:
+                        factor, dim = units.parse_unit(units.clean_unit(str(unit)))
+                        expected = spec["outputs"].get(key)
+                        if key in out and expected is not None and units.dim_ok(
+                            dim, expected
+                        ):
+                            display[key] = {"value": out[key] / factor, "unit": unit}
+                    except units.UnitError:
+                        pass  # a wrong report unit is skipped, never trusted
+                if state is not None:
+                    state["solves"].append({
+                        "problem": problem,
+                        "status": "verified" if ok else "needs_review",
+                        "checks_passed": sum(1 for c in checks if c["passed"]),
+                    })
+                return context.clip(json.dumps({
+                    "status": "verified" if ok else "needs_review",
+                    "problem": problem,
+                    "discipline": spec["discipline"],
+                    "answer_si": out,
+                    "answer_display": display,
+                    "formulas": spec["formulas"],
+                    "assumptions": spec["assumptions"],
+                    "checks": checks,
+                }, ensure_ascii=False))
+            except (units.UnitError, engineering.EngineeringError, ValueError,
+                    TypeError, KeyError) as exc:
+                _record_fail(exc)
+                return f"error: {type(exc).__name__}: {exc}"
+        if name == "check_units":
+            value, dim = units.to_si(
+                args["value"], units.clean_unit(str(args["from_unit"]))
+            )
+            factor, dim2 = units.parse_unit(
+                units.clean_unit(str(args["to_unit"]))
+            )
+            if not units.dim_ok(dim, dim2):
+                return f"error: dimension mismatch {dim} vs {dim2}"
+            return json.dumps({"value": value / factor, "unit": args["to_unit"]})
+        if name == "list_engineering_tools":
+            return context.clip(json.dumps({
+                k: {
+                    "discipline": v["discipline"],
+                    "example_units": v["example_units"],
+                    "outputs": sorted(v["outputs"]),
+                    "formulas": v["formulas"],
+                    "assumptions": v["assumptions"],
+                }
+                for k, v in engineering.TOOLS.items()
+            }, ensure_ascii=False))
+        if mcp_map and name in mcp_map:
+            server, _ = mcp_map[name]
+            return context.clip(await mcp.call(session, server, name, args))
+        return f"error: there is no tool named {name}"
+    # ValueError also covers content with an unpaired surrogate.
+    except (taskbridge.TaskError, KeyError, ValueError, TypeError, OSError,
+            asyncio.TimeoutError) as exc:
         return f"error: {type(exc).__name__}: {exc}"
-    if name == "check_units":
-      value, dim = units.to_si(
-          args["value"], units.clean_unit(str(args["from_unit"]))
-      )
-      factor, dim2 = units.parse_unit(
-          units.clean_unit(str(args["to_unit"]))
-      )
-      if not units.dim_ok(dim, dim2):
-        return f"error: dimension mismatch {dim} vs {dim2}"
-      return json.dumps({"value": value / factor, "unit": args["to_unit"]})
-    if name == "list_engineering_tools":
-      return context.clip(json.dumps({
-          k: {
-              "discipline": v["discipline"],
-              "example_units": v["example_units"],
-              "outputs": sorted(v["outputs"]),
-              "formulas": v["formulas"],
-              "assumptions": v["assumptions"],
-          }
-          for k, v in engineering.TOOLS.items()
-      }, ensure_ascii=False))
-    if mcp_map and name in mcp_map:
-      server, _ = mcp_map[name]
-      return context.clip(await mcp.call(session, server, name, args))
-    return f"error: there is no tool named {name}"
-  # ValueError also covers content with an unpaired surrogate.
-  except (taskbridge.TaskError, KeyError, ValueError, TypeError, OSError,
-          asyncio.TimeoutError) as exc:
-    return f"error: {type(exc).__name__}: {exc}"
 
 
 async def run_role(session, client, ctx, tools, until, final=False,
                    mcp_map=None, ledger=None, state=None):
-  """Runs the tool-calling loop on `ctx` until the model answers.
+    """Runs the tool-calling loop on `ctx` until the model answers.
 
   Prompts the model to wrap up once fewer than `until` seconds remain on
   the task clock; a wrap-up call gets at most :data:`WRAP_UP_SEC`. When
@@ -476,77 +476,77 @@ async def run_role(session, client, ctx, tools, until, final=False,
     The role's final text response (possibly empty; a best-effort answer
     rather than an error when the context cannot be shortened).
   """
-  nudges, head, best = 0, "", ""
-  while True:
-    left = session.time_left()  # None when the task has no time limit
-    wrap_up = left is not None and left < until
-    if wrap_up and not ctx.last_is(WRAP_UP):  # asked once, also on a retry
-      ctx.add(dict(WRAP_UP))
-    # A call still running when the wrap-up starts is stopped; the wrap-up
-    # call itself gets at most WRAP_UP_SEC and stops at the time limit.
-    if left is None:
-      timeout = None
-    elif wrap_up:
-      timeout = min(WRAP_UP_SEC, left)
-    else:
-      timeout = max(1.0, left - until)
-    try:
-      reply = await asyncio.wait_for(
-          client.chat(
-              ctx.marked(), tools,
-              tool_choice="none" if wrap_up else "auto",
-          ),
-          timeout,
-      )
-    except asyncio.TimeoutError:
-      if wrap_up:
-        return best or head
-      continue
-    except llm.ContextFullError:
-      if ctx.shorten():
-        continue
-      return best or head  # nothing left to shorten: answer so far
-    text = head + reply.text
-    if text:
-      best = text
-    if final and text:
-      session.final_message = text
-    turn = reply.turn
-    cut = reply.finish_reason == "length"
-    if wrap_up or not reply.tool_calls:
-      turn.pop("tool_calls", None)  # calls made at the wrap-up are not run
-      if reply.text:
-        ctx.add(turn)  # a fix round continues from this answer
-      if wrap_up or (reply.text and not cut) or nudges == context.MAX_NUDGES:
-        return text
-      nudges, head = nudges + 1, text
-      ctx.add({
-          "role": "user",
-          "content": (
-              "Your reply was cut off; continue where it stopped."
-              if cut
-              else "Continue, and finish with your answer."
-          ),
-      })
-      continue
-    nudges, head = 0, ""
-    ctx.add(turn)
-    for call in turn["tool_calls"]:
-      fn = call["function"]
-      await _safe_log(
-          session, f"{fn['name']} {str(fn['arguments'] or '')[:200]}"
-      )
-      content = await run_tool(session, fn, mcp_map, ledger, state)
-      ctx.add_tool(call["id"], content)
-    if left is not None:
-      ctx.messages[-1]["content"] += (
-          f"\n[{int(max(0.0, session.time_left() - until) // 60)} minutes"
-          " left for this step]"
-      )
+    nudges, head, best = 0, "", ""
+    while True:
+        left = session.time_left()  # None when the task has no time limit
+        wrap_up = left is not None and left < until
+        if wrap_up and not ctx.last_is(WRAP_UP):  # asked once, also on a retry
+            ctx.add(dict(WRAP_UP))
+        # A call still running when the wrap-up starts is stopped; the wrap-up
+        # call itself gets at most WRAP_UP_SEC and stops at the time limit.
+        if left is None:
+            timeout = None
+        elif wrap_up:
+            timeout = min(WRAP_UP_SEC, left)
+        else:
+            timeout = max(1.0, left - until)
+        try:
+            reply = await asyncio.wait_for(
+                client.chat(
+                    ctx.marked(), tools,
+                    tool_choice="none" if wrap_up else "auto",
+                ),
+                timeout,
+            )
+        except asyncio.TimeoutError:
+            if wrap_up:
+                return best or head
+            continue
+        except llm.ContextFullError:
+            if ctx.shorten():
+                continue
+            return best or head  # nothing left to shorten: answer so far
+        text = head + reply.text
+        if text:
+            best = text
+        if final and text:
+            session.final_message = text
+        turn = reply.turn
+        cut = reply.finish_reason == "length"
+        if wrap_up or not reply.tool_calls:
+            turn.pop("tool_calls", None)  # calls made at the wrap-up are not run
+            if reply.text:
+                ctx.add(turn)  # a fix round continues from this answer
+            if wrap_up or (reply.text and not cut) or nudges == context.MAX_NUDGES:
+                return text
+            nudges, head = nudges + 1, text
+            ctx.add({
+                "role": "user",
+                "content": (
+                    "Your reply was cut off; continue where it stopped."
+                    if cut
+                    else "Continue, and finish with your answer."
+                ),
+            })
+            continue
+        nudges, head = 0, ""
+        ctx.add(turn)
+        for call in turn["tool_calls"]:
+            fn = call["function"]
+            await _safe_log(
+                session, f"{fn['name']} {str(fn['arguments'] or '')[:200]}"
+            )
+            content = await run_tool(session, fn, mcp_map, ledger, state)
+            ctx.add_tool(call["id"], content)
+        if left is not None:
+            ctx.messages[-1]["content"] += (
+                f"\n[{int(max(0.0, session.time_left() - until) // 60)} minutes"
+                " left for this step]"
+            )
 
 
 async def _best_effort(session, reason):
-  """Builds a fallback summary when no stage produced an answer.
+    """Builds a fallback summary when no stage produced an answer.
 
   Args:
     session: Active ``taskbridge.Session``.
@@ -557,20 +557,20 @@ async def _best_effort(session, reason):
     directory, so the grader can find deliverables written before the
     failure.
   """
-  try:
-    paths = await discovery.inventory(session)
-  except Exception:  # pylint: disable=broad-exception-caught
-    paths = []
-  listing = "\n".join(f"- {p}" for p in paths[:50]) or "- (no files found)"
-  return (
-      f"The run was interrupted before a final summary was written"
-      f" ({reason}). Any deliverables written so far are in the task"
-      f" container; the files now present are:\n{listing}"
-  )
+    try:
+        paths = await discovery.inventory(session)
+    except Exception:  # pylint: disable=broad-exception-caught
+        paths = []
+    listing = "\n".join(f"- {p}" for p in paths[:50]) or "- (no files found)"
+    return (
+        f"The run was interrupted before a final summary was written"
+        f" ({reason}). Any deliverables written so far are in the task"
+        f" container; the files now present are:\n{listing}"
+    )
 
 
 async def solve(session):
-  """Runs the SPARK pipeline for one task session.
+    """Runs the SPARK pipeline for one task session.
 
   Every stage degrades instead of raising, so the grader always gets a
   final message: a planner failure proceeds without a plan, a worker
@@ -584,235 +584,235 @@ async def solve(session):
   Returns:
     The final summary message for the grader.
   """
-  client = None
-  try:
-    client = llm.make_client()
-  except Exception as exc:  # pylint: disable=broad-exception-caught
-    await _safe_log(
-        session, f"model: unavailable ({type(exc).__name__}: {exc})"
-    )
-
-  async def report(model, input_tokens, output_tokens, cached):
-    await session.usage(model, input_tokens, output_tokens, cached)
-
-  async def note_error(text):
-    await _safe_log(session, text)
-
-  if client is not None:
-    client.on_usage = report
-    client.on_error = note_error  # transport problems reach the run log
-    client.time_left = session.time_left  # retry sleeps stop at the deadline
-
-  total = session.time_left()
-
-  def until(share):
-    """Remaining-seconds threshold when `share` of the time is left."""
-    return 0 if total is None else total * share
-
-  def time_for(wrap_up):
-    """Whether at least MIN_STEP_SEC remains before the `wrap_up` mark."""
-    left = session.time_left()
-    return left is None or left - wrap_up >= MIN_STEP_SEC
-
-  task = session.instruction
-
-  # Orient: programmatic inventory, discipline detection, MCP discovery.
-  try:
-    paths = await discovery.inventory(session)
-  except Exception as exc:  # pylint: disable=broad-exception-caught
-    paths = []
-    await _safe_log(session, f"orient: inventory failed ({type(exc).__name__})")
-  discipline = disciplines.detect(task, paths)
-  await _safe_log(
-      session, f"orient: {len(paths)} files, discipline {discipline}"
-  )
-  files_note = (
-      "\n\n## Project files\n" + "\n".join(paths[:80])
-      if paths
-      else "\n\n## Project files\n(none found; list with bash)"
-  )
-
-  extra_tools, mcp_map = [], {}
-  if mcp.available(session):
+    client = None
     try:
-      pairs = await mcp.list_tools(session)
-      selected = mcp.select(pairs, task)
-      extra_tools = mcp.to_openai_tools(selected)
-      mcp_map = {t["name"]: (server, t) for server, t in selected}
-      await _safe_log(
-          session, f"mcp: {len(pairs)} tools, {len(selected)} exposed"
-      )
+        client = llm.make_client()
     except Exception as exc:  # pylint: disable=broad-exception-caught
-      await _safe_log(
-          session, f"mcp: unavailable ({type(exc).__name__}: {exc})"
-      )
-
-  # The evidence ledger receives the worker's record_fact calls; the run
-  # state collects files written and computations solved for the footer.
-  lg = None
-  try:
-    lg = ledger.FactLedger()
-  except Exception as exc:  # pylint: disable=broad-exception-caught
-    await _safe_log(session, f"ledger: unavailable ({type(exc).__name__})")
-  state = {"files": set(), "solves": []}
-
-  # Plan (a failed planner degrades to planless work).
-  plan = ""
-  if client is not None:
-    try:
-      plan_ctx = context.Context(
-          prompts.PLANNER.format(workdir=session.workdir),
-          task + files_note,
-      )
-      plan = await run_role(session, client, plan_ctx, READ_ONLY,
-                            until(1 - PLAN_SHARE))
-    except Exception as exc:  # pylint: disable=broad-exception-caught
-      plan = ""
-      await _safe_log(session, f"plan: failed ({type(exc).__name__}: {exc})")
-  await _safe_log(session, f"plan: {plan[:1000] or '(none)'}")
-
-  # Rank the project files for the worker when the project is large.
-  relevant = []
-  try:
-    text_paths = [
-        p for p in paths
-        if p.lower().endswith(tuple(discovery.TEXT_EXT))
-    ]
-    if len(paths) > 15 and text_paths:
-      index = retrieval.ProjectIndex()
-      for p in text_paths[:40]:
-        index.add_doc(p, await discovery.preview(session, p, limit=1500))
-      relevant = _ranked_files(index, [task, plan[:1500]], k=12)
-  except Exception as exc:  # pylint: disable=broad-exception-caught
-    relevant = []
-    await _safe_log(session, f"retrieval: skipped ({type(exc).__name__})")
-
-  # Work (a failed worker keeps its last summary; verification still runs).
-  guidance = disciplines.guidance_for(task, paths)
-  work_prompt = task
-  if guidance:
-    work_prompt += "\n\n## Discipline guidance\n" + guidance
-  if relevant:
-    work_prompt += "\n\n## Files most relevant to this task\n" + "\n".join(
-        relevant
-    )
-  work_prompt += files_note
-  if plan:
-    work_prompt += "\n\n## Plan\n" + plan
-  summary = ""
-  work_ctx = context.Context(
-      prompts.WORKER.format(workdir=session.workdir), work_prompt
-  )
-  if client is not None:
-    try:
-      summary = await run_role(
-          session, client, work_ctx, TOOLS + extra_tools,
-          until(CHECK_SHARE), final=True, mcp_map=mcp_map, ledger=lg,
-          state=state,
-      )
-    except taskbridge.Cancelled:
-      # The task was cancelled mid-work: deliver the best summary so far
-      # (final_message already holds the worker's last recorded text)
-      # rather than letting the cancellation kill the final message.
-      await _safe_log(session, "work: cancelled; delivering best so far")
-    except Exception as exc:  # pylint: disable=broad-exception-caught
-      await _safe_log(
-          session,
-          f"work: failed after partial work ({type(exc).__name__}: {exc})",
-      )
-  if lg is not None and lg.all():
-    line = f"ledger: {len(lg.all())} facts recorded"
-    try:
-      conflicts = lg.conflicts()
-    except Exception:  # pylint: disable=broad-exception-caught
-      conflicts = []
-    if conflicts:
-      line += f", {len(conflicts)} disagreements"
-    await _safe_log(session, line)
-    if callable(getattr(lg, "to_dict", None)):
-      try:
         await _safe_log(
-            session, "ledger: " + json.dumps(lg.to_dict())[:2000]
+            session, f"model: unavailable ({type(exc).__name__}: {exc})"
         )
-      except Exception:  # pylint: disable=broad-exception-caught
-        pass
 
-  # Verify and fix.
-  for _ in range(MAX_FIX_ROUNDS):
+    async def report(model, input_tokens, output_tokens, cached):
+        await session.usage(model, input_tokens, output_tokens, cached)
+
+    async def note_error(text):
+        await _safe_log(session, text)
+
+    if client is not None:
+        client.on_usage = report
+        client.on_error = note_error  # transport problems reach the run log
+        client.time_left = session.time_left  # retry sleeps stop at the deadline
+
+    total = session.time_left()
+
+    def until(share):
+        """Remaining-seconds threshold when `share` of the time is left."""
+        return 0 if total is None else total * share
+
+    def time_for(wrap_up):
+        """Whether at least MIN_STEP_SEC remains before the `wrap_up` mark."""
+        left = session.time_left()
+        return left is None or left - wrap_up >= MIN_STEP_SEC
+
+    task = session.instruction
+
+    # Orient: programmatic inventory, discipline detection, MCP discovery.
     try:
-      if client is None or not time_for(until(CHECK_SHARE / 2)):
-        break
-      review = (
-          f"## Task\n{task}\n\n## Plan\n{plan or '(no plan)'}\n\n"
-          f"## The engineer's summary\n"
-          f"{summary or session.final_message or '(none)'}"
-      )
-      if lg is not None:
-        rendered = lg.render()
-        if rendered:
-          review += "\n\n## Recorded engineering values\n" + rendered
-        try:
-          lines = [
-              f"- {a.value} vs {b.value} {a.unit or ''}"
-              f" ({a.source_path} {a.detail or ''})".rstrip()
-              for a, b in lg.conflicts()
-          ]
-        except Exception:  # pylint: disable=broad-exception-caught
-          lines = []
-        if lines:
-          review += (
-              "\n\nRecorded values disagree, check the sources:\n"
-              + "\n".join(lines)
-          )
-      verdict_ctx = context.Context(
-          prompts.VERIFIER.format(workdir=session.workdir), review
-      )
-      verdict = await run_role(session, client, verdict_ctx, READ_ONLY,
-                               until(CHECK_SHARE / 2))
-      await _safe_log(session, f"verifier: {verdict[:1000]}")
-      problems = await verify.verify_deliverables(
-          session, plan, summary or session.final_message
-      )
-      # PASS alone in any letter case (emphasis marks and spaces aside),
-      # or an empty reply, names no gaps.
-      gaps = []
-      if verdict.strip("*_. \r\n\t").upper() not in ("", "PASS"):
-        gaps += [line for line in verdict.splitlines() if line.strip()]
-      gaps += problems
-      if not gaps or not time_for(WRAP_UP_SEC):
-        break
-      work_ctx.add({
-          "role": "user",
-          "content": (
-              "A reviewer checked your files and found these"
-              f" gaps:\n"
-              + "\n".join(f"- {g}" for g in gaps)
-              + "\n\nFix them, then reply with your updated summary."
-          ),
-      })
-      summary = (
-          await run_role(session, client, work_ctx, TOOLS + extra_tools,
-                         WRAP_UP_SEC, final=True, mcp_map=mcp_map,
-                         ledger=lg, state=state)
-          or summary
-      )
-    except taskbridge.Cancelled:
-      # Deliver what exists; the evaluator is closing the session.
-      await _safe_log(session, "verify: cancelled; delivering best so far")
-      break
+        paths = await discovery.inventory(session)
     except Exception as exc:  # pylint: disable=broad-exception-caught
-      await _safe_log(session, f"verify: skipped ({type(exc).__name__}: {exc})")
-      break
-  # The evidence footer names the deliverables written and the verified
-  # computations, so the rubric judge reading final_message sees them.
-  footer = _evidence_footer(state)
-  if footer and (summary or session.final_message):
-    summary = (summary or session.final_message) + footer
-    session.final_message = summary
-  if summary or session.final_message:
-    return summary or session.final_message
-  reason = (
-      "the model could not be reached" if client is None
-      else "no stage produced a summary"
-  )
-  return await _best_effort(session, reason)
+        paths = []
+        await _safe_log(session, f"orient: inventory failed ({type(exc).__name__})")
+    discipline = disciplines.detect(task, paths)
+    await _safe_log(
+        session, f"orient: {len(paths)} files, discipline {discipline}"
+    )
+    files_note = (
+        "\n\n## Project files\n" + "\n".join(paths[:80])
+        if paths
+        else "\n\n## Project files\n(none found; list with bash)"
+    )
+
+    extra_tools, mcp_map = [], {}
+    if mcp.available(session):
+        try:
+            pairs = await mcp.list_tools(session)
+            selected = mcp.select(pairs, task)
+            extra_tools = mcp.to_openai_tools(selected)
+            mcp_map = {t["name"]: (server, t) for server, t in selected}
+            await _safe_log(
+                session, f"mcp: {len(pairs)} tools, {len(selected)} exposed"
+            )
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            await _safe_log(
+                session, f"mcp: unavailable ({type(exc).__name__}: {exc})"
+            )
+
+    # The evidence ledger receives the worker's record_fact calls; the run
+    # state collects files written and computations solved for the footer.
+    lg = None
+    try:
+        lg = ledger.FactLedger()
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        await _safe_log(session, f"ledger: unavailable ({type(exc).__name__})")
+    state = {"files": set(), "solves": []}
+
+    # Plan (a failed planner degrades to planless work).
+    plan = ""
+    if client is not None:
+        try:
+            plan_ctx = context.Context(
+                prompts.PLANNER.format(workdir=session.workdir),
+                task + files_note,
+            )
+            plan = await run_role(session, client, plan_ctx, READ_ONLY,
+                                  until(1 - PLAN_SHARE))
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            plan = ""
+            await _safe_log(session, f"plan: failed ({type(exc).__name__}: {exc})")
+    await _safe_log(session, f"plan: {plan[:1000] or '(none)'}")
+
+    # Rank the project files for the worker when the project is large.
+    relevant = []
+    try:
+        text_paths = [
+            p for p in paths
+            if p.lower().endswith(tuple(discovery.TEXT_EXT))
+        ]
+        if len(paths) > 15 and text_paths:
+            index = retrieval.ProjectIndex()
+            for p in text_paths[:40]:
+                index.add_doc(p, await discovery.preview(session, p, limit=1500))
+            relevant = _ranked_files(index, [task, plan[:1500]], k=12)
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        relevant = []
+        await _safe_log(session, f"retrieval: skipped ({type(exc).__name__})")
+
+    # Work (a failed worker keeps its last summary; verification still runs).
+    guidance = disciplines.guidance_for(task, paths)
+    work_prompt = task
+    if guidance:
+        work_prompt += "\n\n## Discipline guidance\n" + guidance
+    if relevant:
+        work_prompt += "\n\n## Files most relevant to this task\n" + "\n".join(
+            relevant
+        )
+    work_prompt += files_note
+    if plan:
+        work_prompt += "\n\n## Plan\n" + plan
+    summary = ""
+    work_ctx = context.Context(
+        prompts.WORKER.format(workdir=session.workdir), work_prompt
+    )
+    if client is not None:
+        try:
+            summary = await run_role(
+                session, client, work_ctx, TOOLS + extra_tools,
+                until(CHECK_SHARE), final=True, mcp_map=mcp_map, ledger=lg,
+                state=state,
+            )
+        except taskbridge.Cancelled:
+            # The task was cancelled mid-work: deliver the best summary so far
+            # (final_message already holds the worker's last recorded text)
+            # rather than letting the cancellation kill the final message.
+            await _safe_log(session, "work: cancelled; delivering best so far")
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            await _safe_log(
+                session,
+                f"work: failed after partial work ({type(exc).__name__}: {exc})",
+            )
+    if lg is not None and lg.all():
+        line = f"ledger: {len(lg.all())} facts recorded"
+        try:
+            conflicts = lg.conflicts()
+        except Exception:  # pylint: disable=broad-exception-caught
+            conflicts = []
+        if conflicts:
+            line += f", {len(conflicts)} disagreements"
+        await _safe_log(session, line)
+        if callable(getattr(lg, "to_dict", None)):
+            try:
+                await _safe_log(
+                    session, "ledger: " + json.dumps(lg.to_dict())[:2000]
+                )
+            except Exception:  # pylint: disable=broad-exception-caught
+                pass
+
+    # Verify and fix.
+    for _ in range(MAX_FIX_ROUNDS):
+        try:
+            if client is None or not time_for(until(CHECK_SHARE / 2)):
+                break
+            review = (
+                f"## Task\n{task}\n\n## Plan\n{plan or '(no plan)'}\n\n"
+                f"## The engineer's summary\n"
+                f"{summary or session.final_message or '(none)'}"
+            )
+            if lg is not None:
+                rendered = lg.render()
+                if rendered:
+                    review += "\n\n## Recorded engineering values\n" + rendered
+                try:
+                    lines = [
+                        f"- {a.value} vs {b.value} {a.unit or ''}"
+                        f" ({a.source_path} {a.detail or ''})".rstrip()
+                        for a, b in lg.conflicts()
+                    ]
+                except Exception:  # pylint: disable=broad-exception-caught
+                    lines = []
+                if lines:
+                    review += (
+                        "\n\nRecorded values disagree, check the sources:\n"
+                        + "\n".join(lines)
+                    )
+            verdict_ctx = context.Context(
+                prompts.VERIFIER.format(workdir=session.workdir), review
+            )
+            verdict = await run_role(session, client, verdict_ctx, READ_ONLY,
+                                     until(CHECK_SHARE / 2))
+            await _safe_log(session, f"verifier: {verdict[:1000]}")
+            problems = await verify.verify_deliverables(
+                session, plan, summary or session.final_message
+            )
+            # PASS alone in any letter case (emphasis marks and spaces aside),
+            # or an empty reply, names no gaps.
+            gaps = []
+            if verdict.strip("*_. \r\n\t").upper() not in ("", "PASS"):
+                gaps += [line for line in verdict.splitlines() if line.strip()]
+            gaps += problems
+            if not gaps or not time_for(WRAP_UP_SEC):
+                break
+            work_ctx.add({
+                "role": "user",
+                "content": (
+                    "A reviewer checked your files and found these"
+                    f" gaps:\n"
+                    + "\n".join(f"- {g}" for g in gaps)
+                    + "\n\nFix them, then reply with your updated summary."
+                ),
+            })
+            summary = (
+                await run_role(session, client, work_ctx, TOOLS + extra_tools,
+                               WRAP_UP_SEC, final=True, mcp_map=mcp_map,
+                               ledger=lg, state=state)
+                or summary
+            )
+        except taskbridge.Cancelled:
+            # Deliver what exists; the evaluator is closing the session.
+            await _safe_log(session, "verify: cancelled; delivering best so far")
+            break
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            await _safe_log(session, f"verify: skipped ({type(exc).__name__}: {exc})")
+            break
+    # The evidence footer names the deliverables written and the verified
+    # computations, so the rubric judge reading final_message sees them.
+    footer = _evidence_footer(state)
+    if footer and (summary or session.final_message):
+        summary = (summary or session.final_message) + footer
+        session.final_message = summary
+    if summary or session.final_message:
+        return summary or session.final_message
+    reason = (
+        "the model could not be reached" if client is None
+        else "no stage produced a summary"
+    )
+    return await _best_effort(session, reason)

@@ -54,34 +54,34 @@ LAMINAR = {"D": 0.05, "L": 30.0, "Q": 0.0005, "rho": 900.0, "mu": 0.05,
 
 
 def test_golden_all_tools():
-  for name, (si, expected) in GOLD.items():
-    out = engineering.TOOLS[name]["fn"](**si)
-    for key, want in expected.items():
-      assert math.isclose(out[key], want, rel_tol=1e-9), (name, key)
+    for name, (si, expected) in GOLD.items():
+        out = engineering.TOOLS[name]["fn"](**si)
+        for key, want in expected.items():
+            assert math.isclose(out[key], want, rel_tol=1e-9), (name, key)
 
 
 def test_laminar_golden():
-  out = engineering.TOOLS["pipe_headloss"]["fn"](**LAMINAR)
-  assert out["regime"] == "laminar"
-  assert math.isclose(out["h_f"], 0.553770512151209, rel_tol=1e-9)
+    out = engineering.TOOLS["pipe_headloss"]["fn"](**LAMINAR)
+    assert out["regime"] == "laminar"
+    assert math.isclose(out["h_f"], 0.553770512151209, rel_tol=1e-9)
 
 
 def test_invalid_inputs_raise():
-  with pytest.raises(EngineeringError):
-    engineering.TOOLS["pump_power"]["fn"](Q=0.05, H=20, rho=1000, eta=1.5)
-  with pytest.raises(EngineeringError):
-    engineering.TOOLS["beam_udl"]["fn"](w=-1, L=6, E=2e11, I=8.36e-5)
-  with pytest.raises(EngineeringError):
-    engineering.TOOLS["three_phase_power"]["fn"](V_LL=400, I=50, pf=0)
+    with pytest.raises(EngineeringError):
+        engineering.TOOLS["pump_power"]["fn"](Q=0.05, H=20, rho=1000, eta=1.5)
+    with pytest.raises(EngineeringError):
+        engineering.TOOLS["beam_udl"]["fn"](w=-1, L=6, E=2e11, I=8.36e-5)
+    with pytest.raises(EngineeringError):
+        engineering.TOOLS["three_phase_power"]["fn"](V_LL=400, I=50, pf=0)
 
 
 def test_verify_passes_all_tools():
-  cases = dict(GOLD)
-  cases["pipe_headloss"] = (LAMINAR, {})
-  for name, (si, _) in cases.items():
-    out = engineering.TOOLS[name]["fn"](**si)
-    checks, ok = engverify.verify(name, si, out)
-    assert ok, [c for c in checks if not c["passed"]]
+    cases = dict(GOLD)
+    cases["pipe_headloss"] = (LAMINAR, {})
+    for name, (si, _) in cases.items():
+        out = engineering.TOOLS[name]["fn"](**si)
+        checks, ok = engverify.verify(name, si, out)
+        assert ok, [c for c in checks if not c["passed"]]
 
 
 @pytest.mark.parametrize("problem,output_key,scale", [
@@ -91,35 +91,35 @@ def test_verify_passes_all_tools():
     ("manning_channel", "Q", 1.2),
 ])
 def test_sabotage_detected(problem, output_key, scale):
-  si, _ = GOLD[problem]
-  out = engineering.TOOLS[problem]["fn"](**si)
-  out[output_key] *= scale
-  _, ok = engverify.verify(problem, si, out)
-  assert not ok, f"corrupted {problem}.{output_key} was not caught"
+    si, _ = GOLD[problem]
+    out = engineering.TOOLS[problem]["fn"](**si)
+    out[output_key] *= scale
+    _, ok = engverify.verify(problem, si, out)
+    assert not ok, f"corrupted {problem}.{output_key} was not caught"
 
 
 class _FakeSession:
-  """Minimal session for run_tool dispatch (no container access needed)."""
+    """Minimal session for run_tool dispatch (no container access needed)."""
 
-  workdir = "/app"
+    workdir = "/app"
 
-  def __init__(self):
-    self.written = {}
+    def __init__(self):
+        self.written = {}
 
-  async def exec(self, command, timeout_sec=120):
-    return {"exit_code": 0, "output": "", "truncated": False,
-            "timed_out": False}
+    async def exec(self, command, timeout_sec=120):
+        return {"exit_code": 0, "output": "", "truncated": False,
+                "timed_out": False}
 
-  async def read_file(self, path):
-    return b""
+    async def read_file(self, path):
+        return b""
 
-  async def write_file(self, path, content, append=False):
-    self.written[path] = content
-    return len(content)
+    async def write_file(self, path, content, append=False):
+        self.written[path] = content
+        return len(content)
 
 
 def _fn(name, **args):
-  return {"name": name, "arguments": json.dumps(args)}
+    return {"name": name, "arguments": json.dumps(args)}
 
 
 BEAM_ARGS = {
@@ -133,89 +133,89 @@ BEAM_ARGS = {
 
 
 async def test_solve_engineering_verified_with_display():
-  session, state = _FakeSession(), {"files": set(), "solves": []}
-  result = await agent.run_tool(session, _fn("solve_engineering", **BEAM_ARGS), state=state)
-  payload = json.loads(result)
-  assert payload["status"] == "verified"
-  assert math.isclose(payload["answer_si"]["M_max"], 45000.0)
-  assert math.isclose(payload["answer_display"]["M_max"]["value"], 45.0)
-  assert math.isclose(payload["answer_display"]["delta_max"]["value"],
-                      10.0927, rel_tol=1e-3)
-  assert state["solves"][0]["problem"] == "beam_udl"
-  assert state["solves"][0]["status"] == "verified"
+    session, state = _FakeSession(), {"files": set(), "solves": []}
+    result = await agent.run_tool(session, _fn("solve_engineering", **BEAM_ARGS), state=state)
+    payload = json.loads(result)
+    assert payload["status"] == "verified"
+    assert math.isclose(payload["answer_si"]["M_max"], 45000.0)
+    assert math.isclose(payload["answer_display"]["M_max"]["value"], 45.0)
+    assert math.isclose(payload["answer_display"]["delta_max"]["value"],
+                        10.0927, rel_tol=1e-3)
+    assert state["solves"][0]["problem"] == "beam_udl"
+    assert state["solves"][0]["status"] == "verified"
 
 
 async def test_solve_engineering_unit_repair():
-  args = json.loads(json.dumps(BEAM_ARGS))
-  args["params"]["E"] = {"value": 200000, "unit": "N/mm²"}
-  result = await agent.run_tool(_FakeSession(), _fn("solve_engineering", **args))
-  assert json.loads(result)["status"] == "verified"
+    args = json.loads(json.dumps(BEAM_ARGS))
+    args["params"]["E"] = {"value": 200000, "unit": "N/mm²"}
+    result = await agent.run_tool(_FakeSession(), _fn("solve_engineering", **args))
+    assert json.loads(result)["status"] == "verified"
 
 
 async def test_solve_engineering_dimension_error():
-  args = json.loads(json.dumps(BEAM_ARGS))
-  args["params"]["w"] = {"value": 10, "unit": "kN"}
-  result = await agent.run_tool(_FakeSession(), _fn("solve_engineering", **args))
-  assert result.startswith("error:")
-  assert "dimension" in result
+    args = json.loads(json.dumps(BEAM_ARGS))
+    args["params"]["w"] = {"value": 10, "unit": "kN"}
+    result = await agent.run_tool(_FakeSession(), _fn("solve_engineering", **args))
+    assert result.startswith("error:")
+    assert "dimension" in result
 
 
 async def test_solve_engineering_missing_param():
-  args = {"problem": "pump_power", "params": {"Q": 0.05}}
-  result = await agent.run_tool(_FakeSession(), _fn("solve_engineering", **args))
-  assert result.startswith("error:")
-  assert "missing parameter" in result
+    args = {"problem": "pump_power", "params": {"Q": 0.05}}
+    result = await agent.run_tool(_FakeSession(), _fn("solve_engineering", **args))
+    assert result.startswith("error:")
+    assert "missing parameter" in result
 
 
 async def test_solve_engineering_invalid_eta():
-  args = {"problem": "pump_power",
-          "params": {"Q": 0.05, "H": 20, "rho": 1000, "eta": 1.5}}
-  result = await agent.run_tool(_FakeSession(), _fn("solve_engineering", **args))
-  assert result.startswith("error:")
+    args = {"problem": "pump_power",
+            "params": {"Q": 0.05, "H": 20, "rho": 1000, "eta": 1.5}}
+    result = await agent.run_tool(_FakeSession(), _fn("solve_engineering", **args))
+    assert result.startswith("error:")
 
 
 async def test_solve_engineering_unknown_problem():
-  result = await agent.run_tool(
-      _FakeSession(), _fn("solve_engineering", problem="warp_drive", params={})
-  )
-  assert result.startswith("error:")
-  assert "unknown problem" in result
+    result = await agent.run_tool(
+        _FakeSession(), _fn("solve_engineering", problem="warp_drive", params={})
+    )
+    assert result.startswith("error:")
+    assert "unknown problem" in result
 
 
 async def test_check_units_and_mismatch():
-  result = await agent.run_tool(
-      _FakeSession(),
-      _fn("check_units", **{"value": 200000, "from_unit": "N/mm^2",
-                               "to_unit": "GPa"}),
-  )
-  assert math.isclose(json.loads(result)["value"], 200.0)
-  result = await agent.run_tool(
-      _FakeSession(),
-      _fn("check_units", **{"value": 5, "from_unit": "kN", "to_unit": "kW"}),
-  )
-  assert result.startswith("error: dimension mismatch")
+    result = await agent.run_tool(
+        _FakeSession(),
+        _fn("check_units", **{"value": 200000, "from_unit": "N/mm^2",
+                                 "to_unit": "GPa"}),
+    )
+    assert math.isclose(json.loads(result)["value"], 200.0)
+    result = await agent.run_tool(
+        _FakeSession(),
+        _fn("check_units", **{"value": 5, "from_unit": "kN", "to_unit": "kW"}),
+    )
+    assert result.startswith("error: dimension mismatch")
 
 
 async def test_list_engineering_tools():
-  result = await agent.run_tool(
-      _FakeSession(), _fn("list_engineering_tools")
-  )
-  catalog = json.loads(result)
-  assert set(catalog) == set(engineering.TOOLS)
-  assert catalog["beam_udl"]["discipline"] == "structural"
+    result = await agent.run_tool(
+        _FakeSession(), _fn("list_engineering_tools")
+    )
+    catalog = json.loads(result)
+    assert set(catalog) == set(engineering.TOOLS)
+    assert catalog["beam_udl"]["discipline"] == "structural"
 
 
 async def test_footer_lists_files_and_verifications():
-  state = {"files": set(), "solves": []}
-  session = _FakeSession()
-  await agent.run_tool(session, _fn("write_file", path="/app/r.md",
-                                    content="x"), state=state)
-  await agent.run_tool(session, _fn("solve_engineering", **BEAM_ARGS), state=state)
-  bad = {"problem": "pump_power",
-         "params": {"Q": 0.05, "H": 20, "rho": 1000, "eta": 1.5}}
-  await agent.run_tool(session, _fn("solve_engineering", **bad), state=state)
-  footer = agent._evidence_footer(state)
-  assert "/app/r.md" in footer
-  assert "beam_udl" in footer and "independent checks passed" in footer
-  assert "do not trust" in footer
-  assert agent._evidence_footer(None) == ""
+    state = {"files": set(), "solves": []}
+    session = _FakeSession()
+    await agent.run_tool(session, _fn("write_file", path="/app/r.md",
+                                      content="x"), state=state)
+    await agent.run_tool(session, _fn("solve_engineering", **BEAM_ARGS), state=state)
+    bad = {"problem": "pump_power",
+           "params": {"Q": 0.05, "H": 20, "rho": 1000, "eta": 1.5}}
+    await agent.run_tool(session, _fn("solve_engineering", **bad), state=state)
+    footer = agent._evidence_footer(state)
+    assert "/app/r.md" in footer
+    assert "beam_udl" in footer and "independent checks passed" in footer
+    assert "do not trust" in footer
+    assert agent._evidence_footer(None) == ""

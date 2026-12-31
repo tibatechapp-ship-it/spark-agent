@@ -16,7 +16,7 @@ import math
 
 
 class EngineeringError(ValueError):
-  """Raised for physically invalid inputs (non-positive, out of range)."""
+    """Raised for physically invalid inputs (non-positive, out of range)."""
 
 
 G = 9.81  # standard gravity, m/s^2
@@ -40,7 +40,7 @@ RES_PER_LEN = (1, 1, -3, -2)
 
 
 def _pos(**kw):
-  """Validates that every named argument is positive and finite.
+    """Validates that every named argument is positive and finite.
 
   Args:
     **kw: Parameter names mapped to values.
@@ -48,114 +48,114 @@ def _pos(**kw):
   Raises:
     EngineeringError: Naming the first offending parameter.
   """
-  for k, v in kw.items():
-    if not (v > 0) or math.isnan(v) or math.isinf(v):
-      raise EngineeringError(
-          "parameter %s must be positive finite, got %r" % (k, v)
-      )
+    for k, v in kw.items():
+        if not (v > 0) or math.isnan(v) or math.isinf(v):
+            raise EngineeringError(
+                "parameter %s must be positive finite, got %r" % (k, v)
+            )
 
 
 def beam_udl(w, L, E, I):
-  """Simply supported beam under a uniformly distributed load."""
-  _pos(w=w, L=L, E=E, I=I)
-  R = w * L / 2.0
-  return {
-      "R_A": R,
-      "R_B": R,
-      "M_max": w * L ** 2 / 8.0,
-      "delta_max": 5.0 * w * L ** 4 / (384.0 * E * I),
-  }
+    """Simply supported beam under a uniformly distributed load."""
+    _pos(w=w, L=L, E=E, I=I)
+    R = w * L / 2.0
+    return {
+        "R_A": R,
+        "R_B": R,
+        "M_max": w * L ** 2 / 8.0,
+        "delta_max": 5.0 * w * L ** 4 / (384.0 * E * I),
+    }
 
 
 def column_buckling(E, I, L, K):
-  """Euler critical load of an elastic column with effective length K·L."""
-  _pos(E=E, I=I, L=L, K=K)
-  Le = K * L
-  return {"P_cr": math.pi ** 2 * E * I / Le ** 2, "L_eff": Le}
+    """Euler critical load of an elastic column with effective length K·L."""
+    _pos(E=E, I=I, L=L, K=K)
+    Le = K * L
+    return {"P_cr": math.pi ** 2 * E * I / Le ** 2, "L_eff": Le}
 
 
 def manning_channel(b, y, n, S):
-  """Uniform flow in a rectangular channel by Manning's equation."""
-  _pos(b=b, y=y, n=n, S=S)
-  A = b * y
-  P = b + 2.0 * y
-  Rh = A / P
-  Q = A * Rh ** (2.0 / 3.0) * math.sqrt(S) / n
-  v = Q / A
-  return {"Q": Q, "v": v, "R_h": Rh, "Fr": v / math.sqrt(G * y)}
+    """Uniform flow in a rectangular channel by Manning's equation."""
+    _pos(b=b, y=y, n=n, S=S)
+    A = b * y
+    P = b + 2.0 * y
+    Rh = A / P
+    Q = A * Rh ** (2.0 / 3.0) * math.sqrt(S) / n
+    v = Q / A
+    return {"Q": Q, "v": v, "R_h": Rh, "Fr": v / math.sqrt(G * y)}
 
 
 def concrete_takeoff(L, W, t, waste):
-  """Concrete quantities for a slab: volumes and a 1:2:4 nominal mix."""
-  _pos(L=L, W=W, t=t)
-  if not (0.0 <= waste < 1.0):
-    raise EngineeringError("waste fraction must be in [0,1)")
-  Vwet = L * W * t * (1.0 + waste)
-  Vdry = 1.54 * Vwet
-  cv = Vdry / 7.0
-  ckg = cv * 1440.0
-  return {
-      "V_wet": Vwet,
-      "V_dry": Vdry,
-      "cement_m3": cv,
-      "sand_m3": 2.0 * Vdry / 7.0,
-      "aggregate_m3": 4.0 * Vdry / 7.0,
-      "cement_kg": ckg,
-      "cement_bags_50kg": float(math.ceil(ckg / 50.0)),
-  }
+    """Concrete quantities for a slab: volumes and a 1:2:4 nominal mix."""
+    _pos(L=L, W=W, t=t)
+    if not (0.0 <= waste < 1.0):
+        raise EngineeringError("waste fraction must be in [0,1)")
+    Vwet = L * W * t * (1.0 + waste)
+    Vdry = 1.54 * Vwet
+    cv = Vdry / 7.0
+    ckg = cv * 1440.0
+    return {
+        "V_wet": Vwet,
+        "V_dry": Vdry,
+        "cement_m3": cv,
+        "sand_m3": 2.0 * Vdry / 7.0,
+        "aggregate_m3": 4.0 * Vdry / 7.0,
+        "cement_kg": ckg,
+        "cement_bags_50kg": float(math.ceil(ckg / 50.0)),
+    }
 
 
 def three_phase_power(V_LL, I, pf):
-  """Balanced three-phase apparent/active/reactive power."""
-  _pos(V_LL=V_LL, I=I)
-  if not (0.0 < pf <= 1.0):
-    raise EngineeringError("pf must be in (0,1]")
-  S = math.sqrt(3.0) * V_LL * I
-  return {"P": S * pf, "Q": S * math.sin(math.acos(pf)), "S": S}
+    """Balanced three-phase apparent/active/reactive power."""
+    _pos(V_LL=V_LL, I=I)
+    if not (0.0 < pf <= 1.0):
+        raise EngineeringError("pf must be in (0,1]")
+    S = math.sqrt(3.0) * V_LL * I
+    return {"P": S * pf, "Q": S * math.sin(math.acos(pf)), "S": S}
 
 
 def voltage_drop(V_LL, I, pf, L, R_p, X_p):
-  """Three-phase voltage drop over a feeder with per-length impedances."""
-  _pos(V_LL=V_LL, I=I, L=L)
-  if not (0.0 < pf <= 1.0):
-    raise EngineeringError("pf must be in (0,1]")
-  if R_p < 0 or X_p < 0:
-    raise EngineeringError("R_p/X_p must be >= 0")
-  Zr, Zi = R_p * L, X_p * L
-  dV = math.sqrt(3.0) * I * (Zr * pf + Zi * math.sqrt(1.0 - pf * pf))
-  return {"dV": dV, "drop_frac": dV / V_LL}
+    """Three-phase voltage drop over a feeder with per-length impedances."""
+    _pos(V_LL=V_LL, I=I, L=L)
+    if not (0.0 < pf <= 1.0):
+        raise EngineeringError("pf must be in (0,1]")
+    if R_p < 0 or X_p < 0:
+        raise EngineeringError("R_p/X_p must be >= 0")
+    Zr, Zi = R_p * L, X_p * L
+    dV = math.sqrt(3.0) * I * (Zr * pf + Zi * math.sqrt(1.0 - pf * pf))
+    return {"dV": dV, "drop_frac": dV / V_LL}
 
 
 def pump_power(Q, H, rho, eta):
-  """Hydraulic and shaft power of a pump moving an incompressible fluid."""
-  _pos(Q=Q, H=H, rho=rho)
-  if not (0.0 < eta <= 1.0):
-    raise EngineeringError("eta must be in (0,1]")
-  Ph = rho * G * Q * H
-  return {"P_hydraulic": Ph, "P_shaft": Ph / eta}
+    """Hydraulic and shaft power of a pump moving an incompressible fluid."""
+    _pos(Q=Q, H=H, rho=rho)
+    if not (0.0 < eta <= 1.0):
+        raise EngineeringError("eta must be in (0,1]")
+    Ph = rho * G * Q * H
+    return {"P_hydraulic": Ph, "P_shaft": Ph / eta}
 
 
 def pipe_headloss(D, L, Q, rho, mu, eps):
-  """Darcy friction head loss in a full circular pipe."""
-  _pos(D=D, L=L, Q=Q, rho=rho, mu=mu)
-  if eps < 0:
-    raise EngineeringError("eps must be >= 0")
-  A = math.pi * D * D / 4.0
-  v = Q / A
-  Re = rho * v * D / mu
-  if Re < 2300.0:
-    f = 64.0 / Re
-    regime = "laminar"
-  else:
-    f = 0.25 / (math.log10(eps / (3.7 * D) + 5.74 / Re ** 0.9)) ** 2
-    regime = "turbulent"
-  return {
-      "v": v,
-      "Re": Re,
-      "f": f,
-      "h_f": f * (L / D) * v * v / (2.0 * G),
-      "regime": regime,
-  }
+    """Darcy friction head loss in a full circular pipe."""
+    _pos(D=D, L=L, Q=Q, rho=rho, mu=mu)
+    if eps < 0:
+        raise EngineeringError("eps must be >= 0")
+    A = math.pi * D * D / 4.0
+    v = Q / A
+    Re = rho * v * D / mu
+    if Re < 2300.0:
+        f = 64.0 / Re
+        regime = "laminar"
+    else:
+        f = 0.25 / (math.log10(eps / (3.7 * D) + 5.74 / Re ** 0.9)) ** 2
+        regime = "turbulent"
+    return {
+        "v": v,
+        "Re": Re,
+        "f": f,
+        "h_f": f * (L / D) * v * v / (2.0 * G),
+        "regime": regime,
+    }
 
 
 TOOLS = {

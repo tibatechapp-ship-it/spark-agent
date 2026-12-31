@@ -16,7 +16,7 @@ import re
 
 
 class UnitError(ValueError):
-  """Raised for an unknown unit or a malformed unit expression."""
+    """Raised for an unknown unit or a malformed unit expression."""
 
 
 ZERO = (0.0, 0.0, 0.0, 0.0)  # exponents of (L, M, T, A)
@@ -48,7 +48,7 @@ _TOK = re.compile(r"([A-Za-zΩ%]+|1)(?:\^(-?\d+(?:\.\d+)?))?")
 
 
 def _lookup(name):
-  """Returns the ``(factor, dimension)`` of a unit name, case-insensitively.
+    """Returns the ``(factor, dimension)`` of a unit name, case-insensitively.
 
   Args:
     name: Unit token (e.g. ``"kN"`` or ``"KN"``).
@@ -59,15 +59,15 @@ def _lookup(name):
   Raises:
     UnitError: If the name is unknown.
   """
-  if name in BASE:
-    return BASE[name]
-  if name.casefold() in _CI:
-    return _CI[name.casefold()]
-  raise UnitError("unknown unit: " + name)
+    if name in BASE:
+        return BASE[name]
+    if name.casefold() in _CI:
+        return _CI[name.casefold()]
+    raise UnitError("unknown unit: " + name)
 
 
 def parse_unit(unit):
-  """Factors a unit expression into a multiplier to SI and its dimension.
+    """Factors a unit expression into a multiplier to SI and its dimension.
 
   Accepts products with ``*``, one division ``/``, and exponents with
   ``^`` (e.g. ``"kg/m^3"``, ``"N/mm^2"``, ``"ohm/km"``).
@@ -81,31 +81,31 @@ def parse_unit(unit):
   Raises:
     UnitError: On an unknown unit or malformed expression.
   """
-  u = unit.strip()
-  if u in BASE:
-    return BASE[u]
-  parts = u.split("/")
-  if len(parts) > 2:
-    raise UnitError("bad unit expression: " + unit)
-  factor, dim = 1.0, [0.0] * 4
-  sides = ((parts[0], 1.0), (parts[1] if len(parts) == 2 else "", -1.0))
-  for side, sign in sides:
-    if side == "":
-      continue
-    for tok in side.split("*"):
-      m = _TOK.fullmatch(tok.strip())
-      if not m:
-        raise UnitError("bad unit token: " + tok)
-      name, exp = m.group(1), float(m.group(2) or 1.0)
-      f, d = _lookup(name)
-      factor *= f ** (sign * exp)
-      for i in range(4):
-        dim[i] += sign * exp * d[i]
-  return factor, tuple(dim)
+    u = unit.strip()
+    if u in BASE:
+        return BASE[u]
+    parts = u.split("/")
+    if len(parts) > 2:
+        raise UnitError("bad unit expression: " + unit)
+    factor, dim = 1.0, [0.0] * 4
+    sides = ((parts[0], 1.0), (parts[1] if len(parts) == 2 else "", -1.0))
+    for side, sign in sides:
+        if side == "":
+            continue
+        for tok in side.split("*"):
+            m = _TOK.fullmatch(tok.strip())
+            if not m:
+                raise UnitError("bad unit token: " + tok)
+            name, exp = m.group(1), float(m.group(2) or 1.0)
+            f, d = _lookup(name)
+            factor *= f ** (sign * exp)
+            for i in range(4):
+                dim[i] += sign * exp * d[i]
+    return factor, tuple(dim)
 
 
 def to_si(value, unit):
-  """Converts `value` in `unit` to SI.
+    """Converts `value` in `unit` to SI.
 
   Args:
     value: Numeric value.
@@ -114,12 +114,12 @@ def to_si(value, unit):
   Returns:
     A ``(value_si, dimension)`` tuple.
   """
-  f, d = parse_unit(unit)
-  return float(value) * f, d
+    f, d = parse_unit(unit)
+    return float(value) * f, d
 
 
 def from_si(value, unit):
-  """Converts an SI `value` into `unit`.
+    """Converts an SI `value` into `unit`.
 
   Args:
     value: Numeric value in SI.
@@ -128,12 +128,12 @@ def from_si(value, unit):
   Returns:
     A ``(value_in_unit, dimension)`` tuple.
   """
-  f, d = parse_unit(unit)
-  return float(value) / f, d
+    f, d = parse_unit(unit)
+    return float(value) / f, d
 
 
 def dim_ok(got, expected):
-  """Whether two dimension tuples agree.
+    """Whether two dimension tuples agree.
 
   Args:
     got: Dimension tuple to check.
@@ -142,11 +142,11 @@ def dim_ok(got, expected):
   Returns:
     True when the tuples match within floating-point tolerance.
   """
-  return all(abs(a - b) < 1e-9 for a, b in zip(got, expected))
+    return all(abs(a - b) < 1e-9 for a, b in zip(got, expected))
 
 
 def clean_unit(u):
-  """Repairs common unit spellings before parsing.
+    """Repairs common unit spellings before parsing.
 
   Normalizes unicode superscripts (``"²"`` to ``"^2"``), ``"**"`` to
   ``"^"``, and the dot separator ``"·"`` to ``"*"``, and strips spaces;
@@ -158,5 +158,5 @@ def clean_unit(u):
   Returns:
     The cleaned unit string.
   """
-  return (u.replace("²", "^2").replace("³", "^3").replace("⁴", "^4")
-           .replace("**", "^").replace("·", "*").replace(" ", ""))
+    return (u.replace("²", "^2").replace("³", "^3").replace("⁴", "^4")
+             .replace("**", "^").replace("·", "*").replace(" ", ""))

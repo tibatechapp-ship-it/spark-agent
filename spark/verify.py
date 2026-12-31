@@ -57,7 +57,7 @@ _PATH_RE = re.compile(
 
 
 def extract_paths(plan_text, workdir=""):
-  """Pulls candidate deliverable paths out of a plan or instruction text.
+    """Pulls candidate deliverable paths out of a plan or instruction text.
 
   Absolute paths are kept absolute; relative paths are resolved against
   `workdir` when non-empty. URL-like matches (``//host/...``) are skipped.
@@ -71,33 +71,33 @@ def extract_paths(plan_text, workdir=""):
     deliverables (they carry a known document extension), in order of
     first appearance.
   """
-  seen, out = set(), []
-  text = plan_text if isinstance(plan_text, str) else ""
-  for match in _PATH_RE.findall(text):
-    match = match.rstrip(".")
-    if not match or "//" in match:  # empty or a URL host, not a path
-      continue
-    if match.startswith("/"):
-      path = "/" + match.lstrip("/")
-    else:
-      path = match.lstrip("./")
-      if not path:
-        continue
-    if path.startswith("/"):
-      full = path
-    elif workdir:
-      base = workdir.rstrip("/")
-      full = f"{base}/{path}" if base else f"/{path}"
-    else:
-      full = path
-    if full not in seen:
-      seen.add(full)
-      out.append(full)
-  return out
+    seen, out = set(), []
+    text = plan_text if isinstance(plan_text, str) else ""
+    for match in _PATH_RE.findall(text):
+        match = match.rstrip(".")
+        if not match or "//" in match:  # empty or a URL host, not a path
+            continue
+        if match.startswith("/"):
+            path = "/" + match.lstrip("/")
+        else:
+            path = match.lstrip("./")
+            if not path:
+                continue
+        if path.startswith("/"):
+            full = path
+        elif workdir:
+            base = workdir.rstrip("/")
+            full = f"{base}/{path}" if base else f"/{path}"
+        else:
+            full = path
+        if full not in seen:
+            seen.add(full)
+            out.append(full)
+    return out
 
 
 def _shq(path):
-  """Single-quotes `path` for bash, escaping embedded quotes.
+    """Single-quotes `path` for bash, escaping embedded quotes.
 
   Args:
     path: The path to quote.
@@ -105,11 +105,11 @@ def _shq(path):
   Returns:
     A shell-safe single-quoted string.
   """
-  return "'" + str(path).replace("'", "'\\''") + "'"
+    return "'" + str(path).replace("'", "'\\''") + "'"
 
 
 async def _stat(session, paths):
-  """Lists every deliverable's status with one bash pass in the container.
+    """Lists every deliverable's status with one bash pass in the container.
 
   Args:
     session: Active ``taskbridge.Session``.
@@ -124,30 +124,30 @@ async def _stat(session, paths):
     taskbridge.Cancelled: If the session is cancelled mid-listing.
     Exception: Whatever ``session.exec`` raises for a failed listing.
   """
-  status = {p: ("unknown", 0) for p in paths}
-  if not paths:
+    status = {p: ("unknown", 0) for p in paths}
+    if not paths:
+        return status
+    quoted = " ".join(_shq(p) for p in paths)
+    result = await session.exec(
+        f"for f in {quoted}; do if [ -f \"$f\" ]; then"
+        " if [ -s \"$f\" ]; then echo \"size $f $(wc -c < \"$f\")\";"
+        " else echo \"empty: $f\"; fi;"
+        " else echo \"missing: $f\"; fi; done"
+    )
+    for line in result.get("output", "").splitlines():
+        line = line.strip()
+        parts = line.split(" ")
+        if len(parts) == 3 and parts[0] == "size" and parts[2].isdigit():
+            status[parts[1]] = ("ok", int(parts[2]))
+        elif line.startswith("empty: "):
+            status[line[len("empty: "):]] = ("empty", 0)
+        elif line.startswith("missing: "):
+            status[line[len("missing: "):]] = ("missing", 0)
     return status
-  quoted = " ".join(_shq(p) for p in paths)
-  result = await session.exec(
-      f"for f in {quoted}; do if [ -f \"$f\" ]; then"
-      " if [ -s \"$f\" ]; then echo \"size $f $(wc -c < \"$f\")\";"
-      " else echo \"empty: $f\"; fi;"
-      " else echo \"missing: $f\"; fi; done"
-  )
-  for line in result.get("output", "").splitlines():
-    line = line.strip()
-    parts = line.split(" ")
-    if len(parts) == 3 and parts[0] == "size" and parts[2].isdigit():
-      status[parts[1]] = ("ok", int(parts[2]))
-    elif line.startswith("empty: "):
-      status[line[len("empty: "):]] = ("empty", 0)
-    elif line.startswith("missing: "):
-      status[line[len("missing: "):]] = ("missing", 0)
-  return status
 
 
 def _problems(status, paths):
-  """Turns a container listing into problem strings.
+    """Turns a container listing into problem strings.
 
   Args:
     status: Per-path ``(state, size)`` pairs from :func:`_stat`.
@@ -157,22 +157,22 @@ def _problems(status, paths):
     A list of problem strings; a path with no usable evidence from the
     listing is reported as ``unchecked:`` rather than passed silently.
   """
-  out = []
-  for path in paths:
-    state, size = status.get(path, ("unknown", 0))
-    if state == "missing":
-      out.append(f"missing: {path}")
-    elif state == "empty":
-      out.append(f"empty: {path}")
-    elif state == "ok" and size >= MAX_DELIVERABLE_BYTES:
-      out.append(f"oversize: {path} ({size} bytes)")
-    elif state == "unknown":
-      out.append(f"unchecked: {path} (no evidence from the file listing)")
-  return out
+    out = []
+    for path in paths:
+        state, size = status.get(path, ("unknown", 0))
+        if state == "missing":
+            out.append(f"missing: {path}")
+        elif state == "empty":
+            out.append(f"empty: {path}")
+        elif state == "ok" and size >= MAX_DELIVERABLE_BYTES:
+            out.append(f"oversize: {path} ({size} bytes)")
+        elif state == "unknown":
+            out.append(f"unchecked: {path} (no evidence from the file listing)")
+    return out
 
 
 async def preflight(session, required_paths):
-  """Checks that every required deliverable path exists and is non-empty.
+    """Checks that every required deliverable path exists and is non-empty.
 
   Also applies a size sanity bound (:data:`MAX_DELIVERABLE_BYTES`). Never
   raises: a failed listing comes back as a single problem string.
@@ -186,20 +186,20 @@ async def preflight(session, required_paths):
     ``oversize: ...``, ``unchecked: ...``); empty when every path was
     positively confirmed present and non-empty.
   """
-  if not required_paths:
-    return []
-  paths = list(dict.fromkeys(required_paths))
-  try:
-    status = await _stat(session, paths)
-  except taskbridge.Cancelled:
-    raise
-  except Exception as exc:  # pylint: disable=broad-exception-caught
-    return [f"preflight error: {type(exc).__name__}: {exc}"]
-  return _problems(status, paths)
+    if not required_paths:
+        return []
+    paths = list(dict.fromkeys(required_paths))
+    try:
+        status = await _stat(session, paths)
+    except taskbridge.Cancelled:
+        raise
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        return [f"preflight error: {type(exc).__name__}: {exc}"]
+    return _problems(status, paths)
 
 
 async def _check_format(session, path):
-  """Validates one deliverable's format by magic bytes or stdlib parsing.
+    """Validates one deliverable's format by magic bytes or stdlib parsing.
 
   Reads the file back through ``session.read_file``. A file the protocol
   cannot return (over its 10 MB read cap, or unreadable) is skipped:
@@ -216,60 +216,60 @@ async def _check_format(session, path):
   Raises:
     taskbridge.Cancelled: If the session is cancelled mid-read.
   """
-  ext = os.path.splitext(path)[1].lower()
-  if ext not in ZIP_FORMATS and ext not in PDF_FORMATS and ext not in TEXT_FORMATS:
-    return []  # unknown format: presence and size checks only
-  try:
-    data = await session.read_file(path)
-  except taskbridge.Cancelled:
-    raise
-  except Exception:  # pylint: disable=broad-exception-caught
-    return []
-  problems = []
-  if ext in ZIP_FORMATS:
-    if not data.startswith(ZIP_MAGIC):
-      problems.append(f"format: {path} is not a zip-based {ext} file"
-                      " (wrong magic bytes)")
-    else:
-      try:
-        zipfile.ZipFile(io.BytesIO(data)).namelist()
-      except Exception as exc:  # pylint: disable=broad-exception-caught
-        problems.append(
-            f"format: {path} is not a valid zip archive"
-            f" ({type(exc).__name__})"
-        )
-  elif ext in PDF_FORMATS:
-    if not data.startswith(PDF_MAGIC):
-      problems.append(f"format: {path} is not a PDF (wrong magic bytes)")
-  else:  # a text deliverable
-    if data.startswith(ZIP_MAGIC) or data.startswith(PDF_MAGIC):
-      problems.append(f"format: {path} is a text deliverable but holds"
-                      " zip/pdf magic bytes")
-      return problems
+    ext = os.path.splitext(path)[1].lower()
+    if ext not in ZIP_FORMATS and ext not in PDF_FORMATS and ext not in TEXT_FORMATS:
+        return []  # unknown format: presence and size checks only
     try:
-      text = data.decode("utf-8")
-    except UnicodeDecodeError:
-      return [f"format: {path} is not valid UTF-8 text"]
-    if "\x00" in text:
-      return [
-          f"format: {path} holds NUL bytes; it is not the text file the"
-          " task asked for"
-      ]
-    if ext == ".json":
-      try:
-        json.loads(text)
-      except ValueError as exc:
-        problems.append(f"format: {path} is not valid JSON ({exc})")
-    elif ext == ".csv":
-      try:
-        list(csv.reader(io.StringIO(text)))
-      except Exception as exc:  # pylint: disable=broad-exception-caught
-        problems.append(f"format: {path} is not valid CSV ({exc})")
-  return problems
+        data = await session.read_file(path)
+    except taskbridge.Cancelled:
+        raise
+    except Exception:  # pylint: disable=broad-exception-caught
+        return []
+    problems = []
+    if ext in ZIP_FORMATS:
+        if not data.startswith(ZIP_MAGIC):
+            problems.append(f"format: {path} is not a zip-based {ext} file"
+                            " (wrong magic bytes)")
+        else:
+            try:
+                zipfile.ZipFile(io.BytesIO(data)).namelist()
+            except Exception as exc:  # pylint: disable=broad-exception-caught
+                problems.append(
+                    f"format: {path} is not a valid zip archive"
+                    f" ({type(exc).__name__})"
+                )
+    elif ext in PDF_FORMATS:
+        if not data.startswith(PDF_MAGIC):
+            problems.append(f"format: {path} is not a PDF (wrong magic bytes)")
+    else:  # a text deliverable
+        if data.startswith(ZIP_MAGIC) or data.startswith(PDF_MAGIC):
+            problems.append(f"format: {path} is a text deliverable but holds"
+                            " zip/pdf magic bytes")
+            return problems
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            return [f"format: {path} is not valid UTF-8 text"]
+        if "\x00" in text:
+            return [
+                f"format: {path} holds NUL bytes; it is not the text file the"
+                " task asked for"
+            ]
+        if ext == ".json":
+            try:
+                json.loads(text)
+            except ValueError as exc:
+                problems.append(f"format: {path} is not valid JSON ({exc})")
+        elif ext == ".csv":
+            try:
+                list(csv.reader(io.StringIO(text)))
+            except Exception as exc:  # pylint: disable=broad-exception-caught
+                problems.append(f"format: {path} is not valid CSV ({exc})")
+    return problems
 
 
 async def verify_deliverables(session, plan, summary):
-  """Runs every programmatic check on the deliverables.
+    """Runs every programmatic check on the deliverables.
 
   Extracts the paths the plan and summary promised, checks each for
   presence, non-emptiness, and size sanity, counts how many promised
@@ -288,36 +288,36 @@ async def verify_deliverables(session, plan, summary):
     positively verified. Never raises: check failures are reported, not
     thrown (a cancellation still propagates).
   """
-  try:
-    text = "\n".join(part for part in (plan, summary) if isinstance(part, str))
-    paths = extract_paths(text, getattr(session, "workdir", "") or "")
-    if not paths:
-      return ["note: no deliverable path recognized in the plan or summary;"
-              " check the task's requested files exist"]
     try:
-      status = await _stat(session, paths)
+        text = "\n".join(part for part in (plan, summary) if isinstance(part, str))
+        paths = extract_paths(text, getattr(session, "workdir", "") or "")
+        if not paths:
+            return ["note: no deliverable path recognized in the plan or summary;"
+                    " check the task's requested files exist"]
+        try:
+            status = await _stat(session, paths)
+        except taskbridge.Cancelled:
+            raise
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            return [
+                f"verify error: could not list the deliverables"
+                f" ({type(exc).__name__}: {exc})"
+            ]
+        problems = _problems(status, paths)
+        # Only paths the listing positively placed on disk count as existing;
+        # "unknown" is no evidence, never a pass (trust evidence, not silence).
+        found = sum(
+            1 for p in paths if status.get(p, ("unknown",))[0] in ("ok", "empty")
+        )
+        if found != len(paths):
+            problems.append(
+                f"count: {found} of {len(paths)} promised deliverables exist"
+            )
+        for path in paths:
+            if status.get(path, ("unknown",))[0] == "ok":
+                problems += await _check_format(session, path)
+        return problems
     except taskbridge.Cancelled:
-      raise
+        raise
     except Exception as exc:  # pylint: disable=broad-exception-caught
-      return [
-          f"verify error: could not list the deliverables"
-          f" ({type(exc).__name__}: {exc})"
-      ]
-    problems = _problems(status, paths)
-    # Only paths the listing positively placed on disk count as existing;
-    # "unknown" is no evidence, never a pass (trust evidence, not silence).
-    found = sum(
-        1 for p in paths if status.get(p, ("unknown",))[0] in ("ok", "empty")
-    )
-    if found != len(paths):
-      problems.append(
-          f"count: {found} of {len(paths)} promised deliverables exist"
-      )
-    for path in paths:
-      if status.get(path, ("unknown",))[0] == "ok":
-        problems += await _check_format(session, path)
-    return problems
-  except taskbridge.Cancelled:
-    raise
-  except Exception as exc:  # pylint: disable=broad-exception-caught
-    return [f"verify error: {type(exc).__name__}: {exc}"]
+        return [f"verify error: {type(exc).__name__}: {exc}"]
