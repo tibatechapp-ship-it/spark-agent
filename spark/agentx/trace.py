@@ -57,8 +57,9 @@ def record(
     if extra:
         rec.update(extra)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a", encoding="utf-8") as stream:
-        stream.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    encoded = (json.dumps(rec, ensure_ascii=False) + "\n").encode("utf-8")
+    with open(path, "ab") as stream:
+        stream.write(encoded)
     return rec
 
 

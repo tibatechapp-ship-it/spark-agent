@@ -1,10 +1,13 @@
 """Tests for the AgentX-transferred techniques (spark.agentx.*)."""
+
 from __future__ import annotations
 
 import json
 import os
 import unittest
 from pathlib import Path
+
+import pytest
 
 from spark.agentx import determinism, language, resilience, secure_channel, trace
 
@@ -200,3 +203,62 @@ class TestTrace(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_language_ignores_uppercase_engineering_acronyms():
+    assert language.detect_task_language(
+        "Check the LES mesh resolution and EST timestamp"
+    ) == "en"
+    assert language.detect_task_language(
+        "Vérifier les résultats dans le modèle"
+    ) == "fr"
+    assert language.detect_task_language(
+        "تحقق من LES mesh resolution"
+    ) == "mixed"
+
+
+def test_diff_paths_strictly_respects_limit_nested():
+    a = {f"k{i}": {f"n{j}": j for j in range(5)} for i in range(5)}
+    b = {f"k{i}": {f"n{j}": j + 1 for j in range(5)} for i in range(5)}
+    diffs = determinism.diff_paths(a, b, limit=4)
+    assert len(diffs) == 4
+
+
+def test_secure_channel_single_pass_mac_matches_canonical():
+    secret = b"k" * 32
+    ch = secure_channel.SecureChannel(secret, sender="worker")
+    inbox = secure_channel.SecureInbox(secret)
+    env = ch.sign({"nested": [1, {"z": "عربي", "a": True}], "x": 3.5})
+    res = inbox.receive(env)
+    assert res.ok and res.reason == secure_channel.OK and res.seq == 1
+
+
+@pytest.mark.asyncio
+async def test_pipeline_trace_unwritable_path_never_crashes(monkeypatch, tmp_path):
+    from spark import pipeline
+
+    # Point SPARK_TRACE_PATH to an existing directory so open(..., "ab") raises IsADirectoryError.
+    monkeypatch.setenv("SPARK_TRACE_PATH", str(tmp_path))
+    monkeypatch.setattr(pipeline.llm, "make_client", lambda: None)
+
+    class _DummySession:
+        workdir = "/app"
+        instruction = "Check beam capacity"
+        final_message = ""
+        task = {"id": "trace-safe-test"}
+        mcp_servers = []
+
+        def time_left(self):
+            return 600.0
+
+        async def log(self, _msg):
+            return None
+
+        async def usage(self, *_args):
+            return None
+
+        async def exec(self, _cmd, **_kwargs):
+            return {"exit_code": 0, "output": ""}
+
+    out = await pipeline.solve(_DummySession())
+    assert "interrupted" in out.lower() or "files" in out.lower()

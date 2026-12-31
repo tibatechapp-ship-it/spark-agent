@@ -40,8 +40,8 @@ def detect_task_language(text: str) -> str:
     has_english = english / letters > 0.15
     es_marks = len(_ES_MARK_RE.findall(t))
     fr_marks = len(_FR_MARK_RE.findall(t))
-    es_words = len(_ES_WORDS_RE.findall(t))
-    fr_words = len(_FR_WORDS_RE.findall(t))
+    es_words = sum(1 for m in _ES_WORDS_RE.findall(t) if not m.isupper())
+    fr_words = sum(1 for m in _FR_WORDS_RE.findall(t) if not m.isupper())
     es_score = es_marks * 2 + es_words
     fr_score = fr_marks * 2 + fr_words
     if es_score >= 2 and es_score > fr_score:

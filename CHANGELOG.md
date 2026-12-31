@@ -20,6 +20,31 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.6] — 2026-12-31
+
+### Fixed
+- **`spark/pipeline.py` (trace safety & accuracy):** moved opt-in
+  `agentx_trace.record()` into the `finally:` block wrapped in
+  `try/except` (never crashes `solve()` on an unwritable
+  `SPARK_TRACE_PATH`), and emitted one final record per solve with real
+  `stages`, `verify_pass`, `fix_rounds`, and `delivered_files` instead of
+  a hardcoded `orient`-only `verify_pass=False, fix_rounds=-1` stub.
+- **`spark/agentx/language.py`:** ignored ALL-CAPS tokens (e.g., `LES`,
+  `EST`) when scoring French/Spanish function words so English CFD/FDS
+  tasks are no longer misclassified as French.
+- **`spark/disciplines.py`:** wired `strip_diacritics()` into `detect()`
+  and `ranked()` for robust Arabic keyword matching.
+- **`spark/agentx/determinism.py` (`diff_paths`):** fixed recursive
+  `limit` accounting (`limit - len(out)`) and removed a dead early check.
+- **`spark/agentx/secure_channel.py` (`SecureInbox.receive`):** avoided
+  double-serializing large payloads during size + HMAC verification.
+- **`spark/agentx/trace.py`:** wrote encoded JSONL lines in a single
+  binary append call.
+
+### Changed
+- Added `agentx` to `spark/__init__.py` module docstring and synced
+  version/metadata docs to `v0.3.6`.
+
 ## [0.3.5] — 2026-12-31
 
 ### Fixed

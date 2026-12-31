@@ -13,6 +13,8 @@ safety-critical constraints to respect.
 
 import re
 
+from .agentx.language import strip_diacritics
+
 DISCIPLINES = ("civil", "structural", "electrical", "mechanical")
 
 # Weighted signal words: (discipline, ((term, weight), ...)). Terms holding
@@ -137,7 +139,7 @@ def detect(instruction, paths=()):
   Returns:
     One of :data:`DISCIPLINES`, or "general" when nothing matches.
   """
-    text = " ".join((instruction,) + tuple(paths)).lower()
+    text = strip_diacritics(" ".join((instruction,) + tuple(paths))).lower()
     flat = text.replace("-", " ")
     scores = {d: 0 for d in DISCIPLINES}
     for discipline, signals in _SIGNALS:
@@ -240,7 +242,7 @@ PLE_GATE_NOTE = (
 
 def ranked(instruction, paths=()):
     """Returns disciplines sorted by signal score descending."""
-    text = " ".join((instruction,) + tuple(paths)).lower()
+    text = strip_diacritics(" ".join((instruction,) + tuple(paths))).lower()
     flat = text.replace("-", " ")
     scores = {
         d: sum(weight for term, weight in signals if _matches(term, text, flat))

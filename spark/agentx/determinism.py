@@ -45,27 +45,29 @@ def payload_sha256(obj: Any) -> str:
 
 def diff_paths(a: Any, b: Any, prefix: str = "", limit: int = 8) -> list[str]:
     """First differing paths — quick diagnosis when the gate fails."""
+    if limit <= 0:
+        return []
     out: list[str] = []
-    if len(out) >= limit:
-        return out
     if isinstance(a, dict) and isinstance(b, dict):
         for key in sorted(set(a) | set(b)):
-            if len(out) >= limit:
+            remaining = limit - len(out)
+            if remaining <= 0:
                 break
             if key not in a or key not in b:
                 out.append(f"{prefix}.{key}: missing-side")
             else:
-                out.extend(diff_paths(a[key], b[key], f"{prefix}.{key}", limit))
+                out.extend(diff_paths(a[key], b[key], f"{prefix}.{key}", remaining))
     elif isinstance(a, list) and isinstance(b, list):
         if len(a) != len(b):
             out.append(f"{prefix}: length {len(a)} != {len(b)}")
         for index, (x, y) in enumerate(zip(a, b)):
-            if len(out) >= limit:
+            remaining = limit - len(out)
+            if remaining <= 0:
                 break
-            out.extend(diff_paths(x, y, f"{prefix}[{index}]", limit))
+            out.extend(diff_paths(x, y, f"{prefix}[{index}]", remaining))
     elif a != b:
         out.append(f"{prefix}: {str(a)[:60]!r} != {str(b)[:60]!r}")
-    return out
+    return out[:limit]
 
 
 def determinism_gate(
