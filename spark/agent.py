@@ -135,9 +135,11 @@ TOOLS = [
                 " verified/needs_review, answer_si, answer_display,"
                 " formulas, assumptions, and the verification checks. Use"
                 " numbers from a result only when its status is verified."
-                " Covers: beam UDL, column buckling, Manning channel,"
-                " concrete takeoff, three-phase power, voltage drop, pump"
-                " power, pipe head loss."
+                " Covers: beam UDL, cantilever UDL, point-load beam,"
+                " column buckling, hydrostatic wall, Manning channel,"
+                " concrete takeoff, three-phase power, voltage drop,"
+                " feeder losses, pump power, pipe head loss, orifice"
+                " flow."
             ),
             "parameters": {
                 "type": "object",

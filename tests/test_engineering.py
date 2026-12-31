@@ -48,6 +48,27 @@ GOLD = {
                       {"v": 2.546479089470325, "Re": 254647.90894703253,
                        "f": 0.018269236488115046,
                        "h_f": 6.0381183778759695}),
+    "cantilever_udl": ({"w": 5000.0, "L": 3.0, "E": 2e11, "I": 1e-4},
+                       {"R_fixed": 15000.0, "M_fixed": 22500.0,
+                        "delta_free": 0.00253125}),
+    "beam_point": ({"P": 10000.0, "L": 6.0, "E": 2e11, "I": 1e-4,
+                    "a": 2.0},
+                   {"R_A": 6666.666666666667, "R_B": 3333.3333333333335,
+                    "M_max": 13333.333333333334,
+                    "delta_load": 0.0017777777777777779}),
+    "hydrostatic_wall": ({"rho": 1000.0, "b": 4.0, "h": 2.5},
+                         {"F_total": 122625.0,
+                          "y_cp": 1.6666666666666667,
+                          "M_base": 102187.5}),
+    "orifice_flow": ({"Cd": 0.62, "D": 0.05, "H": 2.0},
+                     {"A": 0.001963495408493621,
+                      "v_ideal": 6.26418390534633,
+                      "Q": 0.007625811728386438,
+                      "v_jet": 3.8837940213147246}),
+    "feeder_losses": ({"I": 150.0, "L": 100.0, "R_p": 4e-4, "V_LL": 400.0,
+                       "pf": 0.9},
+                      {"P_loss": 2700.0, "P_delivered": 93530.74360871936,
+                       "loss_frac": 0.02886751345948129}),
 }
 LAMINAR = {"D": 0.05, "L": 30.0, "Q": 0.0005, "rho": 900.0, "mu": 0.05,
            "eps": 4.5e-5}
@@ -73,6 +94,11 @@ def test_invalid_inputs_raise():
         engineering.TOOLS["beam_udl"]["fn"](w=-1, L=6, E=2e11, I=8.36e-5)
     with pytest.raises(EngineeringError):
         engineering.TOOLS["three_phase_power"]["fn"](V_LL=400, I=50, pf=0)
+    with pytest.raises(EngineeringError):
+        engineering.TOOLS["beam_point"]["fn"](P=10, L=6, E=2e11, I=1e-4,
+                                              a=6)
+    with pytest.raises(EngineeringError):
+        engineering.TOOLS["orifice_flow"]["fn"](Cd=1.2, D=0.05, H=2)
 
 
 def test_verify_passes_all_tools():
@@ -89,6 +115,11 @@ def test_verify_passes_all_tools():
     ("pump_power", "P_shaft", 0.9),
     ("voltage_drop", "dV", 1.5),
     ("manning_channel", "Q", 1.2),
+    ("cantilever_udl", "delta_free", 1.1),
+    ("beam_point", "M_max", 1.15),
+    ("hydrostatic_wall", "F_total", 1.2),
+    ("orifice_flow", "Q", 0.85),
+    ("feeder_losses", "P_loss", 1.5),
 ])
 def test_sabotage_detected(problem, output_key, scale):
     si, _ = GOLD[problem]

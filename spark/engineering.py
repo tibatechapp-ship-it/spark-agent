@@ -8,7 +8,7 @@ these through the ``solve_engineering`` tool, and every result is checked
 by an independent method in :mod:`spark.engverify` before it is labeled
 ``verified``.
 
-Golden values for all eight tools (hand-checked) live in
+Golden values for all thirteen tools (hand-checked) live in
 ``tests/test_engineering.py``.
 """
 
@@ -37,6 +37,7 @@ AMP = (0, 0, 0, 1)
 RHO = (-3, 1, 0, 0)
 MU = (-1, 1, -1, 0)
 RES_PER_LEN = (1, 1, -3, -2)
+AREA = (2, 0, 0, 0)
 
 
 def _pos(**kw):
@@ -158,6 +159,71 @@ def pipe_headloss(D, L, Q, rho, mu, eps):
     }
 
 
+def cantilever_udl(w, L, E, I):
+    """Cantilever (fixed-free) beam under a uniformly distributed load."""
+    _pos(w=w, L=L, E=E, I=I)
+    return {
+        "R_fixed": w * L,
+        "M_fixed": w * L ** 2 / 2.0,
+        "delta_free": w * L ** 4 / (8.0 * E * I),
+    }
+
+
+def beam_point(P, L, E, I, a):
+    """Simply supported beam with a point load at distance ``a`` from A."""
+    _pos(P=P, L=L, E=E, I=I, a=a)
+    if a >= L:
+        raise EngineeringError(
+            "load position a must be inside the span (a < L)"
+        )
+    b = L - a
+    return {
+        "R_A": P * b / L,
+        "R_B": P * a / L,
+        "M_max": P * a * b / L,
+        "delta_load": P * a ** 2 * b ** 2 / (3.0 * L * E * I),
+    }
+
+
+def hydrostatic_wall(rho, b, h):
+    """Hydrostatic force and centre of pressure on a vertical wall."""
+    _pos(rho=rho, b=b, h=h)
+    return {
+        "F_total": rho * G * b * h ** 2 / 2.0,
+        "y_cp": 2.0 * h / 3.0,
+        "M_base": rho * G * b * h ** 3 / 6.0,
+    }
+
+
+def orifice_flow(Cd, D, H):
+    """Sharp-edged orifice discharge under a constant head."""
+    _pos(Cd=Cd, D=D, H=H)
+    if Cd > 1.0:
+        raise EngineeringError("discharge coefficient Cd must be <= 1")
+    A = math.pi * D ** 2 / 4.0
+    v_ideal = math.sqrt(2.0 * G * H)
+    return {
+        "A": A,
+        "v_ideal": v_ideal,
+        "Q": Cd * A * v_ideal,
+        "v_jet": Cd * v_ideal,
+    }
+
+
+def feeder_losses(I, L, R_p, V_LL, pf):
+    """Three-phase feeder resistive losses and their delivered share."""
+    _pos(I=I, L=L, R_p=R_p, V_LL=V_LL)
+    if not (0.0 < pf <= 1.0):
+        raise EngineeringError("pf must be in (0,1]")
+    loss = 3.0 * I * I * (R_p * L)
+    delivered = math.sqrt(3.0) * V_LL * I * pf
+    return {
+        "P_loss": loss,
+        "P_delivered": delivered,
+        "loss_frac": loss / delivered,
+    }
+
+
 TOOLS = {
     "beam_udl": {
         "discipline": "structural",
@@ -251,5 +317,74 @@ TOOLS = {
                      "Swamee-Jain (turbulent)", "h_f=f (L/D) v^2/(2g)"],
         "assumptions": ["circular full pipe", "Darcy friction factor",
                         "steady flow"],
+    },
+    "cantilever_udl": {
+        "discipline": "structural",
+        "fn": cantilever_udl,
+        "params": {"w": (0, 1, -2, 0), "L": LEN, "E": STRESS,
+                   "I": (4, 0, 0, 0)},
+        "example_units": {"w": "kN/m", "L": "m", "E": "GPa", "I": "m^4"},
+        "outputs": {"R_fixed": FORCE, "M_fixed": MOMENT,
+                    "delta_free": LEN},
+        "formulas": ["R=wL", "M_fixed=wL^2/2", "delta_free=wL^4/(8EI)"],
+        "assumptions": ["cantilever fixed at one end",
+                        "uniform load over the full span",
+                        "linear elastic, small deflection",
+                        "deflection reported at the free end"],
+    },
+    "beam_point": {
+        "discipline": "structural",
+        "fn": beam_point,
+        "params": {"P": FORCE, "L": LEN, "E": STRESS, "I": (4, 0, 0, 0),
+                   "a": LEN},
+        "example_units": {"P": "kN", "L": "m", "E": "GPa", "I": "m^4",
+                          "a": "m"},
+        "outputs": {"R_A": FORCE, "R_B": FORCE, "M_max": MOMENT,
+                    "delta_load": LEN},
+        "formulas": ["R_A=Pb/L", "R_B=Pa/L", "M_max=Pab/L",
+                     "delta_load=Pa^2b^2/(3LEI)"],
+        "assumptions": ["simply supported beam",
+                        "point load inside the span at distance a",
+                        "deflection reported under the load",
+                        "linear elastic, small deflection"],
+    },
+    "hydrostatic_wall": {
+        "discipline": "civil",
+        "fn": hydrostatic_wall,
+        "params": {"rho": RHO, "b": LEN, "h": LEN},
+        "example_units": {"rho": "kg/m^3", "b": "m", "h": "m"},
+        "outputs": {"F_total": FORCE, "y_cp": LEN, "M_base": MOMENT},
+        "formulas": ["F=rho g b h^2/2", "y_cp=2h/3 below the surface",
+                     "M_base=rho g b h^3/6"],
+        "assumptions": ["vertical rectangular wall",
+                        "fluid at rest on one side",
+                        "atmospheric pressure on both faces"],
+    },
+    "orifice_flow": {
+        "discipline": "mechanical",
+        "fn": orifice_flow,
+        "params": {"Cd": DIMLESS, "D": LEN, "H": LEN},
+        "example_units": {"Cd": "", "D": "m", "H": "m"},
+        "outputs": {"A": AREA, "v_ideal": VEL, "Q": FLOW, "v_jet": VEL},
+        "formulas": ["A=pi D^2/4", "v_ideal=sqrt(2 g H)",
+                     "Q=Cd A sqrt(2 g H)"],
+        "assumptions": ["sharp-edged circular orifice",
+                        "constant head above the orifice centre",
+                        "incompressible fluid"],
+    },
+    "feeder_losses": {
+        "discipline": "electrical",
+        "fn": feeder_losses,
+        "params": {"I": AMP, "L": LEN, "R_p": RES_PER_LEN, "V_LL": VOLT,
+                   "pf": DIMLESS},
+        "example_units": {"I": "A", "L": "m", "R_p": "ohm/km",
+                          "V_LL": "V", "pf": ""},
+        "outputs": {"P_loss": POWER, "P_delivered": POWER,
+                    "loss_frac": DIMLESS},
+        "formulas": ["P_loss=3 I^2 R_p L",
+                     "P_delivered=sqrt(3) V_LL I pf",
+                     "loss_frac=P_loss/P_delivered"],
+        "assumptions": ["balanced three phase", "resistive losses only",
+                        "R_p per phase per length"],
     },
 }

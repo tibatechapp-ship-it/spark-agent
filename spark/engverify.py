@@ -189,15 +189,121 @@ def v_pipe(p, o):
     return checks
 
 
+def v_cantilever(p, o):
+    """Cantilever: numeric load/moment integrals, virtual-work deflection."""
+    w, L, E, I = p["w"], p["L"], p["E"], p["I"]
+    delta_vw = _trap(lambda t: (w * t * t / 2.0) * t, 0.0, L, 4000) / (E * I)
+    return [
+        _chk("load_numeric_integration",
+             _close(_trap(lambda x: w, 0.0, L, 2000), o["R_fixed"], 1e-9),
+             "integral of w over the span"),
+        _chk("fixed_moment_numeric",
+             _close(_trap(lambda x: w * x, 0.0, L, 2000), o["M_fixed"],
+                    1e-6),
+             "integral of w x dx"),
+        _chk("delta_virtual_work_numeric",
+             _close(delta_vw, o["delta_free"], 1e-6),
+             "numeric %.6g" % delta_vw),
+    ]
+
+
+def v_beam_point(p, o):
+    """Point-load beam: equilibrium, a<->b symmetry, virtual-work delta."""
+    P, L, E, I, a = p["P"], p["L"], p["E"], p["I"], p["a"]
+    b = L - a
+    swapped = TOOLS["beam_point"]["fn"](P=P, L=L, E=E, I=I, a=b)
+    RA, RB = o["R_A"], o["R_B"]
+    i1 = _trap(lambda x: (RA * x) * (b * x / L), 0.0, a, 1000)
+    i2 = _trap(lambda x: (RB * (L - x)) * (a * (L - x) / L), a, L, 1000)
+    delta_vw = (i1 + i2) / (E * I)
+    return [
+        _chk("force_equilibrium", _close(RA + RB, P, 1e-9), "RA+RB=P"),
+        _chk("moment_equilibrium", _close(RB * L, P * a, 1e-9), "sum M_A=0"),
+        _chk("symmetry_swap",
+             _close(swapped["R_A"], RB, 1e-12)
+             and _close(swapped["R_B"], RA, 1e-12)
+             and _close(swapped["M_max"], o["M_max"], 1e-12)
+             and _close(swapped["delta_load"], o["delta_load"], 1e-12),
+             "a<->b swaps reactions, keeps M and delta"),
+        _chk("delta_virtual_work_numeric",
+             _close(delta_vw, o["delta_load"], 5e-6),
+             "numeric %.6g" % delta_vw),
+    ]
+
+
+def v_hydrostat(p, o):
+    """Hydrostatic wall: numeric pressure integration and statics."""
+    rho, b, h = p["rho"], p["b"], p["h"]
+    force_num = _trap(lambda y: rho * G * y * b, 0.0, h, 4000)
+    ycp_num = _trap(lambda y: y * (rho * G * y * b), 0.0, h, 4000) / force_num
+    return [
+        _chk("force_numeric_integration",
+             _close(force_num, o["F_total"], 1e-9),
+             "integral rho g y b dy"),
+        _chk("centroid_numeric",
+             _close(ycp_num, o["y_cp"], 1e-5), "numeric %.6g" % ycp_num),
+        _chk("moment_about_base_statics",
+             _close(o["M_base"], o["F_total"] * (h - o["y_cp"]), 1e-9),
+             "M=F(h-y_cp)"),
+    ]
+
+
+def v_orifice(p, o):
+    """Orifice: Torricelli energy, numeric area, continuity, bounds."""
+    Cd, D, H = p["Cd"], p["D"], p["H"]
+    r = D / 2.0
+    area_num = 4.0 * _trap(lambda x: math.sqrt(r * r - x * x), 0.0, r, 8000)
+    return [
+        _chk("torricelli_energy",
+             _close(o["v_ideal"] ** 2, 2.0 * G * H, 1e-12), "v^2=2gH"),
+        _chk("area_numeric_quadrant",
+             _close(area_num, o["A"], 5e-6), "numeric %.6g" % area_num),
+        _chk("continuity_QA",
+             _close(o["Q"], o["A"] * o["v_jet"], 1e-12), "Q=A v_jet"),
+        _chk("discharge_bound",
+             o["Q"] <= o["A"] * o["v_ideal"] * (1.0 + 1e-12)
+             and o["Q"] > 0.0,
+             "Cd<=1"),
+    ]
+
+
+def v_feeder(p, o):
+    """Feeder: voltage-drop route, per-phase delivery, I^2 scaling."""
+    I, L, R_p, V, pf = p["I"], p["L"], p["R_p"], p["V_LL"], p["pf"]
+    resistance = R_p * L
+    loss_vd = math.sqrt(3.0) * I * (math.sqrt(3.0) * I * resistance)
+    doubled = TOOLS["feeder_losses"]["fn"](I=2.0 * I, L=L, R_p=R_p,
+                                           V_LL=V, pf=pf)
+    return [
+        _chk("loss_via_voltage_drop",
+             _close(loss_vd, o["P_loss"], 1e-12), "sqrt(3) I dV_R"),
+        _chk("per_phase_delivered",
+             _close(3.0 * (V / math.sqrt(3.0)) * I * pf, o["P_delivered"],
+                    1e-12),
+             "3 Vph I pf"),
+        _chk("loss_fraction",
+             _close(o["loss_frac"] * o["P_delivered"], o["P_loss"], 1e-12),
+             "loss_frac=P_loss/P_delivered"),
+        _chk("i_squared_scaling",
+             _close(doubled["P_loss"], 4.0 * o["P_loss"], 1e-12),
+             "doubling I quadruples the loss"),
+    ]
+
+
 INDEP = {
     "beam_udl": v_beam,
+    "cantilever_udl": v_cantilever,
+    "beam_point": v_beam_point,
     "column_buckling": v_buckling,
     "manning_channel": v_manning,
     "concrete_takeoff": v_concrete,
+    "hydrostatic_wall": v_hydrostat,
     "three_phase_power": v_3ph,
     "voltage_drop": v_vdrop,
+    "feeder_losses": v_feeder,
     "pump_power": v_pump,
     "pipe_headloss": v_pipe,
+    "orifice_flow": v_orifice,
 }
 
 
