@@ -17,7 +17,7 @@ def _files(tmp_path, token="hf-test"):
             "tasks_repo": "google/physical-engineerings-last-exam",
             "tasks_revision": "a" * 40,
             "total_tasks": 2,
-            "tasks": [{"id": "task-one"}, {"id": "task-two"}],
+            "tasks": [\n                {"id": "task-one", "files": 1, "bytes": 12},\n                {"id": "task-two", "files": 1, "bytes": 12},\n            ],
         }),
         encoding="utf-8",
     )
@@ -91,4 +91,26 @@ def test_download_rejects_path_like_task_ids(tmp_path, monkeypatch):
     _mock_hub(monkeypatch, "hf-test")
 
     with pytest.raises(ValueError, match="invalid task ID"):
+        download(manifest, env_file, tmp_path / "dataset")
+
+
+def test_download_rejects_task_file_count_mismatch(tmp_path, monkeypatch):
+    manifest, env_file = _files(tmp_path)
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    data["tasks"][0]["files"] = 2
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+    _mock_hub(monkeypatch, "hf-test")
+
+    with pytest.raises(RuntimeError, match="files expected 2, got 1"):
+        download(manifest, env_file, tmp_path / "dataset")
+
+
+def test_download_rejects_task_byte_total_mismatch(tmp_path, monkeypatch):
+    manifest, env_file = _files(tmp_path)
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    data["tasks"][0]["bytes"] = 13
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+    _mock_hub(monkeypatch, "hf-test")
+
+    with pytest.raises(RuntimeError, match="bytes expected 13, got 12"):
         download(manifest, env_file, tmp_path / "dataset")
