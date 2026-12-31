@@ -5,67 +5,90 @@
 > gated task prompts require fetching the Hugging Face dataset with
 > `HF_TOKEN` during the Docker dev-set run.
 
+> **Coverage legend:**
+> - **direct** — at least one v0.3.8 solver or auxiliary tool implements a
+>   calculation explicitly named by the task title.
+> - **partial** — only supporting or adjacent solvers exist; the primary
+>   calculation is still a gap.
+> - **none** — no deterministic solver in the current catalog applies.
 
-> **v0.3.8 Catalog Update:** The deterministic catalog now contains **25 solvers** (adding `npv_euac`, `rankine_earth_pressure`, `weir_discharge`, `fds_mesh_ratio`, `terzaghi_bearing`, `consolidation_settlement`, `diaphragm_force`, `cable_ampacity`, and `short_circuit_current`) plus `aabb_clash_check` and `sim_error_metrics`. The v0.3.0 baseline table below is retained for historical gap-tracking reference.
+## Deterministic Catalog — SPARK v0.3.8 (25 solvers + 2 auxiliary tools)
 
-## Historical Baseline — SPARK v0.3.0 Deterministic Catalog
+- **Structural (6):** `beam_udl`, `cantilever_udl`, `beam_point`, `column_buckling`, `steel_tension_lrfd`, `diaphragm_force`
+- **Civil (7):** `manning_channel`, `concrete_takeoff`, `hydrostatic_wall`, `terzaghi_bearing`, `consolidation_settlement`, `rankine_earth_pressure`, `weir_discharge`
+- **Electrical (5):** `three_phase_power`, `voltage_drop`, `feeder_losses`, `cable_ampacity`, `short_circuit_current`
+- **Mechanical (7):** `pump_power`, `pipe_headloss`, `lmtd_heat_exchanger`, `duct_friction_loss`, `orifice_flow`, `npv_euac`, `fds_mesh_ratio`
+- **Auxiliary (2):** `aabb_clash_check`, `sim_error_metrics`
 
-- **Structural (5):** `beam_udl`, `cantilever_udl`, `beam_point`, `column_buckling`, `steel_tension_lrfd`
-- **Civil (3):** `manning_channel`, `concrete_takeoff`, `hydrostatic_wall`
-- **Electrical (3):** `three_phase_power`, `voltage_drop`, `feeder_losses`
-- **Mechanical (5):** `pump_power`, `pipe_headloss`, `lmtd_heat_exchanger`, `duct_friction_loss`, `orifice_flow`
-- **Spatial / MEP (1):** `aabb_clash_check`
-
-## Coverage Summary (Manifest-Level)
+## Coverage Summary (Manifest-Level, v0.3.8 Catalog)
 
 - Total public dev tasks: **29**
-- Tasks with at least one directly applicable or partial solver: **19/29** (66%)
-- Primarily calculation-oriented tasks (excluding pure spec/memo/drawing-revision tasks): **25**
-- Calculation tasks with current direct/partial solver coverage: **19/25** (76%)
+- Tasks with at least one directly applicable or partial solver: **23/29** (79%)
+- Primarily calculation-oriented tasks (excluding pure spec/memo/drawing-revision tasks: `landscape-sheet-revision`, `solar-witness-test-package`, `division-26-specifications`, `permission-to-operate-memo`): **25**
+- Calculation tasks with current direct/partial solver coverage: **23/25** (92%)
+- Breakdown: **13** direct, **10** partial, **6** none
 
 ## Per-Task Mapping
 
-| # | Task ID | Domain | Grading | Matching v0.3.0 Tool(s) | Identified Gap / M2 Candidate |
-|---:|---|---|---|---|---|
-| 1 | `data-hall-mep-routing` | Mechanical engineering | `checks` | `aabb_clash_check` | 3D corridor clearance / swept-volume routing solver |
-| 2 | `fire-test-validation-memo` | Mechanical engineering | `rubric` | None (Python script) | Fire-test error metrics / RMSE / bias checker |
-| 3 | `data-hall-mep-routing-offset` | Mechanical engineering | `checks` | `aabb_clash_check` | Offset-grid coordinate transform + swept-volume routing |
-| 4 | `eor-review-corrections` | Structural engineering | `checks-judge` | `beam_udl`, `beam_point`, `column_buckling`, `steel_tension_lrfd` | Steel connection checks / RC section capacity (partial) |
-| 5 | `foundation-strategy` | Civil engineering | `checks-judge` | `concrete_takeoff` (partial) | Bearing capacity (Terzaghi/Meyerhof) & settlement |
-| 6 | `landscape-sheet-revision` | Civil engineering | `rubric` | None (drawing/revision check) | Non-formula drawing revision task |
-| 7 | `data-center-site-model` | Civil engineering | `checks` | `aabb_clash_check`, `manning_channel` (partial) | Detention/retention storage & grading earthwork balance |
-| 8 | `engineers-estimate-check` | Civil engineering | `rubric` | `concrete_takeoff` (partial) | Unit-price takeoff reconciliation & contingency rollup |
-| 9 | `footing-settlement-verification` | Civil engineering | `rubric` | None (Python script) | 1D clay consolidation & immediate/primary settlement |
-| 10 | `solar-supplemental-review` | Electrical engineering | `rubric` | `three_phase_power`, `voltage_drop` | PV inverter backfeed / voltage rise / hosting capacity |
-| 11 | `solar-witness-test-package` | Electrical engineering | `rubric` | None (compliance/schedule) | Test-protocol & milestone schedule generation |
-| 12 | `frame-extension-method` | Civil engineering | `checks` | `beam_udl`, `beam_point`, `cantilever_udl`, `column_buckling` | Temporary shoring / staged erection load check |
-| 13 | `fire-solve-convergence` | Mechanical engineering | `rubric` | None (Python script) | CFD/FDS residual & Courant/convergence diagnostics |
-| 14 | `les-mesh-resolution` | Mechanical engineering | `rubric` | None (Python script) | FDS `D*/dx` non-dimensional mesh resolution check |
-| 15 | `mv-conveyance-study` | Electrical engineering | `checks` | `three_phase_power`, `voltage_drop`, `feeder_losses` | Fault-current / thermal ampacity / MV trench derating |
-| 16 | `data-hall-device-takeoff` | Electrical engineering | `checks` | None (BOM/script) | Schedule-to-BOM quantity/pricing reconciliation |
-| 17 | `division-26-specifications` | Electrical engineering | `checks` | None (spec/compliance) | Non-numeric MasterFormat specification authoring |
-| 18 | `heat-rejection-life-cycle-cost` | Mechanical engineering | `checks` | `lmtd_heat_exchanger`, `pump_power`, `pipe_headloss` | Engineering economics (NPV / EUAC / LCC) |
-| 19 | `cooling-water-flush-plan` | Mechanical engineering | `checks` | `pipe_headloss`, `pump_power`, `orifice_flow` | Flushing velocity & chemical mass-dose calculation |
-| 20 | `wind-diaphragm-shear` | Structural engineering | `checks` | `beam_udl`, `steel_tension_lrfd` (partial) | ASCE 7 wind diaphragm shear & collector/chord forces |
-| 21 | `seismic-diaphragm-shear` | Structural engineering | `checks` | `beam_udl`, `steel_tension_lrfd` (partial) | ASCE 7 seismic `F_px` diaphragm & shear-wall distribution |
-| 22 | `roof-deck-design` | Structural engineering | `checks` | `beam_udl`, `cantilever_udl`, `beam_point` (partial) | Diaphragm deck fastener / shear-strength check |
-| 23 | `fill-compaction-acceptance` | Civil engineering | `rubric` | None (QA/stats) | Proctor compaction acceptance statistics (% max dry density) |
-| 24 | `shoring-design-verification` | Civil engineering | `rubric` | `hydrostatic_wall`, `beam_udl`, `cantilever_udl` | Active/passive lateral earth pressure (Rankine/Coulomb) |
-| 25 | `emergency-spillway-check` | Civil engineering | `rubric` | `manning_channel`, `orifice_flow` | Broad-crested weir / trapezoidal spillway hydraulics |
-| 26 | `pre-application-capacity-response` | Electrical engineering | `rubric` | `three_phase_power`, `voltage_drop`, `feeder_losses` | Feeder thermal limit & short-circuit screening |
-| 27 | `permission-to-operate-memo` | Electrical engineering | `rubric` | None (compliance/memo) | Interconnection closeout checklist & witness verification |
-| 28 | `backfeed-energization-reply` | Electrical engineering | `rubric` | `three_phase_power` (partial) | Energization readiness & relay/protection prerequisite check |
-| 29 | `lv-cable-sizing` | Electrical engineering | `checks-judge` | `voltage_drop`, `feeder_losses`, `three_phase_power` | NEC/duct-bank ampacity derating & conductor sizing |
+| # | Task ID | Domain | Grading | v0.3.8 tool(s) | Coverage | Remaining gap / M2 candidate |
+|---:|---|---|---|---|---|---|
+| 1 | `data-hall-mep-routing` | Mechanical engineering | `checks` | `aabb_clash_check` | direct | 3D corridor clearance / swept-volume routing solver (task's `solution.py` still written by the worker) |
+| 2 | `fire-test-validation-memo` | Mechanical engineering | `rubric` | `sim_error_metrics` | direct | None for error metrics; memo remains rubric-graded |
+| 3 | `data-hall-mep-routing-offset` | Mechanical engineering | `checks` | `aabb_clash_check` | direct | Offset-grid coordinate transform + swept-volume routing |
+| 4 | `eor-review-corrections` | Structural engineering | `checks-judge` | `beam_udl`, `beam_point`, `column_buckling`, `steel_tension_lrfd` | partial | Steel connection checks / RC section capacity |
+| 5 | `foundation-strategy` | Civil engineering | `checks-judge` | `terzaghi_bearing`, `consolidation_settlement`, `concrete_takeoff` | direct | Aggregate-pier design comparison / ground-improvement strategy |
+| 6 | `landscape-sheet-revision` | Civil engineering | `rubric` | None | none | Non-formula drawing/revision task |
+| 7 | `data-center-site-model` | Civil engineering | `checks` | `aabb_clash_check`, `manning_channel` | partial | Detention/retention storage & grading earthwork balance |
+| 8 | `engineers-estimate-check` | Civil engineering | `rubric` | `concrete_takeoff`, `npv_euac` | partial | Unit-price takeoff reconciliation & contingency rollup |
+| 9 | `footing-settlement-verification` | Civil engineering | `rubric` | `consolidation_settlement`, `terzaghi_bearing` | direct | Immediate settlement & layered soil profiles |
+| 10 | `solar-supplemental-review` | Electrical engineering | `rubric` | `three_phase_power`, `voltage_drop` | partial | PV inverter backfeed / voltage rise / hosting capacity |
+| 11 | `solar-witness-test-package` | Electrical engineering | `rubric` | None | none | Test-protocol & milestone schedule generation |
+| 12 | `frame-extension-method` | Civil engineering | `checks` | `beam_udl`, `beam_point`, `cantilever_udl`, `column_buckling` | partial | Temporary shoring / staged erection load check |
+| 13 | `fire-solve-convergence` | Mechanical engineering | `rubric` | `sim_error_metrics` | partial | CFD/FDS residual & Courant/convergence diagnostics |
+| 14 | `les-mesh-resolution` | Mechanical engineering | `rubric` | `fds_mesh_ratio` | direct | Multi-mesh refinement report and LES-specific CFL guidance |
+| 15 | `mv-conveyance-study` | Electrical engineering | `checks` | `three_phase_power`, `voltage_drop`, `feeder_losses`, `short_circuit_current`, `cable_ampacity` | direct | MV trench derating detail and conductor schedule generation |
+| 16 | `data-hall-device-takeoff` | Electrical engineering | `checks` | None | none | Schedule-to-BOM quantity/pricing reconciliation |
+| 17 | `division-26-specifications` | Electrical engineering | `checks` | None | none | Non-numeric MasterFormat specification authoring |
+| 18 | `heat-rejection-life-cycle-cost` | Mechanical engineering | `checks` | `lmtd_heat_exchanger`, `pump_power`, `pipe_headloss`, `npv_euac` | direct | None; LCC now has a deterministic economics solver |
+| 19 | `cooling-water-flush-plan` | Mechanical engineering | `checks` | `pipe_headloss`, `pump_power`, `orifice_flow` | partial | Flushing velocity & chemical mass-dose calculation |
+| 20 | `wind-diaphragm-shear` | Structural engineering | `checks` | `beam_udl`, `steel_tension_lrfd` | partial | ASCE 7 wind diaphragm shear & collector/chord forces (`diaphragm_force` is seismic-only) |
+| 21 | `seismic-diaphragm-shear` | Structural engineering | `checks` | `diaphragm_force`, `beam_udl`, `steel_tension_lrfd` | direct | Shear-wall distribution beyond the Fpx envelope |
+| 22 | `roof-deck-design` | Structural engineering | `checks` | `beam_udl`, `cantilever_udl`, `beam_point` | partial | Diaphragm deck fastener / shear-strength check |
+| 23 | `fill-compaction-acceptance` | Civil engineering | `rubric` | None | none | Proctor compaction acceptance statistics (% max dry density) |
+| 24 | `shoring-design-verification` | Civil engineering | `rubric` | `rankine_earth_pressure`, `hydrostatic_wall`, `beam_udl`, `cantilever_udl` | direct | Coulomb/cohesion lateral earth pressure & strut loads |
+| 25 | `emergency-spillway-check` | Civil engineering | `rubric` | `weir_discharge`, `manning_channel`, `orifice_flow` | direct | Trapezoidal spillway geometry and rating curve |
+| 26 | `pre-application-capacity-response` | Electrical engineering | `rubric` | `three_phase_power`, `voltage_drop`, `feeder_losses`, `short_circuit_current`, `cable_ampacity` | direct | Utility feeder hosting/thermal screening coordination |
+| 27 | `permission-to-operate-memo` | Electrical engineering | `rubric` | None | none | Interconnection closeout checklist & witness verification |
+| 28 | `backfeed-energization-reply` | Electrical engineering | `rubric` | `three_phase_power`, `short_circuit_current` | partial | Energization readiness & relay/protection prerequisite check |
+| 29 | `lv-cable-sizing` | Electrical engineering | `checks-judge` | `voltage_drop`, `feeder_losses`, `three_phase_power`, `cable_ampacity` | direct | Wire schedule generation and neutral/grounding sizing |
 
-## Historical M2 Expansion Plan (16 → 24 Solvers; 25 Shipped)
+## Remaining M2 Gap Candidates (Ordered by Dev-Set Frequency)
 
-Ordered by frequency across the 29 dev tasks:
+1. **Detention storage & earthwork balance** — `data-center-site-model` (also the last unserved site-scale calculator).
+2. **Schedule-to-BOM quantity/pricing reconciliation** — `data-hall-device-takeoff`; adjacent `concrete_takeoff` and `npv_euac` only cover part of the workflow.
+3. **Proctor compaction acceptance statistics** — `fill-compaction-acceptance`.
+4. **PV inverter backfeed / voltage rise / hosting capacity** — `solar-supplemental-review`.
+5. **CFD/FDS residual & Courant convergence diagnostics** — `fire-solve-convergence` (complements `sim_error_metrics` and `fds_mesh_ratio`).
+6. **Steel connection & RC section capacity** — `eor-review-corrections`, `roof-deck-design`.
+7. **Wind diaphragm shear & collector/chord forces** — `wind-diaphragm-shear`.
+8. **Flushing velocity & chemical mass-dose** — `cooling-water-flush-plan`.
+9. **Temporary shoring / staged erection load check** — `frame-extension-method`.
+10. **Coulomb/cohesion lateral earth pressure & strut loads** — `shoring-design-verification`.
+11. **Trapezoidal spillway geometry and rating curve** — `emergency-spillway-check`.
+12. **Aggregate-pier design comparison** — `foundation-strategy`.
+13. **MV trench derating detail and conductor schedule generation** — `mv-conveyance-study`, `lv-cable-sizing`.
+14. **Energization readiness & relay/protection prerequisite check** — `backfeed-energization-reply`.
 
-1. **Geotechnical bearing & settlement** (Terzaghi/Meyerhof + 1D consolidation) — unlocks `foundation-strategy`, `footing-settlement-verification`.
-2. **Lateral earth pressure** (Rankine/Coulomb active/passive wall checks) — unlocks `shoring-design-verification`.
-3. **Engineering economics** (NPV, EUAC, simple payback, LCC) — unlocks `heat-rejection-life-cycle-cost` and `engineers-estimate-check`.
-4. **Weir & trapezoidal open-channel spillway** — complements `manning_channel`/`orifice_flow` for `emergency-spillway-check`.
-5. **ASCE 7 diaphragm shear & collector distribution** — unlocks `wind-diaphragm-shear`, `seismic-diaphragm-shear`, `roof-deck-design`.
-6. **Cable ampacity derating & fault-current screening** — completes `lv-cable-sizing`, `mv-conveyance-study`, `pre-application-capacity-response`.
-7. **Fire/FDS `D*/dx` mesh & convergence diagnostics** — unlocks `les-mesh-resolution`, `fire-solve-convergence`.
-8. **Detention storage & earthwork balance** — completes `data-center-site-model`.
+## What the v0.3.8 Catalog Closed
+
+The nine solvers added after the original v0.3.0 baseline change the
+manifest-level coverage from 19/29 (66%) to 23/29 (79%):
+
+- `terzaghi_bearing` + `consolidation_settlement` → `foundation-strategy`, `footing-settlement-verification`
+- `rankine_earth_pressure` → `shoring-design-verification`
+- `weir_discharge` → `emergency-spillway-check`
+- `npv_euac` → `heat-rejection-life-cycle-cost`, `engineers-estimate-check` (partial)
+- `fds_mesh_ratio` → `les-mesh-resolution`
+- `diaphragm_force` → `seismic-diaphragm-shear`
+- `cable_ampacity` + `short_circuit_current` → `mv-conveyance-study`, `lv-cable-sizing`, `pre-application-capacity-response`, `backfeed-energization-reply` (partial)
+- `sim_error_metrics` (auxiliary) → `fire-test-validation-memo`, `fire-solve-convergence` (partial)

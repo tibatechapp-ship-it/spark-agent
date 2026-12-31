@@ -16,6 +16,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the formula and the offline measurement; the live dev-set false-gap rate
   still requires the Docker run.
 
+### Changed
+- Refreshed `docs/TOOL_GAP_ANALYSIS.md` against the v0.3.8 catalog (25
+  solvers + 2 auxiliary tools): every one of the 29 manifest tasks now
+  maps to current tool names and a direct/partial/none coverage status
+  (23/29 covered; 23/25 calculation-oriented). Added
+  `tests/test_tool_gap_analysis.py` to guard catalog, manifest, and
+  summary-count consistency.
+
 ## [0.3.8] — 2026-12-31
 
 ### Added
