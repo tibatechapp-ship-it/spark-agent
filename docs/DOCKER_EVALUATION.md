@@ -9,8 +9,7 @@ to launch the official isolated PLE task containers.
 - Linux x86_64 host with the local Docker Engine 28.0.0+ running on `/var/run/docker.sock` (remote Docker contexts are rejected).
 - At least 6 CPUs, 16.25 GiB RAM, and 50 GiB free on the local Docker data filesystem (8 CPUs / 32 GiB RAM recommended).
 - Accepted access to the gated Hugging Face dataset.
-- A private environment file containing `HF_TOKEN`, `MODEL_PROXY_URL`,
-  and `MODEL_PROXY_KEY`. An optional judge endpoint may also be configured.
+- A private environment file containing `HF_TOKEN` for dataset download. Actual model runs additionally require `MODEL_PROXY_URL` and `MODEL_PROXY_KEY`; an optional judge endpoint may also be configured.
 - A Google Cloud project with Vertex AI enabled and Application Default
   Credentials available to the host. Start the official `kit/model_proxy`
   on the host with `VERTEXAI_PROJECT` and `MODEL_PROXY_KEY`; the default
@@ -37,7 +36,7 @@ PLE_ENV_FILE="$HOME/ple-local.env" bash scripts/docker_eval.sh --checks-only
 PLE_ENV_FILE="$HOME/ple-local.env" bash scripts/docker_eval.sh
 ```
 
-The preflight command verifies Docker prerequisites, immutable source pins, Hugging Face access, and all 29 downloaded task folders without making model calls. The second command runs the 12 programmatic-check tasks (partial artifacts only). The final command runs the full 29-task public development set, validates and grades the resulting artifacts, and executes the official submission check. The run is resumable
+The preflight command verifies Docker prerequisites, immutable source pins, Hugging Face access, and all 29 downloaded task folders without making model calls; it requires only `HF_TOKEN`, not model-proxy credentials. The second command runs the 12 programmatic-check tasks (partial artifacts only). The final command runs the full 29-task public development set, validates and grades the resulting artifacts, and executes the official submission check. The run is resumable
 under `$HOME/ple-workspace`; keep that directory between runs.
 
 The runner checks out the exact PLE evaluator commit and the immutable `eval/ple-candidate-v0.3.5` harness snapshot recorded in `scripts/ple_29_tasks_manifest.json`; it verifies both SHA values before starting any task. It also downloads all task folders from the exact Hugging Face `tasks_revision` in that manifest, verifies each task's expected regular-file count and total byte size, and passes the verified folders to every run, regrade, and artifact replay through `--tasks-dir`. This catches incomplete or expanded downloads before model evaluation and keeps the code and dataset under test stable while the runner branch continues to evolve. It refuses to overwrite tracked local changes or a non-empty non-Git PLE workspace.
