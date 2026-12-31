@@ -781,7 +781,7 @@ async def solve(session):
   if mcp.available(session):
     try:
       pairs = await mcp.list_tools(session)
-      mcp_catalog = list(pairs)
+      mcp_catalog = [(s, dict(t)) for s, t in pairs]
       selected = mcp.select(pairs, task)
       extra_tools = mcp.to_openai_tools(selected, session=session)
       mcp_map = {

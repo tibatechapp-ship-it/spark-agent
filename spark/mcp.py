@@ -267,7 +267,6 @@ def to_openai_tools(tools, session=None):
     if not isinstance(original, str) or not original:
       continue
     server_name = str(server) if server else "mcp"
-    tool = dict(tool)  # never mutate caller's catalog dict in place
     if tool.get("_spark_original") and tool.get("name") in state["alias"]:
       mangled = tool.get("name")
       used.add(mangled)

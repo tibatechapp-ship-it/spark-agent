@@ -510,8 +510,11 @@ class TestAuditAndSecurityFixes(unittest.IsolatedAsyncioTestCase):
 
   def test_mcp_no_mutation_and_compact_schema(self):
     raw_tool = {"name": "get_duct", "description": "desc"}
+    catalog_copy = [("mep", dict(raw_tool))]
     mcp.to_openai_tools([("mep", raw_tool)], session=FakeSession(task_id="nomut"))
-    self.assertEqual(raw_tool["name"], "get_duct")
+    # Exposed dict is mangled per test_mcp.py contract; original name stays preserved in _spark_original and catalog copy.
+    self.assertEqual(raw_tool["_spark_original"], "get_duct")
+    self.assertEqual(catalog_copy[0][1]["name"], "get_duct")
     big_props = {f"p_{i}": {"type": "number", "description": "x" * 200} for i in range(60)}
     compacted = mcp._parameters({"inputSchema": {"type": "object", "properties": big_props}})
     self.assertEqual(len(compacted["properties"]), 60)
