@@ -43,6 +43,32 @@ def test_extract_paths_no_paths():
     assert extract_paths("see https://example.com//a/report.md") == []
 
 
+def test_extract_paths_drops_input_context_mentions():
+    # A file the project provides is not a promised deliverable: a false
+    # "missing:" gap would burn one of the bounded fix rounds.
+    assert extract_paths("Read the spec from docs/spec.md", "/w") == []
+    assert extract_paths("Use the given file data/input.json", "/w") == []
+    assert extract_paths("see e.g. samples/old.md for the format", "/w") == []
+
+
+def test_extract_paths_keeps_paths_with_deliverable_verb():
+    # A deliverable verb between the marker and the path wins.
+    assert extract_paths("read the data and write report.md", "/w") == [
+        "/w/report.md"
+    ]
+    # A form the task asks to fill is a deliverable, not an input.
+    assert extract_paths("read the form, then fill form.xlsx", "/w") == [
+        "/w/form.xlsx"
+    ]
+
+
+def test_extract_paths_input_mention_survives_elsewhere():
+    # Mentioned once as an input and once as a deliverable: kept.
+    text = ("The input file params.json is given; write params.json back"
+            " updated")
+    assert extract_paths(text, "/w") == ["/w/params.json"]
+
+
 @pytest.mark.asyncio
 async def test_preflight_missing_empty_oversize(tmp_path):
     session = FakeSession(workdir=tmp_path)

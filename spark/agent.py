@@ -37,6 +37,7 @@ import asyncio
 import inspect
 import json
 import os
+import traceback
 
 import taskbridge
 
@@ -64,6 +65,10 @@ WRAP_UP = {
 PLAN_SHARE = float(os.environ.get("SPARK_PLAN_SHARE", "0.15"))
 CHECK_SHARE = float(os.environ.get("SPARK_CHECK_SHARE", "0.25"))
 MAX_FIX_ROUNDS = int(os.environ.get("SPARK_MAX_FIX_ROUNDS", "2"))
+# Development aid: log full tracebacks at every degradation point so a
+# swallowed exception is never invisible while debugging. Production runs
+# keep the one-line note (the traceback can be large next to the budget).
+DEBUG = os.environ.get("SPARK_DEBUG", "") not in ("", "0", "false", "no")
 
 
 def _tool(name, description, *, required=None, **params):
@@ -178,6 +183,25 @@ async def _safe_log(session, text):
         await session.log(text)
     except Exception:  # pylint: disable=broad-exception-caught
         pass
+
+
+def _exc_note(where, exc):
+    """Renders `where` with the caught exception for the run log.
+
+    Args:
+        where: Short human-readable location, e.g. ``"plan: failed"``.
+        exc: The exception (call from inside its ``except`` block).
+
+    Returns:
+        The log line: the location with the exception type and message,
+        plus the full traceback when :data:`DEBUG` (``SPARK_DEBUG=1``)
+        is enabled, so every degradation point can be diagnosed without
+        guessing which ``except Exception`` swallowed the failure.
+    """
+    note = f"{where} ({type(exc).__name__}: {exc})"
+    if DEBUG:
+        note += "\n" + traceback.format_exc()
+    return note
 
 
 def _ranked_files(index, queries, k=12):
@@ -590,9 +614,7 @@ async def solve(session):
     try:
         client = llm.make_client()
     except Exception as exc:  # pylint: disable=broad-exception-caught
-        await _safe_log(
-            session, f"model: unavailable ({type(exc).__name__}: {exc})"
-        )
+        await _safe_log(session, _exc_note("model: unavailable", exc))
 
     async def report(model, input_tokens, output_tokens, cached):
         await session.usage(model, input_tokens, output_tokens, cached)
@@ -623,7 +645,7 @@ async def solve(session):
         paths = await discovery.inventory(session)
     except Exception as exc:  # pylint: disable=broad-exception-caught
         paths = []
-        await _safe_log(session, f"orient: inventory failed ({type(exc).__name__})")
+        await _safe_log(session, _exc_note("orient: inventory failed", exc))
     discipline = disciplines.detect(task, paths)
     await _safe_log(
         session, f"orient: {len(paths)} files, discipline {discipline}"
@@ -645,9 +667,7 @@ async def solve(session):
                 session, f"mcp: {len(pairs)} tools, {len(selected)} exposed"
             )
         except Exception as exc:  # pylint: disable=broad-exception-caught
-            await _safe_log(
-                session, f"mcp: unavailable ({type(exc).__name__}: {exc})"
-            )
+            await _safe_log(session, _exc_note("mcp: unavailable", exc))
 
     # The evidence ledger receives the worker's record_fact calls; the run
     # state collects files written and computations solved for the footer.
@@ -655,7 +675,7 @@ async def solve(session):
     try:
         lg = ledger.FactLedger()
     except Exception as exc:  # pylint: disable=broad-exception-caught
-        await _safe_log(session, f"ledger: unavailable ({type(exc).__name__})")
+        await _safe_log(session, _exc_note("ledger: unavailable", exc))
     state = {"files": set(), "solves": []}
 
     # Plan (a failed planner degrades to planless work).
@@ -670,7 +690,7 @@ async def solve(session):
                                   until(1 - PLAN_SHARE))
         except Exception as exc:  # pylint: disable=broad-exception-caught
             plan = ""
-            await _safe_log(session, f"plan: failed ({type(exc).__name__}: {exc})")
+            await _safe_log(session, _exc_note("plan: failed", exc))
     await _safe_log(session, f"plan: {plan[:1000] or '(none)'}")
 
     # Rank the project files for the worker when the project is large.
@@ -687,7 +707,7 @@ async def solve(session):
             relevant = _ranked_files(index, [task, plan[:1500]], k=12)
     except Exception as exc:  # pylint: disable=broad-exception-caught
         relevant = []
-        await _safe_log(session, f"retrieval: skipped ({type(exc).__name__})")
+        await _safe_log(session, _exc_note("retrieval: skipped", exc))
 
     # Work (a failed worker keeps its last summary; verification still runs).
     guidance = disciplines.guidance_for(task, paths)
@@ -720,7 +740,7 @@ async def solve(session):
         except Exception as exc:  # pylint: disable=broad-exception-caught
             await _safe_log(
                 session,
-                f"work: failed after partial work ({type(exc).__name__}: {exc})",
+                _exc_note("work: failed after partial work", exc),
             )
     if lg is not None and lg.all():
         line = f"ledger: {len(lg.all())} facts recorded"
@@ -803,7 +823,7 @@ async def solve(session):
             await _safe_log(session, "verify: cancelled; delivering best so far")
             break
         except Exception as exc:  # pylint: disable=broad-exception-caught
-            await _safe_log(session, f"verify: skipped ({type(exc).__name__}: {exc})")
+            await _safe_log(session, _exc_note("verify: skipped", exc))
             break
     # The evidence footer names the deliverables written and the verified
     # computations, so the rubric judge reading final_message sees them.

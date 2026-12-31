@@ -12,6 +12,9 @@ only ever the result of positive checks (each promised file was listed,
 read back, and matched its format's magic bytes or parsed as text). A path
 the container listing could not classify is reported as ``unchecked:``,
 never silently passed, and any listing failure becomes a problem string.
+Paths mentioned only in input context ("read from X", "given X", "e.g. X")
+are not promised as deliverables, so files the project provides cannot
+consume the bounded fix rounds as false gaps.
 
 Every failure path returns problem strings; nothing here raises, except
 letting a task cancellation propagate. Format checks read each
@@ -54,33 +57,55 @@ _PATH_RE = re.compile(
     r"|dwg|xml|html|eml)",
     re.IGNORECASE,
 )
+# Input-context markers: a path mentioned right after one of these (with
+# no deliverable verb between the marker and the path) is a file the
+# project *provides*, not one the task asks for. Promising it as a
+# deliverable would send the worker a false "missing:" gap and burn one
+# of the bounded fix rounds on a file that was never required.
+_INPUT_MARKER = re.compile(
+    r"\b(?:read(?:s| from| the)?|given|provided|attached|input|source"
+    r"|reference|such as|for example)\b|e\.g\.",
+    re.I,
+)
+# Deliverable verbs cancel an input marker in the same window: in
+# "read the data and write report.md" the path is promised, not provided.
+_DELIVERABLE_VERB = re.compile(
+    r"\b(?:write|writes|create|save|deliver|produce|generate|fill|edit"
+    r"|output|submit|export|revise|update|dump)\b",
+    re.I,
+)
 
 
 def extract_paths(plan_text, workdir=""):
     """Pulls candidate deliverable paths out of a plan or instruction text.
 
-  Absolute paths are kept absolute; relative paths are resolved against
-  `workdir` when non-empty. URL-like matches (``//host/...``) are skipped.
+    Absolute paths are kept absolute; relative paths are resolved against
+    `workdir` when non-empty. URL-like matches (``//host/...``) are
+    skipped, and a path whose *every* mention sits in input context —
+    right after a marker such as "read from", "given", "provided",
+    "attached", "e.g." — with no deliverable verb between the marker and
+    the path is treated as a file the project provides, not a promised
+    deliverable. A path mentioned cleanly anywhere is always kept.
 
-  Args:
-    plan_text: The planner's output or the task instruction.
-    workdir: Prepended to relative paths when non-empty.
+    Args:
+        plan_text: The planner's output or the task instruction.
+        workdir: Prepended to relative paths when non-empty.
 
-  Returns:
-    A de-duplicated list of paths (by resolved path) that look like
-    deliverables (they carry a known document extension), in order of
-    first appearance.
-  """
-    seen, out = set(), []
+    Returns:
+        A de-duplicated list of paths (by resolved path) that look like
+        deliverables (they carry a known document extension), in order of
+        first appearance.
+    """
+    mentions = []  # (resolved path, dropped as input-context) in order
     text = plan_text if isinstance(plan_text, str) else ""
-    for match in _PATH_RE.findall(text):
-        match = match.rstrip(".")
-        if not match or "//" in match:  # empty or a URL host, not a path
+    for match in _PATH_RE.finditer(text):
+        found = match.group(0).rstrip(".")
+        if not found or "//" in found:  # empty or a URL host, not a path
             continue
-        if match.startswith("/"):
-            path = "/" + match.lstrip("/")
+        if found.startswith("/"):
+            path = "/" + found.lstrip("/")
         else:
-            path = match.lstrip("./")
+            path = found.lstrip("./")
             if not path:
                 continue
         if path.startswith("/"):
@@ -90,7 +115,20 @@ def extract_paths(plan_text, workdir=""):
             full = f"{base}/{path}" if base else f"/{path}"
         else:
             full = path
-        if full not in seen:
+        before = text[max(0, match.start() - 60):match.start()]
+        markers = list(_INPUT_MARKER.finditer(before))
+        verbs = list(_DELIVERABLE_VERB.finditer(before))
+        dropped = bool(markers) and (
+            not verbs or markers[-1].start() >= verbs[-1].end()
+        )
+        mentions.append((full, dropped))
+    # A path is only excluded when every single mention is input-context.
+    all_dropped = {p for p, d in mentions if d} - {
+        p for p, d in mentions if not d
+    }
+    seen, out = set(), []
+    for full, _ in mentions:
+        if full not in all_dropped and full not in seen:
             seen.add(full)
             out.append(full)
     return out

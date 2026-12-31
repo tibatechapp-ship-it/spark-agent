@@ -664,3 +664,31 @@ def test_ranked_files_fuses_queries_and_tolerates_failures():
             return [(3.0, "x.md"), (1.0, "y.md"), (0.5, "x.md")]
 
     assert _ranked_files(Fusion(), ["q1", "q2"]) == ["x.md", "y.md"]
+
+
+async def test_spark_debug_logs_tracebacks(monkeypatch, tmp_path):
+    session = FakeSession(workdir=tmp_path)
+
+    def boom():
+        raise RuntimeError("no endpoint configured")
+
+    monkeypatch.setattr(llm_mod, "make_client", boom)
+    monkeypatch.setattr(agent, "DEBUG", True)
+    await agent.solve(session)
+    joined = "\n".join(session.logs)
+    assert "model: unavailable (RuntimeError" in joined
+    assert "Traceback (most recent call last)" in joined
+
+
+async def test_no_traceback_without_spark_debug(monkeypatch, tmp_path):
+    session = FakeSession(workdir=tmp_path)
+
+    def boom():
+        raise RuntimeError("no endpoint configured")
+
+    monkeypatch.setattr(llm_mod, "make_client", boom)
+    monkeypatch.setattr(agent, "DEBUG", False)
+    await agent.solve(session)
+    joined = "\n".join(session.logs)
+    assert "model: unavailable (RuntimeError" in joined
+    assert "Traceback" not in joined
