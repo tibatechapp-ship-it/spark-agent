@@ -175,7 +175,7 @@ def _evidence_footer(state, conflicts=()):
             "Unresolved source conflicts (review required): " + shown + extra
         )
     fix_rounds = state.get("fix_rounds") or []
-    if fix_rounds:
+    if lines and fix_rounds:
         last = fix_rounds[-1]
         disp = last.get("disposition", "unknown")
         rounds = sum(
