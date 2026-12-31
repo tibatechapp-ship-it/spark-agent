@@ -1,5 +1,4 @@
 """Tests for the AgentX-transferred techniques (spark.agentx.*)."""
-import pytest
 
 from __future__ import annotations
 
@@ -7,6 +6,8 @@ import json
 import os
 import unittest
 from pathlib import Path
+
+import pytest
 
 from spark.agentx import determinism, language, resilience, secure_channel, trace
 
