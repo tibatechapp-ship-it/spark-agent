@@ -4,21 +4,25 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.4.0] - 2026-12-31
+## [Unreleased]
+
+## [0.3.8] — 2026-12-31
 
 ### Added
-- **AgentX technique transfer** (`spark/agentx/`, MIT attribution in
-  `THIRD_PARTY_NOTICES.md`): determinism gate (two clean runs, volatile-key
-  stripping, canonical SHA-256 comparison), tick-based circuit breaker with a
-  hashable snapshot and a `GuardedRunner` (semantic verifier rejection is
-  never an operational failure), HMAC-SHA256 secure channel with anti-replay
-  sequencing and key rotation, five-language goal detection with Arabic
-  diacritic stripping, and an opt-in JSONL run trace (`SPARK_TRACE_PATH`,
-  schema `spark-agentx-trace/1`). The pipeline's orient stage now reports the
-  detected task language and writes a trace record when tracing is enabled.
-  19 new tests; the full suite passes (329 tests).
+- Enriched `_evidence_footer` in `spark/pipeline.py` (read by rubric graders
+  on `final_message`) to surface unresolved `FactLedger` source conflicts
+  (capped at 5) and a concise `Verification:` status line from `fix_rounds`.
 
-## [Unreleased]
+### Changed
+- Fixed `CHANGELOG.md` monotonic version ordering (re-slotted PR #8 under
+  `0.3.5.1` between `0.3.5` and `0.3.6`, matching repository SemVer `0.3.x`).
+- Updated `README.md` AgentX section to accurately state **five** techniques,
+  distinguish live-wired modules (`language`, `resilience`, `trace`) from
+  standalone opt-in primitives (`determinism`, `secure_channel`), and match
+  the final-solve `finally:` trace behavior.
+- Synced version (`0.3.8`), catalog count (25 solvers), and offline pytest
+  count (`337`) across `ROADMAP.md`, `OPERATIONS.md`,
+  `docs/MODEL_COMPARISON_REPORT.md`, and `docs/TOOL_GAP_ANALYSIS.md`.
 
 ## [0.3.7] — 2026-12-31
 
@@ -64,6 +68,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 - Added `agentx` to `spark/__init__.py` module docstring and synced
   version/metadata docs to `v0.3.6`.
+
+## [0.3.5.1] — 2026-12-31 (PR #8; originally headed `0.4.0`)
+
+### Added
+- **AgentX technique transfer** (`spark/agentx/`, MIT attribution in
+  `THIRD_PARTY_NOTICES.md`): determinism gate, tick-based circuit breaker,
+  HMAC-SHA256 secure channel with anti-replay sequencing, five-language goal
+  detection with Arabic diacritic stripping, and opt-in JSONL run trace
+  (`SPARK_TRACE_PATH`, schema `spark-agentx-trace/1`). Subsequent trace safety
+  and acronym fixes landed in `0.3.6`, and MCP circuit-breaker wiring landed
+  in `0.3.7`.
 
 ## [0.3.5] — 2026-12-31
 

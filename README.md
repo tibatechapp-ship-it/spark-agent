@@ -24,21 +24,26 @@ work — independently — before delivering.
 
 ## Deterministic techniques (from AgentX)
 
-`spark/agentx/` ports four hardened techniques from the deterministic
-[AgentX](https://github.com/tibatechapp-ship-it/AgentX) engine (MIT):
+`spark/agentx/` ports five hardened primitives from the deterministic
+[AgentX](https://github.com/tibatechapp-ship-it/AgentX) engine (MIT), with
+live integration status noted explicitly:
 
-- **Determinism gate** — run a pipeline stage twice from clean state, strip
-  the declared timing keys, and compare canonical SHA-256s; any difference
-  fails with the first differing paths (`spark.agentx.determinism`).
-- **Circuit breaker** — isolate a repeatedly failing call path after N
-  consecutive transport failures; wall-clock-free (tick-based) so snapshots
-  are hashable (`spark.agentx.resilience`).
-- **Secure channel** — HMAC-SHA256 envelopes with anti-replay sequencing and
-  key rotation for harness-to-harness integrity (`spark.agentx.secure_channel`).
-- **Goal language detection** — Arabic diacritic stripping plus ar/en/mixed/fr/es
-  detection, wired into the orient stage (`spark.agentx.language`).
-- **Run trace** — opt-in JSONL records (`SPARK_TRACE_PATH`) covering the
-  orient stage and its findings (`spark.agentx.trace`).
+- **Goal language detection** *(wired into `pipeline.py` & `disciplines.py`)* —
+  Arabic diacritic stripping (plus alef/tatweel folding for discipline routing)
+  and ar/en/mixed/fr/es classification (`spark.agentx.language`).
+- **Circuit breaker** *(wired into `spark/mcp.py`)* — isolates repeatedly
+  failing MCP servers per session (3 consecutive transport faults, 2-tick
+  cooldown before probing recovery); wall-clock-free with hashable snapshots
+  (`spark.agentx.resilience`).
+- **Run trace** *(wired into `pipeline.py` `finally:`, opt-in via `SPARK_TRACE_PATH`)* —
+  writes one safe final JSONL record per solve with `stages`, `verify_pass`,
+  `fix_rounds`, and `delivered_files` (`spark.agentx.trace`).
+- **Determinism gate** *(standalone opt-in library primitive)* — runs a stage
+  twice from clean state, strips declared timing keys, and compares canonical
+  SHA-256 hashes, reporting the first differing paths (`spark.agentx.determinism`).
+- **Secure channel** *(standalone opt-in library primitive)* — HMAC-SHA256
+  envelopes with anti-replay sequencing and key rotation for
+  harness-to-harness integrity (`spark.agentx.secure_channel`).
 
 ## Why it works
 
