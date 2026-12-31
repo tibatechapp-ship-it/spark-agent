@@ -157,3 +157,12 @@ def test_prompt_and_guidance_include_clash_tool_and_unit_labels():
     assert "1/n" in civil and "US customary" in civil
     elec = disciplines.guidance_for("feeder voltage drop sizing")
     assert "X·sinφ" in elec
+
+
+def test_detect_arabic_with_diacritics_and_no_false_positive():
+    assert detect("تحقّق من التبريد والمضخات") == "mechanical"
+    assert detect("حساب هبوط الجهد والتيار في الكابلات") == "electrical"
+    assert detect("تصميم جدار قص خرساني وتحقق من الانبعاج") == "structural"
+    assert detect("دراسة التربة وتصريف مياه الأمطار") == "civil"
+    assert detect("اكتب ملخص الاجتماع فقط") == "general"
+    assert detect("سداد الفواتير الشهرية") == "general"

@@ -487,7 +487,7 @@ async def recalc_xlsx_errors(session, path):
                 await session.exec(f"rm -rf {_shq(tmp_dir)}")
             except taskbridge.Cancelled:
                 raise
-            except Exception:  # pylint: disable=broad-exception-caught
+            except Exception:  # pylint: disable=broad-exception-caught  # nosec B110
                 pass
 
 

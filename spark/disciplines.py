@@ -35,6 +35,10 @@ _SIGNALS = (
         ("drift", 2), ("composite", 2), ("pile cap", 2), ("footing", 1),
         ("foundation", 1), ("slab", 1), ("axial", 1), ("bending", 1),
         ("shear", 1), ("framing", 1),
+        ("انشائي", 3), ("انشائية", 3), ("خرسانة", 2), ("جدار قص", 3),
+        ("انبعاج", 3), ("ديافرام", 3), ("حديد تسليح", 3), ("زلزال", 2),
+        ("زلازل", 2), ("انحراف", 2), ("كمرة", 3), ("كمرات", 3),
+        ("جسر", 2), ("جسور", 2), ("اعمدة", 2), ("عمود", 2), ("بلاطة", 2),
     )),
     ("civil", (
         ("grading", 3), ("drainage", 3), ("stormwater", 3), ("detention", 3),
@@ -54,6 +58,11 @@ _SIGNALS = (
         ("orifice", 2), ("runoff", 2), ("hydrolog", 2), ("borrow", 2),
         ("campus", 2), ("utility", 2), ("utilities", 3), ("survey", 2),
         ("bid", 2), ("dam", 2), ("levee", 2),
+        ("مدني", 2), ("مدنية", 2), ("تربة", 3), ("تصريف", 3),
+        ("صرف صحي", 3), ("مياه امطار", 3), ("قدرة تحمل", 3), ("هبوط", 2),
+        ("دمك", 3), ("ردم", 2), ("حفر", 2), ("حفريات", 3),
+        ("ميول", 2), ("تسوية", 2), ("مخطط موقع", 3), ("رصف", 3),
+        ("قنوات", 2), ("كميات", 2), ("سد", 2), ("سدود", 2),
     )),
     ("electrical", (
         ("voltage drop", 3), ("ampacity", 3), ("nec", 3), ("feeder", 3),
@@ -73,6 +82,11 @@ _SIGNALS = (
         ("harmonic", 2), ("power factor", 2), ("disconnect", 2),
         ("load", 1), ("current", 1), ("power", 1), ("phase", 1),
         ("wire", 1), ("wiring", 1), ("device", 1), ("relay", 1),
+        ("كهربائي", 3), ("كهربائية", 3), ("هبوط الجهد", 3), ("جهد", 2),
+        ("تيار", 2), ("قصر", 2), ("محول", 3), ("محولات", 3),
+        ("لوحة توزيع", 3), ("قاطع", 2), ("قواطع", 2), ("كابل", 2),
+        ("كابلات", 2), ("تاريض", 3), ("طاقة شمسية", 3), ("معامل قدرة", 3),
+        ("امبير", 2), ("فولت", 2), ("مغذي", 3), ("مغذيات", 3),
     )),
     ("mechanical", (
         ("hvac", 3), ("chiller", 3), ("ahu", 3), ("air handler", 3),
@@ -95,8 +109,23 @@ _SIGNALS = (
         ("btu", 2), ("clash", 3), ("cooling water", 2), ("water", 1),
         ("temperature", 1), ("heat", 1), ("flow", 1), ("energy", 1),
         ("efficiency", 1), ("fluid", 1),
+        ("ميكانيكي", 3), ("ميكانيكية", 3), ("تبريد", 3), ("تكييف", 3),
+        ("تهوية", 3), ("مضخة", 3), ("مضخات", 3), ("مجاري هواء", 3),
+        ("دكت", 3), ("مبادل حراري", 3), ("برج تبريد", 3), ("حمل حراري", 3),
+        ("تدفئة", 3), ("ضغط", 2), ("تدفق", 2), ("انابيب", 2),
+        ("غلاية", 3), ("ضاغط", 3), ("تشيلر", 3), ("محاكاة حريق", 3),
     )),
 )
+
+_AR_ALEF_RE = re.compile(r"[أإآ]")
+_AR_TATWEEL_RE = re.compile(r"\u0640")
+
+
+def _normalize_text(raw):
+    """Lowercases text and folds Arabic diacritics, tatweel, and alef forms."""
+    cleaned = strip_diacritics(raw).lower()
+    cleaned = _AR_TATWEEL_RE.sub("", cleaned)
+    return _AR_ALEF_RE.sub("ا", cleaned)
 
 _BOUNDARY = {}
 
@@ -118,12 +147,21 @@ def _matches(term, text, flat):
     if len(term) <= 4:
         pattern = _BOUNDARY.get(term)
         if pattern is None:
-            # An optional plural "s" is allowed unless the term ends in one
-            # (so "les" never matches "less").
-            plural = "" if term.endswith("s") else "s?"
-            pattern = re.compile(
-                r"(?<![a-z0-9])" + re.escape(term) + plural + r"(?![a-z0-9])"
-            )
+            if term.isascii():
+                # An optional plural "s" is allowed unless the term ends in one
+                # (so "les" never matches "less").
+                plural = "" if term.endswith("s") else "s?"
+                pattern = re.compile(
+                    r"(?<![a-z0-9])" + re.escape(term) + plural + r"(?![a-z0-9])"
+                )
+            else:
+                # Non-ASCII short terms (e.g. Arabic "سد", "حفر") use Unicode
+                # letter/digit boundaries with no English plural suffix.
+                pattern = re.compile(
+                    r"(?<![a-z0-9\u0600-\u06FF])"
+                    + re.escape(term)
+                    + r"(?![a-z0-9\u0600-\u06FF])"
+                )
             _BOUNDARY[term] = pattern
         return pattern.search(text) is not None
     return term in text
@@ -139,7 +177,7 @@ def detect(instruction, paths=()):
   Returns:
     One of :data:`DISCIPLINES`, or "general" when nothing matches.
   """
-    text = strip_diacritics(" ".join((instruction,) + tuple(paths))).lower()
+    text = _normalize_text(" ".join((instruction,) + tuple(paths)))
     flat = text.replace("-", " ")
     scores = {d: 0 for d in DISCIPLINES}
     for discipline, signals in _SIGNALS:

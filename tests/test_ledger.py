@@ -173,3 +173,20 @@ def test_unit_aware_conflicts_normalize_compatible_units():
     ledger2.add("10", "a.md", "s1", unit="m", quantity="span")
     ledger2.add("10", "b.md", "s2", unit="ft", quantity="span")
     assert len(ledger2.conflicts()) == 1
+
+
+def test_unit_aware_conflicts_tolerate_rounding_but_catch_real_drift():
+    rounded = FactLedger()
+    rounded.add("10", "a.md", "s1", unit="m", quantity="span")
+    rounded.add("32.8084", "b.md", "s2", unit="ft", quantity="span")
+    assert rounded.conflicts() == []
+
+    drift = FactLedger()
+    drift.add("10", "a.md", "s1", unit="m", quantity="span")
+    drift.add("10.01", "b.md", "s2", unit="m", quantity="span")
+    assert len(drift.conflicts()) == 1
+
+    dim_mismatch = FactLedger()
+    dim_mismatch.add("10", "a.md", "s1", unit="m", quantity="span")
+    dim_mismatch.add("10", "b.md", "s2", unit="kg", quantity="span")
+    assert len(dim_mismatch.conflicts()) == 1
