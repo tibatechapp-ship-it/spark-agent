@@ -6,6 +6,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- Defined the fix-round false-gap rate in `spark/pipeline.py`
+  (`FALSE_GAP_RATE_LIMIT = 0.10`, `_false_gap_rate`) and added a labeled
+  offline reference set in `tests/test_false_gap_rate.py` covering the 18
+  injected-defect cases plus 3 clean controls (formats, input-context
+  mention, long narrative memo). Extended `tests/test_defect_injection.py`
+  to assert every `fix_round:`/`fix_economics:` field. ROADMAP now records
+  the formula and the offline measurement; the live dev-set false-gap rate
+  still requires the Docker run.
+
 ## [0.3.8] — 2026-12-31
 
 ### Added
