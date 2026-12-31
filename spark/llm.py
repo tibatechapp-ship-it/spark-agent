@@ -30,6 +30,7 @@ tests can substitute a scripted fake model without touching the pipeline.
 
 import asyncio
 import inspect
+import json
 import os
 import re
 
@@ -37,10 +38,25 @@ import openai
 
 MODEL = os.environ.get("MODEL_NAME", "")
 # Highest reasoning effort per model family: max for Claude, GLM, GPT-6 and
-# DeepSeek-V4; high for the others (Gemini refuses max). Overridable.
+# DeepSeek-V4; xhigh for the Gemini models whose gateway tops out there
+# (Neon, Hydrogen, Helium — sending their default "high" instead would
+# silently downgrade them); high for the rest. Overridable.
 MAX_EFFORT_MODELS = ("claude", "glm", "gpt-6", "deepseek-v4")
+XHIGH_EFFORT_MODELS = ("neon", "hydrogen", "helium")
+def _default_effort(model_name):
+    """Returns the highest supported reasoning effort for `model_name`."""
+    low = (model_name or "").lower()
+    if any(m in low for m in MAX_EFFORT_MODELS):
+        return "max"
+    if any(m in low for m in XHIGH_EFFORT_MODELS):
+        return "xhigh"
+    return "high"
+
+
 EFFORT = os.environ.get("SPARK_REASONING_EFFORT") or (
-    "max" if any(m in MODEL.lower() for m in MAX_EFFORT_MODELS) else "high"
+    "max" if any(m in MODEL.lower() for m in MAX_EFFORT_MODELS)
+    else "xhigh" if any(m in MODEL.lower() for m in XHIGH_EFFORT_MODELS)
+    else "high"
 )
 MAX_OUTPUT_TOKENS = int(os.environ.get("SPARK_MAX_OUTPUT_TOKENS", "32000"))
 # Streaming keeps bytes flowing through the egress proxy; disable with
@@ -61,6 +77,49 @@ CONTEXT_FULL = re.compile(
 UNSUPPORTED = re.compile(r"unsupported|not supported|unrecognized|invalid",
                          re.I)
 CACHE_MARK = "claude" in MODEL.lower()
+
+
+def is_claude(model_name=None):
+    name = MODEL if model_name is None else model_name
+    return "claude" in (name or "").lower()
+
+
+
+_SECRET_RX = re.compile(
+    r"(?:Bearer\s+[A-Za-z0-9._\-+/=]{8,}"
+    r"|ghp_[A-Za-z0-9]{10,}"
+    r"|github_pat_[A-Za-z0-9_]{10,}"
+    r"|AIza[A-Za-z0-9_\-]{15,}"
+    r"|sk-[A-Za-z0-9_\-]{12,}"
+    r"|hf_[A-Za-z0-9]{12,}"
+    r'|api[_-]?key["\']?\s*[:=]\s*["\']?[A-Za-z0-9._\-]{10,})',
+    re.I,
+)
+
+
+def _redact_secrets(text):
+    """Redacts credential-like substrings before writing logs."""
+    return _SECRET_RX.sub("[REDACTED]", str(text or ""))
+
+
+def _strip_images(messages):
+    """Returns a copy of `messages` with image_url content blocks replaced by text."""
+    changed = False
+    out = []
+    for msg in messages:
+        content = msg.get("content")
+        if isinstance(content, list):
+            parts = []
+            for item in content:
+                if isinstance(item, dict) and item.get("type") in ("image_url", "input_image"):
+                    changed = True
+                    parts.append({"type": "text", "text": "[image omitted: gateway rejected multimodal input]"})
+                else:
+                    parts.append(item)
+            out.append({**msg, "content": parts})
+        else:
+            out.append(msg)
+    return out, changed
 
 
 class ContextFullError(Exception):
@@ -213,17 +272,22 @@ class ModelClient:
         self.time_left = None
         # Per-read timeout: with streaming this bounds the gap between chunks
         # (the egress proxy's own idle limit is 30 minutes); without streaming
-        # it bounds the whole silent wait for a max-effort reply.
-        self._client = openai.AsyncOpenAI(max_retries=5, timeout=1800)
+        # it bounds the whole silent wait for a max-effort reply. 1800 s: a
+        # max-effort turn can think silently for a quarter hour before its
+        # first byte, and 900 s would cut exactly that boundary and force a
+        # from-scratch retry on the task budget (deadline safety first).
+        # SDK retries stay 0: our own backoff is time_left-aware.
+        self._client = openai.AsyncOpenAI(max_retries=0, timeout=1800)
         # 400 remedies, each applied at most once per client:
         self._drop_stream_options = False
         self._use_max_tokens_field = False
         self._drop_reasoning_effort = False
+        self._drop_images = False
 
     async def _note(self, text):
         """Reports `text` to ``on_error`` when set (sync or async callable)."""
         if self.on_error:
-            result = self.on_error(text)
+            result = self.on_error(_redact_secrets(text))
             if inspect.isawaitable(result):
                 await result
 
@@ -241,7 +305,7 @@ class ModelClient:
     """
         request = {
             "model": self.model,
-            "messages": messages,
+            "messages": _strip_images(messages)[0] if self._drop_images else messages,
             "max_completion_tokens": max_tokens or MAX_OUTPUT_TOKENS,
         }
         if self._use_max_tokens_field:
@@ -255,7 +319,9 @@ class ModelClient:
             # reject a "tools": null body with a 400.
             request["tools"] = tools
             if tool_choice is not None:
-                request["tool_choice"] = tool_choice
+                is_claude_model = "claude" in (self.model or "").lower()
+                if not (is_claude_model and tool_choice not in ("auto",)):
+                    request["tool_choice"] = tool_choice
         if self.stream:
             request["stream"] = True
             if not self._drop_stream_options:
@@ -278,12 +344,16 @@ class ModelClient:
         if "max_completion_tokens" in lower and not self._use_max_tokens_field:
             self._use_max_tokens_field = True
             return True
-        if "reasoning_effort" in lower and UNSUPPORTED.search(err_text):
+        if ("reasoning_effort" in lower or ("reasoning" in lower and "effort" in lower)) and UNSUPPORTED.search(err_text):
             if self.effort in ("max", "xhigh"):
                 self.effort = "high"  # the highest level the endpoint supports
                 return True
             if not self._drop_reasoning_effort:
                 self._drop_reasoning_effort = True
+                return True
+        if any(k in lower for k in ("image_url", "image input", "multimodal", "does not support image")):
+            if not self._drop_images:
+                self._drop_images = True
                 return True
         return False
 

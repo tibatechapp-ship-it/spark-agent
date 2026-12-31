@@ -332,15 +332,11 @@ def test_artifacts_dir_committed_when_present():
 
 def test_license_and_taskbridge_header():
     license_text = (REPO / "LICENSE").read_text(encoding="utf-8")
-    assert "All rights reserved" in license_text, (
-        "the project license is proprietary (all rights reserved)"
+    assert "Apache License" in license_text and "Version 2.0" in license_text, (
+        "PLE competition rules require an open-source Apache 2.0 LICENSE"
     )
-    assert "Apache License" not in license_text.split("4. THIRD-PARTY")[0], (
-        "the proprietary LICENSE must not present itself as Apache-licensed"
-    )
-    notices = (REPO / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
-    assert "Apache License" in notices and "Version 2.0" in notices, (
-        "the Apache 2.0 text for the vendored taskbridge.py must be preserved"
+    assert "All rights reserved" not in license_text[:500], (
+        "LICENSE must not declare proprietary all-rights-reserved terms"
     )
     header = "\n".join(
         (REPO / "taskbridge.py").read_text(encoding="utf-8").splitlines()[:16]

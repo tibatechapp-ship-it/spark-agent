@@ -1,0 +1,346 @@
+"""Multimodal visual inspection for engineering drawings, PDFs, and images.
+
+Closes the #1 gap between text-only harnesses and top PLE competitors:
+- Safely inspects PNG/JPEG/WEBP/GIF images or renders a PDF page inside the
+  task container (using pdftoppm, pypdfium2, or gs — whichever is installed).
+- Transports image bytes over ``session.read_file`` (the protocol's 10 MB
+  path), never over exec stdout: the evaluator head/tail-clips exec output
+  at ~100 KB, which would silently destroy the base64 of any real drawing.
+  ``session.exec`` is used only for the small render-metadata JSON and to
+  render a PDF page into a container-side temp file, and the ``truncated``
+  flag is checked before parsing.
+- Validates file paths against flag injection, enforces magic-byte checks,
+  caps decoded image size to protect token budgets, and caches results.
+- Produces OpenAI-compatible ``image_url`` data-URI blocks that ``spark.llm``
+  automatically falls back from if an endpoint rejects multimodal input.
+"""
+
+import base64
+import json
+import os
+import re
+import shlex
+
+IMAGE_EXT = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+             ".webp": "image/webp", ".gif": "image/gif"}
+MAX_IMAGE_BYTES = 2 * 1024 * 1024  # 2 MiB raw image cap per inspection
+MAX_CACHE_ITEMS = 24
+DEFAULT_DPI = 150
+MIN_DPI = 72
+MAX_DPI = 220
+
+_CACHE = {}
+
+
+def _safe_qpath(path):
+    """Quotes a path safely for POSIX shells, blocking leading-dash options."""
+    p = str(path or "").strip()
+    if not p or "\x00" in p:
+        raise ValueError("invalid empty or null-containing path")
+    if p.startswith("-"):
+        p = "./" + p
+    return shlex.quote(p)
+
+
+def _check_magic(data, mime):
+    """Validates leading magic bytes match the claimed image MIME type."""
+    if mime == "image/png":
+        return data.startswith(b"\x89PNG\r\n\x1a\n")
+    if mime == "image/jpeg":
+        return data.startswith(b"\xff\xd8\xff")
+    if mime == "image/gif":
+        return data.startswith((b"GIF87a", b"GIF89a"))
+    if mime == "image/webp":
+        return len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+    return False
+
+
+def _image_dimensions(data, mime):
+    """Best-effort stdlib header parse for PNG/GIF dimensions (no PIL required)."""
+    if mime == "image/png" and len(data) >= 24 and data[:8] == b"\x89PNG\r\n\x1a\n":
+        w = int.from_bytes(data[16:20], "big")
+        h = int.from_bytes(data[20:24], "big")
+        return w, h
+    if mime == "image/gif" and len(data) >= 10:
+        w = int.from_bytes(data[6:8], "little")
+        h = int.from_bytes(data[8:10], "little")
+        return w, h
+    return None, None
+
+
+def _clamp_int(val, lo, hi, default):
+    try:
+        n = int(val)
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, n))
+
+
+def make_image_block(b64_data, mime="image/png"):
+    """Builds an OpenAI-compatible multimodal content block."""
+    return {
+        "type": "image_url",
+        "image_url": {
+            "url": f"data:{mime};base64,{b64_data}",
+            "detail": "high",
+        },
+    }
+
+
+def clear_cache():
+    """Clears the module-level visual inspection cache."""
+    _CACHE.clear()
+
+
+def _container_render_script(path, page, dpi):
+    """Python script run inside the task container to render one PDF page.
+
+    Prints a *small* JSON line only (render path, size, page count, text
+    hint, or an error) — never image bytes: exec output is clipped by the
+    evaluator, so the rendered PNG is fetched separately via
+    ``session.read_file``.
+    """
+    payload = json.dumps({
+        "path": path,
+        "page": page,
+        "dpi": dpi,
+    })
+    return (
+        "python3 - <<'PY'\n"
+        "import json, os, shutil, subprocess, tempfile\n"
+        f"cfg = json.loads({payload!r})\n"
+        "p = os.path.abspath(cfg['path'])\n"
+        "out = {'ok': False, 'path': p}\n"
+        "pg, dpi = cfg['page'], cfg['dpi']\n"
+        "tmp = tempfile.mkdtemp(prefix='spark_vis_')\n"
+        "out['tmp_dir'] = tmp\n"
+        "try:\n"
+        "    if not os.path.isfile(p):\n"
+        "        out['error'] = 'file not found'\n"
+        "    else:\n"
+        "        prefix = os.path.join(tmp, 'page')\n"
+        "        png_path = None\n"
+        "        if shutil.which('pdfinfo'):\n"
+        "            ir = subprocess.run(['pdfinfo', '--', p], capture_output=True, text=True, timeout=15)\n"
+        "            for iln in (ir.stdout or '').splitlines():\n"
+        "                if iln.lower().startswith('pages:'):\n"
+        "                    try: out['page_count'] = int(iln.split(':', 1)[1].strip())\n"
+        "                    except ValueError: pass\n"
+        "                    break\n"
+        "        if shutil.which('pdftoppm'):\n"
+        "            subprocess.run(['pdftoppm', '-png', '-r', str(dpi), '-f', str(pg), '-l', str(pg), '-singlefile', '--', p, prefix], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)\n"
+        "            cand = prefix + '.png'\n"
+        "            if os.path.isfile(cand): png_path = cand\n"
+        "        if png_path is None:\n"
+        "            try:\n"
+        "                import pypdfium2 as pdfium\n"
+        "                doc = pdfium.PdfDocument(p)\n"
+        "                out['page_count'] = len(doc)\n"
+        "                if 1 <= pg <= len(doc):\n"
+        "                    bmp = doc[pg - 1].render(scale=dpi / 72.0)\n"
+        "                    cand = prefix + '.png'\n"
+        "                    bmp.to_pil().save(cand)\n"
+        "                    png_path = cand\n"
+        "            except Exception:\n"
+        "                pass\n"
+        "        if png_path is None and shutil.which('gs'):\n"
+        "            cand = prefix + '.png'\n"
+        "            subprocess.run(['gs', '-q', '-dNOPAUSE', '-dBATCH', '-sDEVICE=png16m', f'-r{dpi}', f'-dFirstPage={pg}', f'-dLastPage={pg}', f'-sOutputFile={cand}', p], check=True, timeout=45)\n"
+        "            if os.path.isfile(cand): png_path = cand\n"
+        "        text_hint = ''\n"
+        "        if shutil.which('pdftotext'):\n"
+        "            r = subprocess.run(['pdftotext', '-f', str(pg), '-l', str(pg), '-layout', '--', p, '-'], capture_output=True, text=True, timeout=20)\n"
+        "            text_hint = (r.stdout or '')[:1200]\n"
+        "        if png_path and os.path.isfile(png_path):\n"
+        "            out.update({'ok': True, 'render_path': png_path, 'size': os.path.getsize(png_path), 'text_hint': text_hint})\n"
+        "        else:\n"
+        "            out['error'] = 'no PDF renderer available (install pdftoppm/pypdfium2/gs)'\n"
+        "            out['text_hint'] = text_hint\n"
+        "except Exception as exc:\n"
+        "    out['error'] = f'{type(exc).__name__}: {exc}'\n"
+        "print(json.dumps(out))\n"
+        "PY"
+    )
+
+
+def _parse_exec_json(res):
+    """Parses the small JSON line printed by a container script.
+
+    Args:
+        res: The ``session.exec`` result dict.
+
+    Returns:
+        The parsed payload dict, or ``None`` when the output was clipped or
+        unparsable (never guess from a truncated payload).
+    """
+    if res.get("timed_out"):
+        return None
+    if res.get("truncated"):
+        return None  # exec output was clipped: the payload cannot be trusted
+    raw_out = (res.get("output") or "").strip()
+    try:
+        return json.loads(raw_out.splitlines()[-1]) if raw_out else {}
+    except (ValueError, IndexError):
+        return None
+
+
+def _build_result(raw_path, page, dpi, mime, raw_bytes, text_hint, page_count):
+    """Assembles the common result contract from validated raw image bytes."""
+    w, h = _image_dimensions(raw_bytes, mime)
+    dim_note = f" {w}x{h}px" if w and h else ""
+    hint = (text_hint or "").strip()
+    pc = page_count
+    if page is None:
+        page_note = ""
+    elif pc:
+        page_note = f" page {page}/{pc} ({dpi} DPI)"
+    else:
+        page_note = f" page {page} ({dpi} DPI)"
+    summary = (
+        f"Visual loaded: {raw_path}{page_note} [{mime},{dim_note} "
+        f"{len(raw_bytes):,} bytes]. Attached as image block for next turn."
+    )
+    if hint:
+        summary += f"\n\nExtracted text preview:\n{hint[:1000]}"
+    return {
+        "ok": True,
+        "path": raw_path,
+        "page": page,
+        "mime": mime,
+        "width": w,
+        "height": h,
+        "size": len(raw_bytes),
+        "summary": summary,
+        "image_block": make_image_block(
+            base64.b64encode(raw_bytes).decode("ascii"), mime
+        ),
+        "text_hint": hint,
+    }
+
+
+def _fail(raw_path, message, text_hint=""):
+    """Builds the failure result dict."""
+    extra = f"\nText excerpt:\n{text_hint}" if text_hint else ""
+    return {"ok": False, "summary": f"inspect_visual failed for {raw_path}: {message}{extra}"}
+
+
+async def inspect_visual(session, path, page=1, dpi=DEFAULT_DPI, force_refresh=False):
+    """Inspects an image or PDF page inside the task container.
+
+    Image bytes travel over ``session.read_file`` (10 MB protocol path);
+    ``session.exec`` only runs the small PDF-render script whose JSON
+    metadata fits well inside the evaluator's exec-output clip.
+
+    Args:
+        session: Active ``taskbridge.Session``.
+        path: Path to a PNG/JPEG/WEBP/GIF image or PDF file inside the container.
+        page: 1-based page number for PDF files.
+        dpi: Render DPI for PDF pages (clamped to 72..220).
+        force_refresh: Bypass the cache and re-read the file.
+
+    Returns:
+        A dict with ``ok``, ``summary``, ``mime``, ``width``, ``height``,
+        ``image_block`` (OpenAI multimodal dict when valid), and ``text_hint``.
+    """
+    raw_path = str(path or "").strip()
+    if not raw_path or "\x00" in raw_path:
+        return {"ok": False, "summary": "inspect_visual error: invalid path"}
+    ext = os.path.splitext(raw_path)[1].lower()
+    if ext != ".pdf" and ext not in IMAGE_EXT:
+        return {
+            "ok": False,
+            "summary": f"inspect_visual error: unsupported extension {ext!r}",
+        }
+    pg = _clamp_int(page, 1, 500, 1)
+    r_dpi = _clamp_int(dpi, MIN_DPI, MAX_DPI, DEFAULT_DPI)
+    _safe_qpath(raw_path)  # early path sanity & dash guard
+    sid = getattr(session, "task_id", None) or id(session)
+    cache_key = (sid, raw_path, pg, r_dpi)
+    if not force_refresh and cache_key in _CACHE:
+        return _CACHE[cache_key]
+
+    if ext != ".pdf":
+        result = await _inspect_image(session, raw_path, ext)
+    else:
+        result = await _inspect_pdf(session, raw_path, pg, r_dpi)
+
+    if len(_CACHE) >= MAX_CACHE_ITEMS:
+        oldest = next(iter(_CACHE))
+        del _CACHE[oldest]
+    _CACHE[cache_key] = result
+    return result
+
+
+async def _inspect_image(session, raw_path, ext):
+    """Reads a container image file over the 10 MB read_file protocol path."""
+    try:
+        raw_bytes = await session.read_file(raw_path)
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        return _fail(raw_path, f"{type(exc).__name__}: {exc}")
+    if not raw_bytes:
+        return _fail(raw_path, "file is empty")
+    if len(raw_bytes) > MAX_IMAGE_BYTES:
+        return _fail(
+            raw_path,
+            f"image size {len(raw_bytes):,} exceeds the "
+            f"{MAX_IMAGE_BYTES:,}-byte inspection cap",
+        )
+    mime = IMAGE_EXT[ext]
+    if not _check_magic(raw_bytes, mime):
+        return _fail(raw_path, f"magic bytes do not match {mime}")
+    return _build_result(raw_path, None, 0, mime, raw_bytes, "", None)
+
+
+async def _inspect_pdf(session, raw_path, page, dpi):
+    """Renders one PDF page in the container and reads the PNG back."""
+    render_dpi = dpi
+    payload = None
+    for attempt_dpi in (render_dpi, max(MIN_DPI, int(render_dpi * 0.6))):
+        res = await session.exec(_container_render_script(raw_path, page, attempt_dpi))
+        payload = _parse_exec_json(res)
+        if payload is None:
+            return _fail(
+                raw_path,
+                "the render script output was clipped or unparsable",
+            )
+        if payload.get("ok") and payload.get("size", 0) > MAX_IMAGE_BYTES:
+            payload["error"] = (
+                f"rendered page too large ({payload['size']:,} bytes at"
+                f" {attempt_dpi} DPI)"
+            )
+            payload["ok"] = False
+            continue  # one automatic retry at a lower DPI
+        break
+
+    tmp_dir = payload.get("tmp_dir") or ""
+    try:
+        if not payload.get("ok"):
+            msg = payload.get("error") or "unknown error"
+            hint = payload.get("text_hint") or ""
+            return _fail(raw_path, msg, hint)
+        render_path = payload.get("render_path")
+        if not render_path:
+            return _fail(raw_path, "the renderer produced no output file")
+        try:
+            raw_bytes = await session.read_file(render_path)
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            return _fail(raw_path, f"reading the rendered page failed ({type(exc).__name__}: {exc})")
+        if len(raw_bytes) > MAX_IMAGE_BYTES:
+            return _fail(
+                raw_path,
+                f"rendered page is {len(raw_bytes):,} bytes, over the"
+                f" {MAX_IMAGE_BYTES:,}-byte cap; try a lower dpi",
+                payload.get("text_hint") or "",
+            )
+        if not _check_magic(raw_bytes, "image/png"):
+            return _fail(raw_path, "the rendered page is not a valid PNG")
+        return _build_result(
+            raw_path, page, dpi, "image/png", raw_bytes,
+            payload.get("text_hint") or "", payload.get("page_count"),
+        )
+    finally:
+        if tmp_dir:
+            try:  # best-effort cleanup; /tmp in the container is ephemeral
+                await session.exec(f"rm -rf {_safe_qpath(tmp_dir)}")
+            except Exception:  # pylint: disable=broad-exception-caught
+                pass

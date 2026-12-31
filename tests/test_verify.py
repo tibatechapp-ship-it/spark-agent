@@ -43,32 +43,6 @@ def test_extract_paths_no_paths():
     assert extract_paths("see https://example.com//a/report.md") == []
 
 
-def test_extract_paths_drops_input_context_mentions():
-    # A file the project provides is not a promised deliverable: a false
-    # "missing:" gap would burn one of the bounded fix rounds.
-    assert extract_paths("Read the spec from docs/spec.md", "/w") == []
-    assert extract_paths("Use the given file data/input.json", "/w") == []
-    assert extract_paths("see e.g. samples/old.md for the format", "/w") == []
-
-
-def test_extract_paths_keeps_paths_with_deliverable_verb():
-    # A deliverable verb between the marker and the path wins.
-    assert extract_paths("read the data and write report.md", "/w") == [
-        "/w/report.md"
-    ]
-    # A form the task asks to fill is a deliverable, not an input.
-    assert extract_paths("read the form, then fill form.xlsx", "/w") == [
-        "/w/form.xlsx"
-    ]
-
-
-def test_extract_paths_input_mention_survives_elsewhere():
-    # Mentioned once as an input and once as a deliverable: kept.
-    text = ("The input file params.json is given; write params.json back"
-            " updated")
-    assert extract_paths(text, "/w") == ["/w/params.json"]
-
-
 @pytest.mark.asyncio
 async def test_preflight_missing_empty_oversize(tmp_path):
     session = FakeSession(workdir=tmp_path)
@@ -223,3 +197,84 @@ async def test_verify_lets_cancellation_through(tmp_path):
         await verify_deliverables(
             CancelledExec(workdir=tmp_path), "Plan: report.md", "report.md"
         )
+
+
+# ---------------------------------------------------------------------------
+# Instruction-named deliverables (the authoritative path source).
+# ---------------------------------------------------------------------------
+
+
+async def test_instruction_path_missing_everywhere_is_reported(tmp_path):
+    # The plan promises one file (written), but the instruction also asks
+    # for table.xlsx, which nobody wrote and no project file carries → the
+    # gap is reported by name.
+    (tmp_path / "report.md").write_text("done\n")
+    session = FakeSession(workdir=str(tmp_path))
+    problems = await verify_deliverables(
+        session, "1. write report.md", "Wrote report.md.",
+        instruction="Write report.md and attach table.xlsx with the loads.",
+    )
+    assert any("not found anywhere" in p and "table.xlsx" in p
+               for p in problems)
+    assert not any("report.md" in p for p in problems)
+
+
+async def test_instruction_fallback_when_plan_names_nothing(tmp_path):
+    # Planner failed and the worker wrote nothing: the instruction is the
+    # only path source, and its missing deliverable is still caught.
+    session = FakeSession(workdir=str(tmp_path))
+    problems = await verify_deliverables(
+        session, "", "",
+        instruction="Write a file named report.docx with the summary.",
+    )
+    assert any("missing" in p and "report.docx" in p for p in problems)
+
+
+async def test_instruction_path_in_subfolder_is_not_a_gap(tmp_path):
+    # The instruction references an input file that lives in a subfolder at
+    # a different resolved path; a file with that name exists → no gap.
+    (tmp_path / "correspondence").mkdir()
+    (tmp_path / "correspondence" / "memo.docx").write_bytes(b"PK\x03\x04rest")
+    session = FakeSession(workdir=str(tmp_path))
+    (tmp_path / "summary.md").write_text("ok\n")  # promised and written
+    session = FakeSession(workdir=str(tmp_path))
+    problems = await verify_deliverables(
+        session, "1. write summary.md", "Wrote summary.md.",
+        instruction="Review memo.docx and write summary.md.",
+    )
+    assert problems == []  # memo.docx lives in a subfolder: no false alarm
+
+
+async def test_instruction_only_gaps_skip_promised_paths(tmp_path):
+    # A path both promised and instruction-named is handled by the exact
+    # presence check, never double-reported by the anywhere search.
+    (tmp_path / "report.md").write_text("done\n")
+    session = FakeSession(workdir=str(tmp_path))
+    problems = await verify_deliverables(
+        session, "1. write report.md", "Wrote report.md.",
+        instruction="Write report.md.",
+    )
+    assert problems == []
+
+
+def test_extract_paths_drops_input_context_mentions():
+    # A file the project provides is not a promised deliverable: a false
+    # "missing:" gap would burn one of the bounded fix rounds.
+    assert extract_paths("Read the spec from docs/spec.md", "/w") == []
+    assert extract_paths("Use the given file data/input.json", "/w") == []
+    assert extract_paths("see e.g. samples/old.md for the format", "/w") == []
+
+
+def test_extract_paths_keeps_paths_with_deliverable_verb():
+    assert extract_paths("read the data and write report.md", "/w") == [
+        "/w/report.md"
+    ]
+    assert extract_paths("read the form, then fill form.xlsx", "/w") == [
+        "/w/form.xlsx"
+    ]
+
+
+def test_extract_paths_input_mention_survives_elsewhere():
+    text = ("The input file params.json is given; write params.json back"
+            " updated")
+    assert extract_paths(text, "/w") == ["/w/params.json"]

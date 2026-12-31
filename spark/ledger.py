@@ -237,3 +237,100 @@ class FactLedger:
         if hidden > 0:
             table += f"\n\n({hidden} more fact{'s' if hidden != 1 else ''} not shown)"
         return table
+
+
+VALID_STATUSES = ("pass", "fail", "unknown")
+
+
+class ConstraintCheck:
+    """One engineering safety/code/feasibility constraint record."""
+
+    def __init__(self, cid, description, kind="hard", status="unknown",
+                 evidence="", margin=None):
+        self.cid = str(cid).strip()
+        self.description = str(description).strip()
+        self.kind = "hard" if str(kind).lower() == "hard" else "soft"
+        st = str(status).lower().strip()
+        self.status = st if st in VALID_STATUSES else "unknown"
+        self.evidence = str(evidence or "").strip()
+        self.margin = None if margin is None else str(margin).strip()
+
+    def to_dict(self):
+        return {
+            "cid": self.cid,
+            "description": self.description,
+            "kind": self.kind,
+            "status": self.status,
+            "evidence": self.evidence,
+            "margin": self.margin,
+        }
+
+
+class ConstraintLedger:
+    """Tracks hard (G=0 gate) and soft (p) engineering constraints.
+
+  PLE scores constraint-and-objective items as s = 0.4*p + 0.6*G*O'.
+  A single failed hard safety or feasibility constraint zeroes G and
+  caps the deliverable at 0.4. Recording checks here lets the verifier
+  block premature PASS verdicts whenever any hard constraint fails.
+  """
+
+    def __init__(self):
+        self._checks = {}
+
+    def record(self, cid, description, kind="hard", status="unknown",
+               evidence="", margin=None):
+        if not str(cid or "").strip():
+            raise ValueError("a constraint check requires a non-empty id")
+        item = ConstraintCheck(
+            cid, description, kind=kind, status=status,
+            evidence=evidence, margin=margin,
+        )
+        self._checks[item.cid] = item
+        return item
+
+    def all(self):
+        return list(self._checks.values())
+
+    def failed_hard(self):
+        return [
+            c for c in self._checks.values()
+            if c.kind == "hard" and c.status == "fail"
+        ]
+
+    def unknown_hard(self):
+        return [
+            c for c in self._checks.values()
+            if c.kind == "hard" and c.status == "unknown"
+        ]
+
+    def hard_gate(self):
+        """Returns 1 when no hard constraint has failed, else 0."""
+        return 0 if self.failed_hard() else 1
+
+    def pass_fraction(self):
+        """Fraction of recorded constraints currently marked pass."""
+        total = len(self._checks)
+        if not total:
+            return 1.0
+        passed = sum(1 for c in self._checks.values() if c.status == "pass")
+        return passed / total
+
+    def to_dict(self):
+        return {
+            "hard_gate": self.hard_gate(),
+            "pass_fraction": round(self.pass_fraction(), 4),
+            "constraints": [c.to_dict() for c in self._checks.values()],
+        }
+
+    def render(self, limit=80):
+        if not self._checks or limit <= 0:
+            return ""
+        rows = [
+            f"| {c.cid} | {c.kind} | {c.status} | {c.description[:80]} | {c.evidence[:80]} |"
+            for c in list(self._checks.values())[:limit]
+        ]
+        return (
+            "| id | kind | status | constraint | evidence |\n"
+            "|---|---|---|---|---|\n" + "\n".join(rows)
+        )

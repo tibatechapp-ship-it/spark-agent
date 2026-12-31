@@ -4,6 +4,46 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] — 2026-12-31
+
+### Added
+
+- Multimodal visual inspection (`spark/vision.py` + `inspect_visual`
+  tool): renders PDF drawing pages in the task container (pdftoppm /
+  pypdfium2 / gs, whichever is installed) and attaches high-detail
+  image blocks for vision-capable models, with an automatic text-only
+  fallback when an endpoint rejects multimodal input. Image bytes
+  travel over the protocol's 10 MB `read_file` path — never over exec
+  stdout, which the evaluator clips at ~100 KB (this bug was caught in
+  review and fixed before merge, with a 150 KB regression test).
+- Instruction-driven deliverable verification: paths, parts, and
+  constraints extracted from the task instruction itself; deliverables
+  named there but written nowhere in the project are reported.
+- Deliverable forensics: XLSX formula-error scanning (#REF!, #DIV/0!),
+  DOCX placeholder detection, IFC sanity checks, zip-bomb guards, and
+  a hard-constraint gate (G=0/G=1) with a constraint ledger.
+- Six more verified engineering tools (16 + AABB clash checker):
+  LMTD heat exchanger, rectangular duct friction (Huebscher), AISC
+  steel tension LRFD, cantilever UDL, point-load beam, hydrostatic
+  wall, orifice flow, three-phase feeder losses.
+- Proactive context compaction, deliverable heartbeat nudges, MCP
+  catalog search (mcp_find/mcp_call), secret redaction in transport
+  logs, and a turnkey 29-task dev-set runner
+  (`scripts/run_ple_29_tasks.sh`) with regrade and checks-only modes.
+
+### Changed
+
+- Transport per-read timeout restored to 1800 s: a max-effort turn can
+  think silently for a quarter hour before its first byte, and 900 s
+  cut exactly that boundary, forcing from-scratch retries against the
+  task budget.
+- LICENSE is now Apache 2.0: the competition's official submission
+  requirements mandate an Apache-2.0 or MIT license on the pinned
+  commit, superseding the earlier proprietary text.
+- `extract_paths` drops input-context-only mentions ("read from X",
+  "given X", "e.g. X"), so files the project provides cannot burn the
+  bounded fix rounds as false gaps.
+
 ## [0.2.0] — 2026-12-31
 
 ### Added

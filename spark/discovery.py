@@ -21,6 +21,13 @@ TEXT_EXT = {
 }
 SKIP_DIRS = {"node_modules", ".git", "__pycache__"}
 
+# Extensions text_extract can pull readable text from with the tools the
+# container offers (PDF and Office carry most PLE engineering content).
+EXTRACT_EXT = (
+    ".pdf", ".docx", ".doc", ".xlsx", ".xlsm", ".xls", ".pptx", ".eml",
+    ".ifc", ".dxf",
+)
+
 # find -printf format: size <TAB> path. Busybox find lacks -printf, so a
 # plain listing is the fallback when the sized listing comes back empty.
 _PRINT_FORMAT = "-printf '%s\\t%p\\n'"
@@ -259,14 +266,22 @@ async def _plain_text(session, path, limit):
     return _clip(content, limit)
 
 
+def _safe_qpath(path):
+    """Shell-quotes a path and prefixes leading dashes with ``./``."""
+    s = str(path)
+    if s.startswith("-"):
+        s = "./" + s
+    return shlex.quote(s)
+
+
 async def _pdf_text(session, path, tools, limit):
     """Extracts PDF text with pdftotext or a Python library, else ""."""
-    qpath = shlex.quote(path)
+    qpath = _safe_qpath(path)
     cap = max(4 * limit, 8192)
     if tools.get("pdftotext"):
         out = await _run(
             session,
-            f"pdftotext -layout -l 30 {qpath} - 2>/dev/null | head -c {cap}",
+            f"pdftotext -layout -l 30 -- {qpath} - 2>/dev/null | head -c {cap}",
         )
         if out.strip():
             return _clip(out, limit)
@@ -312,7 +327,7 @@ async def _sheet_text(session, path, tools, limit, legacy):
         or tools.get("pandas")
     )):
         return ""
-    qpath = shlex.quote(path)
+    qpath = _safe_qpath(path)
     cap = max(4 * limit, 8192)
     if not legacy and tools.get("openpyxl"):
         script = (
@@ -357,7 +372,7 @@ async def _sheet_text(session, path, tools, limit, legacy):
 
 async def _docx_text(session, path, tools, limit):
     """Extracts Word text via python-docx, else an unzip XML strip."""
-    qpath = shlex.quote(path)
+    qpath = _safe_qpath(path)
     cap = max(4 * limit, 8192)
     if tools.get("python3") and tools.get("docx"):
         script = (
@@ -394,7 +409,7 @@ async def _pptx_text(session, path, tools, limit):
     """Extracts slide text from PowerPoint via an unzip XML strip, else ""."""
     if not tools.get("unzip"):
         return ""
-    qpath = shlex.quote(path)
+    qpath = _safe_qpath(path)
     cap = max(4 * limit, 8192)
     out = await _run(
         session,
@@ -446,3 +461,12 @@ async def text_extract(session, path, limit=4000):
             return await preview(session, path, limit)
         except Exception:  # pylint: disable=broad-exception-caught
             return f"[could not extract {path}]"
+
+
+# Rich document/CAD extensions handled by text_extract().
+EXTRACT_EXT = (".pdf", ".xlsx", ".xlsm", ".xls", ".docx", ".pptx", ".ifc", ".dxf")
+
+
+def cleanup_session(session):
+    """Releases cached probe results for ``session``."""
+    _PROBE_CACHE.pop(_session_key(session), None)

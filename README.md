@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/tibatechapp-ship-it/spark-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/tibatechapp-ship-it/spark-agent/actions/workflows/ci.yml)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![License: Proprietary](https://img.shields.io/badge/license-proprietary-red)](LICENSE)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![Benchmark](https://img.shields.io/badge/benchmark-PLE--Bench-009FDB)](https://ple-bench.com)
 
 </div>
@@ -145,10 +145,8 @@ and makes no network calls beyond the model endpoint it is given.
 
 ## License
 
-Proprietary, published as source-available code: viewing and forking on
-GitHub are governed by GitHub's Terms of Service; every other right is
-reserved and requires the owner's written permission — no use, running,
-or redistribution, including submitting this code or a derivative to any
-benchmark (see [LICENSE](LICENSE)). The vendored `taskbridge.py` is the
-exception: it remains under Apache 2.0 per
+Apache License 2.0 — an open-source license is required by the
+[competition's submission requirements](https://www.kaggle.com/competitions/physical-engineerings-last-exam/overview/submission-requirements)
+(the pinned commit must carry an Apache-2.0 or MIT `LICENSE`). The
+vendored `taskbridge.py` also remains under Apache 2.0 per
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
