@@ -1,0 +1,128 @@
+# SPARK Agent — Development Roadmap
+
+This is the working plan for taking SPARK from a passing PLE-Bench entry
+to a reliably scoring one. Every milestone carries measurable acceptance
+criteria; nothing is "done" because it was written, only because it was
+measured. The plan is maintained alongside [CHANGELOG.md](CHANGELOG.md):
+shipped items move there, upcoming items live here.
+
+## Objectives
+
+The four properties the competition actually scores, in priority order:
+
+| # | Objective | Measured as |
+|---|---|---|
+| O1 | Deadline safety | fraction of tasks that send `done` before the deadline; target 100% — the harness must never forfeit |
+| O2 | Deliverable completeness | programmatic pass rate: every path the task requests exists, non-empty, and format-valid |
+| O3 | Numerical correctness | key values recomputed by an independent method (verified tools, verifier role) with units intact |
+| O4 | Budget efficiency | token spend per task within the competition allowance; no context exhaustion |
+
+## Baseline (v0.2.0)
+
+- 13 deterministic engineering tools, each independently verified with
+  hand-checked golden values (structural 4, civil 3, electrical 3,
+  mechanical 3).
+- Staged pipeline with per-stage time budgets and bounded fix rounds.
+- 190 passing tests (unit, integration, end-to-end protocol, style guard)
+  plus an offline serve smoke — no Docker, no model key.
+- Programmatic deliverable verification with input-context-aware path
+  extraction.
+
+## Workstreams
+
+### W1 — Deterministic tool library
+
+Cover the calculations the dev set actually asks for.
+
+- Inventory the 29 public dev tasks; tabulate every numeric request and
+  map it to an existing tool or a gap. Grow the library gap-first, not
+  formula-book-first.
+- Every tool ships with ≥2 independent checks, ≥3 golden cases, sabotage
+  tests, and dimension-checked parameters — the standard set by the
+  existing thirteen.
+- Candidate families: RC section capacity (rectangular stress block),
+  steel connection checks, trapezoidal/open-channel sections, detention
+  storage, fault-current estimation, heat exchangers, fan and pump
+  affinity laws, engineering economics (present and annual worth).
+- Target: 24 tools by M2 close; acceptance = the dev-set tabulation shows
+  ≥70% of numeric requests served by a verified tool.
+
+### W2 — Verification depth
+
+- Instruction-driven checklists: parse the task instruction itself (not
+  just plan and summary) for required paths, parts, and constraints; feed
+  the checklist to both the verifier role and the programmatic checks.
+- Deliverable builders: validated xlsx/docx generation recipes for the
+  container's python3, documented in the worker prompt, so binary
+  deliverables stop being a per-task improvisation.
+- False-PASS measurement: inject known-defective deliverables into
+  synthetic tasks; the verifier layer must catch ≥90% of injected defects
+  (wrong format, missing part, wrong magnitude).
+- Fix-round economics: log gap counts and dispositions per round; the
+  false-gap rate must stay below 10% of reported gaps.
+
+### W3 — Transport robustness
+
+- Stream resumption: today a cut stream restarts the turn from scratch.
+  Design a resumable path (keep partial text, continue with a nudge)
+  behind `SPARK_STREAM_RESUME=1`, default off until measured on the dev
+  set.
+- Gateway remedy table: record each 400 remedy as it fires per endpoint
+  family (Claude, Gemini, GPT, GLM, DeepSeek) from dev-set logs; make the
+  remedy order data-driven.
+- Chaos tests in CI: fake gateways that drop mid-stream, return empty
+  streams, reject a parameter once, and burst 429s.
+
+### W4 — Retrieval quality
+
+- Sheet-aware chunking: index spreadsheets per sheet and drawings by
+  sheet and title-block text, not as whole files.
+- Tune BM25 parameters and reciprocal-rank-fusion weights on the dev
+  set; measure "relevant file found in top-k" against the files the
+  verified solution actually used.
+- Keep the offline constraint: no embeddings, no network.
+
+### W5 — Time-budget calibration
+
+- Instrument stage timings (orient/plan/work/verify/fix) and nudge counts
+  in the run log; aggregate per task across dev-set runs.
+- Tune `SPARK_PLAN_SHARE` and `SPARK_CHECK_SHARE` from measured overrun
+  and starvation data, not intuition. The success metric is the
+  deliverables-on-disk-before-verify rate; target ≥95% of tasks.
+- Keep the invariant: a step never starts unless it can finish.
+
+### W6 — Operations
+
+- Kit check in CI: the `artifacts/` gate test (currently skipped until
+  the owner runs the dev set) must run green before every submission.
+- Release discipline: tag `vX.Y.Z` per CHANGELOG entry; keep the suite
+  under ten seconds so it runs on every push.
+
+## Milestones
+
+| Milestone | Target | Scope | Acceptance |
+|---|---|---|---|
+| M1 | 2027-01-31 | W2 checklists and builders, W3 chaos tests, W1 gap tabulation | suite ≥230 tests; verifier catches ≥90% of injected defects; no new runtime dependencies |
+| M2 | 2027-02-28 | W1 to 24 tools, W5 calibration over the full 29-task dev set | 100% `done` before deadline across two full runs; deliverable presence ≥85% measured programmatically; false-gap rate <10% |
+| M3 | 2027-03-31 | W4 retrieval tuning, W3 stream-resume decision, submission hardening | dev-set score trends upward across 3 runs; kit check green; submission.yaml validated |
+
+## Risk register
+
+| Risk | Likelihood | Impact | Mitigation | Trigger to act |
+|---|---|---|---|---|
+| Verifier false PASS (over-trust) | Medium | High | programmatic checks stay mandatory; injected-defect suite (W2) | defect catch rate <90% |
+| False gaps burn fix rounds | Medium | Medium | input-context extraction (shipped in 0.2.0); gap dedup; per-round economics logging | false-gap rate >10% |
+| Context exhaustion on long tasks | Medium | Medium | clipping and shortening (shipped); ledger render caps; usage telemetry | any task ends without `done` |
+| Protocol drift from the competition repo | Low | High | vendored `taskbridge.py` pinned; diff on upstream release | upstream protocol release |
+| Model variance across runs | High | Medium | repeat-run variance measurement (5 tasks × 3 runs) before drawing tuning conclusions | variance exceeds the score trend |
+| Token budget overrun | Medium | High | per-stage budgets (shipped); output caps; usage reported per call | usage over allowance on any task |
+
+## Process
+
+- Trunk-based development: short-lived feature branches → PR → CI (tests,
+  style guard, submission schema) → review → merge. Every commit keeps
+  the suite green; mechanical changes are AST-verified.
+- Every PR states what changed, how it was verified (tests, measurements),
+  and which roadmap item it advances.
+- This roadmap is reviewed after each milestone; changes to it are
+  committed like code.

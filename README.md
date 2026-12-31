@@ -98,6 +98,8 @@ Environment variables (all optional):
 | `SPARK_MAX_FIX_ROUNDS` | `2` | verifier → worker fix rounds |
 | `SPARK_MAX_OUTPUT_TOKENS` | `32000` | per-call output cap |
 | `SPARK_REASONING_EFFORT` | model-specific | override the reasoning level |
+| `SPARK_STREAM` | `1` | stream model responses (`0` for endpoints without streaming) |
+| `SPARK_DEBUG` | off | `1` logs full tracebacks at every degradation point |
 
 The model endpoint comes from the evaluator at runtime (`MODEL_NAME`,
 `OPENAI_BASE_URL`, `OPENAI_API_KEY`) — the harness itself contains no keys
@@ -131,6 +133,7 @@ and makes no network calls beyond the model endpoint it is given.
 - [INSTALL.md](INSTALL.md) — local install, run, and offline smoke
 - [CONTRIBUTING.md](CONTRIBUTING.md) — development setup and conventions
 - [OPERATIONS.md](OPERATIONS.md) — running the dev set and submitting
+- [ROADMAP.md](ROADMAP.md) — development plan: objectives, workstreams, milestones, risks
 - [CHANGELOG.md](CHANGELOG.md)
 - [SECURITY.md](SECURITY.md)
 - Protocol reference: [`docs/protocol.md`](https://github.com/google-research/ple/blob/main/docs/protocol.md) in the competition repository
@@ -142,7 +145,10 @@ and makes no network calls beyond the model endpoint it is given.
 
 ## License
 
-Proprietary — all rights reserved. Cloning, copying, distribution, or
-derivative work is not permitted without the owner's written permission;
-see [LICENSE](LICENSE). The vendored `taskbridge.py` is the exception: it
-remains under Apache 2.0 per [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Proprietary, published as source-available code: viewing and forking on
+GitHub are governed by GitHub's Terms of Service; every other right is
+reserved and requires the owner's written permission — no use, running,
+or redistribution, including submitting this code or a derivative to any
+benchmark (see [LICENSE](LICENSE)). The vendored `taskbridge.py` is the
+exception: it remains under Apache 2.0 per
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
