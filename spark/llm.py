@@ -4,13 +4,23 @@ Wraps the OpenAI-compatible Chat Completions API (the evaluator provides
 ``OPENAI_BASE_URL`` / ``OPENAI_API_KEY`` / ``MODEL_NAME`` for every supported
 model) with the behavior the PLE protocol demands:
 
-- generous client timeout (reasoning models can think silently for many
-  minutes; the egress proxy closes idle connections at 30 minutes),
+- **streaming by default** (``SPARK_STREAM=0`` disables): the egress proxy
+  closes connections idle for 30 minutes, and a max-effort reasoning turn
+  can think silently for a quarter hour before its first byte — a stream
+  keeps bytes flowing and per-chunk reads well inside the client timeout.
+  A stream that ends without a finish reason, or with nothing at all, is a
+  transient fault and is retried from scratch (partial output discarded so
+  the model never sees a truncated turn);
+- **400 parameter remedies**: when an endpoint rejects a field this client
+  sends (``stream_options``, ``max_completion_tokens``, or a
+  ``reasoning_effort`` level it does not support), the field is dropped or
+  downgraded once and the call retried, before the error is surfaced;
 - retry with exponential backoff on rate limits, server errors, dropped
-  connections, and replies with no choices; never on plain 400s except
-  context overflow (handled by the caller by shortening the conversation),
+  connections, and empty replies; never on plain 400s except context
+  overflow (raised as :class:`ContextFullError` for the caller to shorten
+  the conversation);
 - retry sleeps capped at the task deadline (``time_left`` hook) and a log
-  hook (``on_error``) so the pipeline can trace transport problems,
+  hook (``on_error``) so the pipeline can trace transport problems;
 - token usage reporting through a callback the pipeline wires to
   ``session.usage``.
 
@@ -33,6 +43,11 @@ EFFORT = os.environ.get("SPARK_REASONING_EFFORT") or (
     "max" if any(m in MODEL.lower() for m in MAX_EFFORT_MODELS) else "high"
 )
 MAX_OUTPUT_TOKENS = int(os.environ.get("SPARK_MAX_OUTPUT_TOKENS", "32000"))
+# Streaming keeps bytes flowing through the egress proxy; disable with
+# SPARK_STREAM=0 (some proxies and fakes speak only request/response).
+STREAM_ENABLED = os.environ.get("SPARK_STREAM", "1") not in (
+    "0", "false", "no",
+)
 # Seconds between retries once the SDK's own quick retries are exhausted.
 RETRY_WAITS = (5, 15, 30, 60, 120)
 # How endpoints word a 400 saying the conversation no longer fits the context
@@ -42,6 +57,9 @@ CONTEXT_FULL = re.compile(
     r"|exceed[^.]{0,40}(token|context)",
     re.I,
 )
+# How endpoints word "this parameter/level is not supported".
+UNSUPPORTED = re.compile(r"unsupported|not supported|unrecognized|invalid",
+                         re.I)
 CACHE_MARK = "claude" in MODEL.lower()
 
 
@@ -50,7 +68,11 @@ class ContextFullError(Exception):
 
 
 class EmptyReplyError(RuntimeError):
-  """The model answered with no choices (a transient gateway fault)."""
+  """The model answered with nothing at all (a transient gateway fault)."""
+
+
+class StreamCutError(RuntimeError):
+  """A stream ended without a finish reason; the reply is incomplete."""
 
 
 class Reply:
@@ -68,8 +90,109 @@ class Reply:
     self.turn = turn  # raw assistant message dict
 
 
+def _usage_tuple(usage):
+  """Extracts ``(input, output, cache_read)`` from a usage object or None."""
+  if not usage:
+    return None
+  details = getattr(usage, "prompt_tokens_details", None)
+  return (
+      getattr(usage, "prompt_tokens", 0) or 0,
+      getattr(usage, "completion_tokens", 0) or 0,
+      getattr(details, "cached_tokens", 0) or 0,
+  )
+
+
+def _model_dump_safe(message):
+  """Dumps a pydantic message/delta to a dict, tolerating plain dicts."""
+  if isinstance(message, dict):
+    return dict(message)
+  dump = getattr(message, "model_dump", None)
+  if dump is not None:
+    try:
+      return dump(exclude_none=True)
+    except TypeError:
+      return dump()
+  return dict(vars(message))
+
+
+def _merge_extra(target, source, skip):
+  """Copies unknown `source` keys into `target` for round-trip safety.
+
+  Some gateways attach fields the OpenAI schema does not name (Gemini
+  thought signatures, provider routing hints); dropping them breaks
+  endpoints that require them back verbatim, so anything not explicitly
+  handled is carried onto the outgoing turn.
+
+  Args:
+    target: Dict receiving the extra keys (modified in place).
+    source: Raw delta/tool-call dict.
+    skip: Key names this caller already handles.
+  """
+  for key, value in source.items():
+    if key not in skip and key not in target and value is not None:
+      target[key] = value
+
+
+def _collect_stream_chunk(chunk, state):
+  """Accumulates one Chat Completions stream chunk into `state`.
+
+  Args:
+    chunk: One streamed chunk object (or dict) from the endpoint.
+    state: Accumulator dict with ``text``, ``calls``, ``finish_reason``,
+      ``usage``, ``reasoning``, and ``extra`` keys.
+  """
+  usage = getattr(chunk, "usage", None)
+  if usage:
+    state["usage"] = _usage_tuple(usage)
+  if isinstance(chunk, dict):
+    choices = chunk.get("choices") or []
+    choice = choices[0] if choices else None
+    delta = choice.get("delta") if isinstance(choice, dict) else None
+    finish = choice.get("finish_reason") if isinstance(choice, dict) else None
+    raw_delta = delta if isinstance(delta, dict) else {}
+  else:
+    choices = getattr(chunk, "choices", None) or []
+    choice = choices[0] if choices else None
+    delta = getattr(choice, "delta", None)
+    finish = getattr(choice, "finish_reason", None)
+    raw_delta = _model_dump_safe(delta) if delta is not None else {}
+  if finish:
+    state["finish_reason"] = finish
+  content = raw_delta.get("content")
+  if isinstance(content, str):
+    state["text"].append(content)
+  elif isinstance(content, list):
+    for part in content:
+      if isinstance(part, dict) and isinstance(part.get("text"), str):
+        state["text"].append(part["text"])
+  for key in ("reasoning_content", "reasoning"):
+    value = raw_delta.get(key)
+    if isinstance(value, str) and value:
+      state["reasoning"] = state.get("reasoning", "") + value
+  _merge_extra(state["extra"], raw_delta,
+               {"content", "tool_calls", "reasoning_content", "reasoning",
+                "role"})
+  for call in raw_delta.get("tool_calls") or []:
+    entry = state["calls"].setdefault(
+        call.get("index", 0),
+        {"id": "", "type": "function",
+         "function": {"name": "", "arguments": ""}},
+    )
+    if call.get("id"):
+      entry["id"] = call["id"]
+    if call.get("type"):
+      entry["type"] = call["type"]
+    function = call.get("function") or {}
+    if function.get("name"):
+      entry["function"]["name"] += function["name"]
+    if function.get("arguments"):
+      entry["function"]["arguments"] += function["arguments"]
+    _merge_extra(entry, call, {"index", "id", "type", "function"})
+    _merge_extra(entry["function"], function, {"name", "arguments"})
+
+
 class ModelClient:
-  """Chat Completions client with retries and usage reporting.
+  """Chat Completions client with streaming, retries, and usage reporting.
 
   Attributes:
     on_usage: optional async callable ``(model, input, output, cached)`` the
@@ -78,17 +201,24 @@ class ModelClient:
       invoked for every model call that is retried (transport log).
     time_left: optional callable returning the seconds left on the task
       clock (or ``None``); retry sleeps never outlast it.
+    stream: whether requests stream (default :data:`STREAM_ENABLED`).
   """
 
-  def __init__(self, model=None, effort=None):
+  def __init__(self, model=None, effort=None, stream=None):
     self.model = model or MODEL
     self.effort = effort or EFFORT
+    self.stream = STREAM_ENABLED if stream is None else bool(stream)
     self.on_usage = None
     self.on_error = None
     self.time_left = None
-    # Non-streaming: a max-effort response can take over 15 minutes before
-    # any bytes arrive, so the timeout matches the egress idle limit.
+    # Per-read timeout: with streaming this bounds the gap between chunks
+    # (the egress proxy's own idle limit is 30 minutes); without streaming
+    # it bounds the whole silent wait for a max-effort reply.
     self._client = openai.AsyncOpenAI(max_retries=5, timeout=1800)
+    # 400 remedies, each applied at most once per client:
+    self._drop_stream_options = False
+    self._use_max_tokens_field = False
+    self._drop_reasoning_effort = False
 
   async def _note(self, text):
     """Reports `text` to ``on_error`` when set (sync or async callable)."""
@@ -97,50 +227,170 @@ class ModelClient:
       if inspect.isawaitable(result):
         await result
 
+  def _build_request(self, messages, tools, tool_choice, max_tokens):
+    """Builds the Chat Completions request body for the current remedies.
+
+    Args:
+      messages: OpenAI chat messages (already cache-marked if needed).
+      tools: OpenAI tool definitions, or ``None``/empty for a plain turn.
+      tool_choice: "auto", "none", or a named choice (only sent with tools).
+      max_tokens: Output cap; ``None`` uses :data:`MAX_OUTPUT_TOKENS`.
+
+    Returns:
+      The request kwargs dict for ``chat.completions.create``.
+    """
+    request = {
+        "model": self.model,
+        "messages": messages,
+        "max_completion_tokens": max_tokens or MAX_OUTPUT_TOKENS,
+    }
+    if self._use_max_tokens_field:
+      # An endpoint that rejected max_completion_tokens gets max_tokens.
+      del request["max_completion_tokens"]
+      request["max_tokens"] = max_tokens or MAX_OUTPUT_TOKENS
+    if self.effort and not self._drop_reasoning_effort:
+      request["reasoning_effort"] = self.effort
+    if tools:
+      # A plain turn omits tools and tool_choice entirely: several gateways
+      # reject a "tools": null body with a 400.
+      request["tools"] = tools
+      if tool_choice is not None:
+        request["tool_choice"] = tool_choice
+    if self.stream:
+      request["stream"] = True
+      if not self._drop_stream_options:
+        request["stream_options"] = {"include_usage": True}
+    return request
+
+  def _maybe_remedy_400(self, err_text):
+    """Adjusts one request parameter an endpoint rejected, once each.
+
+    Args:
+      err_text: The 400 error message text.
+
+    Returns:
+      True when a remedy was applied and the call should be retried.
+    """
+    lower = err_text.lower()
+    if "stream_options" in lower and not self._drop_stream_options:
+      self._drop_stream_options = True
+      return True
+    if "max_completion_tokens" in lower and not self._use_max_tokens_field:
+      self._use_max_tokens_field = True
+      return True
+    if "reasoning_effort" in lower and UNSUPPORTED.search(err_text):
+      if self.effort in ("max", "xhigh"):
+        self.effort = "high"  # the highest level the endpoint supports
+        return True
+      if not self._drop_reasoning_effort:
+        self._drop_reasoning_effort = True
+        return True
+    return False
+
+  def _parse_non_stream(self, response):
+    """Turns a non-streamed response object into a :class:`Reply`."""
+    choices = getattr(response, "choices", None) or []
+    if not choices or getattr(choices[0], "message", None) is None:
+      raise EmptyReplyError("the model returned no choices")
+    message = choices[0].message
+    turn = _model_dump_safe(message)
+    return Reply(
+        text=getattr(message, "content", None) or "",
+        tool_calls=turn.get("tool_calls") or [],
+        finish_reason=getattr(choices[0], "finish_reason", None),
+        usage=_usage_tuple(getattr(response, "usage", None)),
+        turn=turn,
+    )
+
+  async def _consume_stream(self, response):
+    """Accumulates a streamed response into a :class:`Reply`.
+
+    Args:
+      response: The async-iterable stream from ``create``; a non-iterable
+        object with ``choices`` (a unit-test fake) is parsed directly.
+
+    Returns:
+      The assembled :class:`Reply`.
+
+    Raises:
+      EmptyReplyError: The stream carried nothing at all.
+      StreamCutError: The stream ended without a finish reason and with no
+        tool calls (the reply is incomplete; retry from scratch).
+    """
+    if hasattr(response, "choices") and not hasattr(response, "__aiter__"):
+      return self._parse_non_stream(response)
+    state = {"text": [], "calls": {}, "finish_reason": None, "usage": None,
+             "reasoning": "", "extra": {}}
+    async for chunk in response:
+      _collect_stream_chunk(chunk, state)
+    if not state["finish_reason"] and not state["calls"] and not state["text"]:
+      raise EmptyReplyError("the model returned an empty stream")
+    if not state["finish_reason"] and not state["calls"]:
+      raise StreamCutError("stream ended without a finish_reason")
+    text = "".join(state["text"])
+    tool_calls = [state["calls"][k] for k in sorted(state["calls"])]
+    turn = {"role": "assistant", "content": text}
+    if tool_calls:
+      turn["tool_calls"] = tool_calls
+    if state["reasoning"]:
+      turn["reasoning_content"] = state["reasoning"]
+    _merge_extra(turn, state["extra"], set())
+    return Reply(
+        text=text,
+        tool_calls=tool_calls,
+        finish_reason=state["finish_reason"],
+        usage=state["usage"],
+        turn=turn,
+    )
+
   async def chat(self, messages, tools=None, *, tool_choice="auto",
                  max_tokens=None):
     """Sends one chat completion request and returns a :class:`Reply`.
 
-    Retries rate limits, server errors, dropped connections, and replies
-    with an empty ``choices`` list, with backoff. Raises
+    Retries rate limits, server errors, dropped connections, empty replies,
+    and cut-off streams with backoff; applies a one-time parameter remedy
+    when an endpoint rejects a field this client sends. Raises
     :class:`ContextFullError` on a 400 that says the conversation is too
     long (the caller should shorten it and retry), and re-raises any other
     error once the retries are exhausted.
 
     Args:
       messages: OpenAI chat messages (already cache-marked if needed).
-      tools: OpenAI tool definitions, or ``None``/empty for a plain turn;
-        a plain turn omits ``tools`` and ``tool_choice`` entirely, because
-        several gateways reject a ``tools: null`` body with a 400.
+      tools: OpenAI tool definitions, or ``None``/empty for a plain turn.
       tool_choice: "auto", "none", or a named choice (sent only with tools).
       max_tokens: output cap; defaults to :data:`MAX_OUTPUT_TOKENS`.
+
+    Returns:
+      The assembled :class:`Reply`.
     """
-    request = {
-        "model": self.model,
-        "messages": messages,
-        "reasoning_effort": self.effort,
-        "max_completion_tokens": max_tokens or MAX_OUTPUT_TOKENS,
-    }
-    if tools:
-      request["tools"] = tools
-      if tool_choice is not None:
-        request["tool_choice"] = tool_choice
     waits = iter(RETRY_WAITS)
+    remedies_left = 4
     while True:
+      request = self._build_request(messages, tools, tool_choice, max_tokens)
       try:
         response = await self._client.chat.completions.create(**request)
-        choices = getattr(response, "choices", None) or []
-        if not choices or getattr(choices[0], "message", None) is None:
-          raise EmptyReplyError("the model returned no choices")
-      except (openai.APIError, EmptyReplyError) as exc:
+        reply = (await self._consume_stream(response) if self.stream
+                 else self._parse_non_stream(response))
+      except (openai.APIError, EmptyReplyError, StreamCutError) as exc:
         status = getattr(exc, "status_code", None)
         if (isinstance(exc, openai.APIError) and status == 400
             and CONTEXT_FULL.search(str(exc))):
           raise ContextFullError(str(exc)) from exc
+        if (isinstance(exc, openai.APIError) and status == 400
+            and remedies_left > 0 and self._maybe_remedy_400(str(exc))):
+          remedies_left -= 1
+          await self._note(
+              f"model parameter remedy applied ({str(exc)[:160]})"
+          )
+          continue
         wait = next(waits, None)
-        if wait is None or not (
-            status is None or status in (408, 409, 429) or status >= 500
-        ):
+        retryable = (
+            isinstance(exc, (EmptyReplyError, StreamCutError))
+            or status is None
+            or status in (408, 409, 429)
+            or status >= 500
+        )
+        if wait is None or not retryable:
           raise
         left = self.time_left() if self.time_left else None
         if left is not None:
@@ -151,33 +401,11 @@ class ModelClient:
         )
         await asyncio.sleep(wait)
         continue
-      if response.usage and self.on_usage:
-        details = getattr(response.usage, "prompt_tokens_details", None)
-        await self.on_usage(
-            self.model,
-            response.usage.prompt_tokens,
-            response.usage.completion_tokens,
-            getattr(details, "cached_tokens", 0) or 0,
-        )
-      message = choices[0].message
-      usage = None
-      if response.usage:
-        usage = (
-            response.usage.prompt_tokens,
-            response.usage.completion_tokens,
-            (getattr(getattr(response.usage, "prompt_tokens_details", None),
-                     "cached_tokens", 0) or 0),
-        )
-      # model_dump keeps fields such as Gemini thought signatures intact, so
-      # the turn can be sent back verbatim in the conversation history.
-      turn = message.model_dump(exclude_none=True)
-      return Reply(
-          text=message.content or "",
-          tool_calls=turn.get("tool_calls") or [],
-          finish_reason=getattr(choices[0], "finish_reason", None),
-          usage=usage,
-          turn=turn,
-      )
+      if reply.usage and self.on_usage:
+        result = self.on_usage(self.model, *reply.usage)
+        if inspect.isawaitable(result):
+          await result
+      return reply
 
 
 def make_client():
