@@ -87,8 +87,8 @@ def _parse_find(output):
   entries = []
   for line in output.splitlines():
     line = line.rstrip("\r")
-    if not line:
-      continue
+    if not line or line.startswith("find:"):
+      continue  # blank or a find error ("find: '/x': No such file...")
     size, tab, path = line.partition("\t")
     if tab and size.isdigit():
       entry_size = int(size)
@@ -104,9 +104,10 @@ def _parse_find(output):
 async def inventory_detailed(session):
   """Lists the project files with their sizes.
 
-  Runs one GNU ``find -printf`` (a second, plain ``find`` only when the
-  container's find cannot print sizes) and returns path/size dicts sorted
-  by path.
+  Runs one GNU ``find -printf``; the plain ``find`` fallback is used only
+  when the sized form is unsupported (a non-zero exit or an error line
+  such as busybox emits), not when the listing is legitimately empty —
+  an empty project must not cost a second request.
 
   Args:
     session: Active ``taskbridge.Session``.
@@ -121,8 +122,13 @@ async def inventory_detailed(session):
       result = await session.exec(_find_command(sized))
     except Exception:  # pylint: disable=broad-exception-caught
       return [{"path": p, "size": s} for p, s in sorted(entries)]
-    entries = _parse_find(result.get("output", ""))
-    if entries:
+    output = result.get("output", "")
+    entries = _parse_find(output)
+    # The plain-find fallback is only for a find that cannot -printf
+    # (non-zero exit or an error line); an empty listing is a valid
+    # result and must not cost a second request.
+    unsupported = result.get("exit_code") != 0 or "find: " in output
+    if not sized or not unsupported:
       break
   return [{"path": p, "size": s} for p, s in sorted(entries)]
 

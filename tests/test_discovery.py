@@ -80,16 +80,42 @@ def test_inventory_parses_sized_find_output():
 
 
 def test_inventory_falls_back_when_find_cannot_print_sizes():
-  # The -printf attempt yields nothing (busybox find); the plain listing
-  # runs next and paths still come back, with unknown sizes.
+  # Busybox find rejects -printf with an error and a non-zero exit; the
+  # plain listing runs next and paths still come back, unknown sizes.
   session = FakeSession("disc-2", exec_map={
-      "-printf": "",
+      "-printf": {
+          "exit_code": 1,
+          "output": "find: unrecognized option: -printf",
+          "truncated": False, "timed_out": False,
+      },
       "-print": "./x.txt\n./y.md\n",
   })
   assert run(discovery.inventory(session)) == ["x.txt", "y.md"]
   detailed = run(discovery.inventory_detailed(session))
   assert [d["path"] for d in detailed] == ["x.txt", "y.md"]
   assert all(d["size"] is None for d in detailed)
+
+
+def test_empty_listing_costs_one_request():
+  # GNU find on an empty directory exits 0 with no output; that is a
+  # valid empty listing, not an unsupported -printf, so no fallback find
+  # may run (each extra request shifts protocol request numbering).
+  session = FakeSession("disc-empty", default_exec={
+      "exit_code": 0, "output": "", "truncated": False, "timed_out": False,
+  })
+  assert run(discovery.inventory(session)) == []
+  assert len(session.exec_calls) == 1, session.exec_calls
+
+
+def test_find_error_lines_are_not_paths():
+  # A failing find (missing workdir) reports errors on stdout+stderr;
+  # those lines must not be treated as project files.
+  session = FakeSession("disc-err", default_exec={
+      "exit_code": 1,
+      "output": "find: '/app': No such file or directory",
+      "truncated": False, "timed_out": False,
+  })
+  assert run(discovery.inventory(session)) == []
 
 
 def test_inventory_survives_exec_failure():

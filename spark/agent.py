@@ -442,7 +442,8 @@ async def run_tool(session, fn, mcp_map=None, ledger=None, state=None):
       return context.clip(await mcp.call(session, server, name, args))
     return f"error: there is no tool named {name}"
   # ValueError also covers content with an unpaired surrogate.
-  except (taskbridge.TaskError, KeyError, ValueError, TypeError) as exc:
+  except (taskbridge.TaskError, KeyError, ValueError, TypeError, OSError,
+          asyncio.TimeoutError) as exc:
     return f"error: {type(exc).__name__}: {exc}"
 
 
@@ -709,6 +710,11 @@ async def solve(session):
           until(CHECK_SHARE), final=True, mcp_map=mcp_map, ledger=lg,
           state=state,
       )
+    except taskbridge.Cancelled:
+      # The task was cancelled mid-work: deliver the best summary so far
+      # (final_message already holds the worker's last recorded text)
+      # rather than letting the cancellation kill the final message.
+      await _safe_log(session, "work: cancelled; delivering best so far")
     except Exception as exc:  # pylint: disable=broad-exception-caught
       await _safe_log(
           session,
@@ -790,6 +796,10 @@ async def solve(session):
                          ledger=lg, state=state)
           or summary
       )
+    except taskbridge.Cancelled:
+      # Deliver what exists; the evaluator is closing the session.
+      await _safe_log(session, "verify: cancelled; delivering best so far")
+      break
     except Exception as exc:  # pylint: disable=broad-exception-caught
       await _safe_log(session, f"verify: skipped ({type(exc).__name__}: {exc})")
       break

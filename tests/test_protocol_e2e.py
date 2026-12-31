@@ -92,7 +92,12 @@ async def test_deliverable(tmp_path, monkeypatch):
 
   assert evaluator.error is None
   assert evaluator.done is not None, "the harness must finish with done"
-  assert evaluator.done["final_message"] == FINAL
+  # The final message is the model's summary followed by the evidence
+  # footer naming the deliverable (visible to rubric judges).
+  final = evaluator.done["final_message"]
+  assert final.startswith(FINAL)
+  assert "SPARK evidence" in final
+  assert "Deliverables written: report.md" in final
   assert (workdir / "report.md").read_text() == REPORT
   assert evaluator.usages, "token usage was never reported"
   assert model.exhausted == 0, "the pipeline made more model calls than scripted"
