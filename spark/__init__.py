@@ -12,6 +12,10 @@ Package layout (one owner per module; public signatures are contracts):
 - ``ledger``     evidence ledger: engineering values tied to their sources
 - ``mcp``        task MCP server integration (when the task provides servers)
 - ``verify``     programmatic deliverable checks independent of the model
+- ``engineering`` deterministic engineering calculation solvers
+- ``engverify``  independent mathematical checks for engineering solvers
+- ``units``      unit conversion and dimensional helpers
+- ``vision``     PDF drawing rendering and multimodal image attachment
 """
 
-__version__ = "0.1.0"
+__version__ = "0.3.0"

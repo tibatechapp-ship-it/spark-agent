@@ -97,6 +97,7 @@ Environment variables (all optional):
 | `SPARK_CHECK_SHARE` | `0.25` | task-time fraction reserved for verify + fix |
 | `SPARK_MAX_FIX_ROUNDS` | `2` | verifier → worker fix rounds |
 | `SPARK_MAX_OUTPUT_TOKENS` | `32000` | per-call output cap |
+| `SPARK_COMPACT_AT_TOKENS` | `150000` | token threshold for proactive context compaction |
 | `SPARK_REASONING_EFFORT` | model-specific | override the reasoning level |
 | `SPARK_STREAM` | `1` | stream model responses (`0` for endpoints without streaming) |
 | `SPARK_DEBUG` | off | `1` logs full tracebacks at every degradation point |
@@ -125,7 +126,11 @@ and makes no network calls beyond the model endpoint it is given.
 | `spark/retrieval.py` | BM25 + reciprocal-rank fusion over indexed file text |
 | `spark/ledger.py` | Evidence ledger with quantity-aware conflict detection |
 | `spark/mcp.py` | Task MCP server integration |
-| `spark/verify.py` | Programmatic deliverable checks |
+| `spark/verify.py` | Programmatic deliverable checks and forensics |
+| `spark/engineering.py` | Deterministic engineering solvers (16 tools + AABB clash check) |
+| `spark/engverify.py` | Independent mathematical checks for engineering solvers |
+| `spark/units.py` | Unit conversion and dimensional helpers |
+| `spark/vision.py` | PDF drawing rendering and multimodal image inspection |
 | `tests/` | Unit, integration, and end-to-end protocol tests |
 
 ## Documentation

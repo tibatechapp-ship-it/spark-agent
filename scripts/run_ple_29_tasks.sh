@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Turnkey runner to generate, verify, and package all 29 official PLE dev-set artifacts
-# for tibatechapp-ship-it/spark-agent (branch: feat/spark-v2-ple-ready @ 9245067).
+# for tibatechapp-ship-it/spark-agent (branch: main).
 #
 # Run on Linux, macOS, or Windows (inside WSL 2 under ~, NOT /mnt/c).
 # Requirements: git, Docker (>=6 CPUs, >=16.25 GB RAM, ample disk), uv,

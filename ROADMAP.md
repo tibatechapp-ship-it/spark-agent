@@ -17,16 +17,24 @@ The four properties the competition actually scores, in priority order:
 | O3 | Numerical correctness | key values recomputed by an independent method (verified tools, verifier role) with units intact |
 | O4 | Budget efficiency | token spend per task within the competition allowance; no context exhaustion |
 
-## Baseline (v0.2.0)
+## Baseline (v0.3.0)
 
-- 13 deterministic engineering tools, each independently verified with
-  hand-checked golden values (structural 4, civil 3, electrical 3,
-  mechanical 3).
-- Staged pipeline with per-stage time budgets and bounded fix rounds.
-- 190 passing tests (unit, integration, end-to-end protocol, style guard)
-  plus an offline serve smoke — no Docker, no model key.
-- Programmatic deliverable verification with input-context-aware path
-  extraction.
+- 16 deterministic engineering tools plus `aabb_clash_check`, each
+  independently verified with hand-checked golden values (structural,
+  civil, electrical, and mechanical disciplines).
+- Multimodal visual inspection (`spark/vision.py`) transporting PDF
+  drawing renders over the 10 MB `read_file` protocol path, with
+  automatic text-only fallback.
+- Staged pipeline with per-stage time budgets, 1800 s per-read timeout,
+  proactive context compaction, and bounded fix rounds.
+- 247 tests (unit, integration, end-to-end protocol, style guard,
+  submission schema; `test_artifacts_dir_committed_when_present` skipped
+  until `artifacts/` is generated) plus an offline serve smoke — no
+  Docker, no model key.
+- Instruction-driven deliverable verification with input-context-aware
+  path extraction, XLSX/DOCX/IFC forensics, zip-bomb guards, and a
+  hard-constraint gate (`G=0/G=1`).
+- Apache-2.0 license verified against competition submission rules.
 
 ## Workstreams
 
@@ -39,7 +47,7 @@ Cover the calculations the dev set actually asks for.
   formula-book-first.
 - Every tool ships with ≥2 independent checks, ≥3 golden cases, sabotage
   tests, and dimension-checked parameters — the standard set by the
-  existing thirteen.
+  existing sixteen tools.
 - Candidate families: RC section capacity (rectangular stress block),
   steel connection checks, trapezoidal/open-channel sections, detention
   storage, fault-current estimation, heat exchangers, fan and pump
@@ -49,17 +57,20 @@ Cover the calculations the dev set actually asks for.
 
 ### W2 — Verification depth
 
-- Instruction-driven checklists: parse the task instruction itself (not
-  just plan and summary) for required paths, parts, and constraints; feed
-  the checklist to both the verifier role and the programmatic checks.
+- Instruction-driven checklists *(shipped in v0.3.0)*: parses the task
+  instruction itself (not just plan and summary) for required paths,
+  parts, and constraints; feeds the checklist to both the verifier role
+  and the programmatic checks.
 - Deliverable builders: validated xlsx/docx generation recipes for the
   container's python3, documented in the worker prompt, so binary
   deliverables stop being a per-task improvisation.
 - False-PASS measurement: inject known-defective deliverables into
   synthetic tasks; the verifier layer must catch ≥90% of injected defects
   (wrong format, missing part, wrong magnitude).
-- Fix-round economics: log gap counts and dispositions per round; the
-  false-gap rate must stay below 10% of reported gaps.
+- Fix-round economics *(partial in v0.3.0: gap dedup and input-context
+  extraction shipped; per-round logging remains open)*: log gap counts
+  and dispositions per round; the false-gap rate must stay below 10%
+  of reported gaps.
 
 ### W3 — Transport robustness
 

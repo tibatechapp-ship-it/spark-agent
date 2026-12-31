@@ -19,17 +19,15 @@ Python 3.12+ is required.
 
 | Branch | Role |
 |---|---|
-| `main` | stable; always green, always submittable |
-| `integration` | active development; feature branches merge here first |
-| `feat/<area>` | focused work (one owner, one concern) |
+| `main` | trunk; always green, always submittable |
+| `feat/<area>` | short-lived focused work (one owner, one concern) |
 
-Keep changes scoped: one branch, one concern. Merge into `integration`
-only with tests passing; `main` takes integration states that have passed
-the full suite.
+Keep changes scoped: one branch, one concern. Open a pull request into
+`main` and merge only after CI passes the full suite.
 
 ## Style
 
-- Python 3.12, **2-space indentation**, Google-style docstrings.
+- Python 3.12, **PEP 8 four-space indentation** (enforced by `tests/test_style.py`), Google-style docstrings.
 - Every module has a module docstring explaining its role; every public
   function documents its arguments and return value.
 - **Pinned dependencies only** (`==`) in `requirements.txt`. Runtime code
