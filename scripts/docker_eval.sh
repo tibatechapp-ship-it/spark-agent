@@ -72,8 +72,19 @@ if [[ ! -f "$ENV_FILE" ]]; then
   exit 1
 fi
 
-# Validate required keys without sourcing or printing secret values.
-for key in HF_TOKEN MODEL_PROXY_URL MODEL_PROXY_KEY; do
+# Preflight downloads and verifies the gated dataset but makes no model calls,
+# so it must not require proxy credentials. Never source or print secret values.
+NEEDS_MODEL_CREDENTIALS=1
+for arg in "$@"; do
+  if [[ "$arg" == "--preflight-only" ]]; then
+    NEEDS_MODEL_CREDENTIALS=0
+  fi
+done
+REQUIRED_KEYS=(HF_TOKEN)
+if [[ "$NEEDS_MODEL_CREDENTIALS" -eq 1 ]]; then
+  REQUIRED_KEYS+=(MODEL_PROXY_URL MODEL_PROXY_KEY)
+fi
+for key in "${REQUIRED_KEYS[@]}"; do
   if ! grep -Eq "^[[:space:]]*(export[[:space:]]+)?${key}=[^[:space:]#].*" "$ENV_FILE"; then
     echo "ERROR: Required non-empty key $key is missing from $ENV_FILE." >&2
     exit 1
