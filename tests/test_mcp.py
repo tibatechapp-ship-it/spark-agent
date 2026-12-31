@@ -319,3 +319,10 @@ def test_call_error_paths_return_strings():
     dead = FakeSession("mcp-12", fail_init=("apps",))
     out = run(mcp.call(dead, "apps", "search_mail", {}))
     assert isinstance(out, str) and out.startswith("error:")
+
+
+def test_mangle_always_respects_64_char_limit_for_long_server():
+    state = mcp._state(None)
+    name = mcp._mangle("a" * 70, "some_very_long_tool_name_" * 2, set(), state)
+    assert len(name) <= 64
+    assert "__" in name

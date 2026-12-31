@@ -124,7 +124,7 @@ def test_guidance_packs_are_compact_and_substantive():
     expectations = {
         "civil": ("Terzaghi", "Manning", "qult", "kN/m³"),
         "structural": ("ASCE 7", "AISC", "L/360", "kN"),
-        "electrical": ("215.2", "310.15", "2·L·R·I", "kVA"),
+        "electrical": ("215.2", "310.15", "R·cosφ+X·sinφ", "kVA"),
         "mechanical": ("cp", "ASHRAE", "D*", "kW"),
     }
     for discipline, keys in expectations.items():
@@ -147,3 +147,13 @@ def _probe_instruction(discipline):
     }
     assert detect(probes[discipline]) == discipline
     return probes[discipline]
+
+
+def test_prompt_and_guidance_include_clash_tool_and_unit_labels():
+    from spark import disciplines, prompts
+
+    assert "check_aabb_clash" in prompts.WORKER
+    civil = disciplines.guidance_for("drainage channel sizing")
+    assert "1/n" in civil and "US customary" in civil
+    elec = disciplines.guidance_for("feeder voltage drop sizing")
+    assert "X·sinφ" in elec

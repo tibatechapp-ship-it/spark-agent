@@ -57,6 +57,9 @@ checking (SI and imperial); list_engineering_tools shows the catalog.
 predicted), call sim_error_metrics with observed_json and predicted_json \
 to quantify RMSE, bias, and MAE, and state the convergence verdict \
 before you cite any simulation result.
+- For 3D MEP/BIM routing, equipment placement, or clearance checks, \
+call check_aabb_clash with boxes_json and min_clearance to detect hard \
+clashes and clearance violations deterministically.
 - Carry units through every calculation and state them in every result.
 - Base every number on the project files or a stated standard; never invent \
 data. Label any assumption you must make.

@@ -218,9 +218,12 @@ def _sanitize(text):
 
 def _mangle(server, original, used, state):
     prefix = _sanitize(server)
-    base = f"{prefix}__{_sanitize(original)}"
+    orig = _sanitize(original)
+    if len(prefix) > 32:
+        prefix = prefix[:32].rstrip("_-") or "s"
+    base = f"{prefix}__{orig}"
     if len(base) > 64:
-        base = f"{prefix}__{_sanitize(original)[: max(1, 64 - len(prefix) - 2)]}"
+        base = f"{prefix}__{orig[: max(1, 64 - len(prefix) - 2)]}"
     name, attempt = base, 1
     while (
         name in used

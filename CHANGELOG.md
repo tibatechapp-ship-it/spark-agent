@@ -6,6 +6,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.5] — 2026-12-31
+
+### Fixed
+- **`spark/mcp.py` (`_mangle`):** bounded sanitized server prefix length
+  to 32 characters so mangled tool names always respect OpenAI's
+  64-character hard limit even for very long MCP server names.
+- **`spark/disciplines.py`:** aligned civil Manning guidance with its SI
+  header (`1/n`, noting `1.49/n` for US customary) and included the
+  reactance term `X·sinφ` in electrical voltage-drop guidance.
+
+### Changed
+- **`spark/prompts.py`:** surfaced `check_aabb_clash` in `WORKER` for
+  3D MEP/BIM routing and clearance checks.
+- Synced `scripts/ple_29_tasks_manifest.json`, `ROADMAP.md`,
+  `docs/MODEL_COMPARISON_REPORT.md`, and `docs/TOOL_GAP_ANALYSIS.md` to
+  `v0.3.5`.
+
 ## [0.3.4] — 2026-12-31
 
 ### Fixed
