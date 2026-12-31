@@ -17,7 +17,10 @@ def _files(tmp_path, token="hf-test"):
             "tasks_repo": "google/physical-engineerings-last-exam",
             "tasks_revision": "a" * 40,
             "total_tasks": 2,
-            "tasks": [\n                {"id": "task-one", "files": 1, "bytes": 12},\n                {"id": "task-two", "files": 1, "bytes": 12},\n            ],
+            "tasks": [
+                {"id": "task-one", "files": 1, "bytes": 12},
+                {"id": "task-two", "files": 1, "bytes": 12},
+            ],
         }),
         encoding="utf-8",
     )
