@@ -11,7 +11,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import httpx  # pylint: disable=wrong-import-position
+try:
+  import httpx  # pylint: disable=wrong-import-position
+except ImportError:  # openai>=3 depends on httpx2 instead
+  import httpx2 as httpx  # pylint: disable=wrong-import-position
 import openai  # pylint: disable=wrong-import-position
 import pytest  # pylint: disable=wrong-import-position
 
