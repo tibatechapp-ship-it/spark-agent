@@ -544,7 +544,9 @@ def sim_error_metrics(observed, predicted):
     """Convergence/error metrics for paired simulation runs (CFD/FDS grids).
 
   Returns RMSE, bias (mean predicted minus mean observed), MAE, the max
-  absolute error, the count, and a relative RMSE verdict. The invariants
+  absolute error, the count, and a relative RMSE verdict. If the mean
+  absolute observed value is zero, relative RMSE is undefined and is returned
+  as ``None`` with verdict ``no_relative_scale``. The invariants
   ``RMSE >= |bias|`` (Jensen) and ``max_abs >= RMSE`` are checked before
   returning, so a corrupted metric can never leave the function silently.
   """
