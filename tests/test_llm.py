@@ -485,3 +485,19 @@ def test_claude_keeps_none_tool_choice_for_wrap_up(monkeypatch):
     assert req_none.get("tool_choice") == "none"
     req_req = client._build_request(MESSAGES, TOOLS, tool_choice="required", max_tokens=100)
     assert "tool_choice" not in req_req
+
+
+
+def test_glm_52_uses_max_reasoning_effort(monkeypatch):
+    """PLE's GLM 5.2 gateway supports max; keep SPARK's default explicit."""
+    import importlib
+
+    monkeypatch.delenv("SPARK_REASONING_EFFORT", raising=False)
+    monkeypatch.setenv("MODEL_NAME", "glm-5.2")
+    importlib.reload(llm)
+    assert llm.EFFORT == "max"
+    assert llm.ModelClient().effort == "max"
+
+    # Restore module globals for tests that run after this one.
+    monkeypatch.setenv("MODEL_NAME", "fake-model")
+    importlib.reload(llm)
