@@ -1,0 +1,107 @@
+"""PLE development-set manifest and immutable source-pin integrity tests."""
+
+import json
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+MANIFEST = ROOT / "scripts" / "ple_29_tasks_manifest.json"
+RUNNER = ROOT / "scripts" / "run_ple_29_tasks.sh"
+
+
+def _pin(runner_text, variable):
+    prefix = variable + '="'
+    line = next((line for line in runner_text.splitlines()
+                 if line.startswith(prefix)), None)
+    assert line is not None, f"runner must declare {variable}"
+    value = line[len(prefix):-1] if line.endswith('"') else ""
+    assert re.fullmatch(r"[0-9a-f]{40}", value), (
+        f"{variable} must be an immutable 40-character SHA"
+    )
+    return value
+
+
+def test_manifest_matches_declared_29_task_set():
+    manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    tasks = manifest["tasks"]
+    ids = [task["id"] for task in tasks]
+    assert manifest["total_tasks"] == 29
+    assert len(tasks) == 29
+    assert len(set(ids)) == 29
+    assert all(re.fullmatch(r"[a-z0-9-]+", task_id) for task_id in ids)
+    assert all(re.fullmatch(r"[0-9a-f]{64}", task["sha256"]) for task in tasks)
+    assert manifest["dataset_version"]
+    assert re.fullmatch(r"[0-9a-f]{40}", manifest["tasks_revision"])
+
+
+def test_harness_pin_matches_manifest():
+    manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    runner = RUNNER.read_text(encoding="utf-8")
+    assert _pin(runner, "EXPECTED_HARNESS_COMMIT") == manifest["harness_commit"]
+    assert manifest["harness_branch"] == "eval/ple-candidate-v0.3.5"
+    assert 'HARNESS_BRANCH="${HARNESS_BRANCH:-eval/ple-candidate-v0.3.5}"' in runner
+    wrapper = (ROOT / "scripts" / "docker_eval.sh").read_text(encoding="utf-8")
+    assert 'HARNESS_BRANCH=${HARNESS_BRANCH:-eval/ple-candidate-v0.3.5}' in wrapper
+
+
+def test_ple_evaluator_pin_matches_manifest():
+    manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    runner = RUNNER.read_text(encoding="utf-8")
+    assert _pin(runner, "EXPECTED_PLE_COMMIT") == manifest["ple_repo_commit"]
+    assert manifest["ple_repo"] == "google-research/ple"
+
+
+def test_checks_only_subset_is_exactly_twelve_manifest_tasks():
+    manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    runner = RUNNER.read_text(encoding="utf-8")
+    match = re.search(r'^CHECKS_TASKS="([^"]+)"$', runner, re.MULTILINE)
+    assert match, "runner must declare the checks-only task subset"
+    selected = match.group(1).split(",")
+    known = {task["id"] for task in manifest["tasks"]}
+    assert len(selected) == 12
+    assert len(set(selected)) == 12
+    assert set(selected) <= known
+
+
+def test_subset_runs_do_not_claim_full_artifact_readiness():
+    runner = RUNNER.read_text(encoding="utf-8")
+    partial_guard = runner.index(
+        'if [[ "$CHECKS_ONLY" -eq 1 || -n "$TASKS_ARG" ]]; then'
+    )
+    full_artifact_gate = runner.index("# 5. Validate artifacts/ structure")
+    assert partial_guard < full_artifact_gate
+    assert "PARTIAL RUN COMPLETE" in runner[partial_guard:full_artifact_gate]
+
+
+def test_runner_downloads_from_its_own_pinned_manifest():
+    runner = RUNNER.read_text(encoding="utf-8")
+    assert '"$SCRIPT_DIR/ple_29_tasks_manifest.json"' in runner
+    assert "$HARNESS_DIR/scripts/ple_29_tasks_manifest.json" not in runner
+
+
+def test_generated_artifacts_use_a_separate_submission_branch():
+    runner = RUNNER.read_text(encoding="utf-8")
+    assert 'git -C "$HARNESS_DIR" switch -c "$SUBMISSION_BRANCH"' in runner
+    assert "push submission branch" in runner
+    assert "push branch '$HARNESS_BRANCH'" not in runner
+
+
+def test_submission_branch_resume_checks_candidate_ancestry():
+    runner = RUNNER.read_text(encoding="utf-8")
+    assert 'git -C "$HARNESS_DIR" switch "$SUBMISSION_BRANCH"' in runner
+    assert "merge-base --is-ancestor" in runner
+
+
+def test_candidate_is_checked_out_detached_at_the_pinned_sha():
+    runner = RUNNER.read_text(encoding="utf-8")
+    assert 'git -C "$HARNESS_DIR" checkout --detach "$EXPECTED_HARNESS_COMMIT"' in runner
+    assert 'git -C "$HARNESS_DIR" rev-parse "origin/$HARNESS_BRANCH"' in runner
+
+
+def test_preflight_mode_exits_after_pinned_dataset_download():
+    runner = RUNNER.read_text(encoding="utf-8")
+    guard = runner.index('if [[ "$PREFLIGHT_ONLY" -eq 1 ]]; then')
+    regrade = runner.index("# 3. Re-grade shortcut")
+    assert guard < regrade
+    assert "PREFLIGHT PASSED" in runner[guard:regrade]
+    assert "--preflight-only" in runner

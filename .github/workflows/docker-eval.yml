@@ -1,0 +1,83 @@
+name: Docker evaluation runner
+
+on:
+  pull_request:
+    paths:
+      - "Dockerfile.eval"
+      - "scripts/docker_eval.sh"
+      - "scripts/run_ple_29_tasks.sh"
+      - "scripts/ple/**"
+      - "docs/DOCKER_EVALUATION.md"
+      - ".github/workflows/docker-eval.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  image-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build evaluation tools image
+        run: docker build -f Dockerfile.eval -t spark-agent-ple-eval:ci .
+      - name: Check shell syntax
+        run: bash -n scripts/docker_eval.sh scripts/run_ple_29_tasks.sh
+      - name: Verify tools and runner entrypoint
+        run: |
+          docker run --rm --entrypoint /bin/bash spark-agent-ple-eval:ci -lc '
+            docker --version
+            docker compose version
+            git --version
+            uv --version
+            uv python find 3.12
+            command -v harbor
+            harbor --help >/dev/null
+            test -x /opt/spark-agent/scripts/run_ple_29_tasks.sh
+            test -f /opt/spark-agent/scripts/ple/download_ple_tasks.py
+            test -f /opt/spark-agent/scripts/ple_29_tasks_manifest.json
+            python3 -m json.tool /opt/spark-agent/scripts/ple_29_tasks_manifest.json >/dev/null
+            python3 -m py_compile /opt/spark-agent/scripts/ple/download_ple_tasks.py
+            /opt/spark-agent/scripts/run_ple_29_tasks.sh --help
+          '
+
+  official-kit-validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install uv
+        run: python -m pip install --disable-pip-version-check uv
+      - name: Checkout pinned official PLE evaluator
+        run: |
+          PLE_COMMIT="$(python -c 'import json; print(json.load(open("scripts/ple_29_tasks_manifest.json"))["ple_repo_commit"])')"
+          git init /tmp/ple
+          git -C /tmp/ple remote add origin https://github.com/google-research/ple.git
+          git -C /tmp/ple fetch --depth 1 origin "$PLE_COMMIT"
+          git -C /tmp/ple checkout --detach FETCH_HEAD
+          test "$(git -C /tmp/ple rev-parse HEAD)" = "$PLE_COMMIT"
+      - name: Install official kit dependencies
+        run: uv sync --project /tmp/ple
+      - name: Cross-check manifest against official dev set
+        run: |
+          python - <<'PY'
+          import json
+          import re
+          from pathlib import Path
+
+          manifest = json.loads(Path("scripts/ple_29_tasks_manifest.json").read_text())
+          official_text = Path("/tmp/ple/eval/dev_set.yaml").read_text()
+          repo_match = re.search(r"^tasks_repo: ([^\s#]+)$", official_text, re.MULTILINE)
+          official_ids = re.findall(r"^- id: ([a-z0-9-]+)$", official_text, re.MULTILINE)
+          manifest_ids = [task["id"] for task in manifest["tasks"]]
+          assert repo_match and manifest["tasks_repo"] == repo_match.group(1)
+          assert manifest_ids == official_ids, "manifest task IDs/order differ from official dev set"
+          assert len(manifest_ids) == manifest["total_tasks"] == 29
+          print(f"Verified {len(manifest_ids)} manifest tasks against the pinned official dev set.")
+          PY
+      - name: Validate SPARK submission with official kit
+        run: cd /tmp/ple && uv run python -m kit validate "$GITHUB_WORKSPACE"

@@ -1,0 +1,60 @@
+# Docker-based PLE evaluation
+
+This runner packages the host tools (Docker CLI, Git, Bash, Python 3.12, uv, Docker Compose 2.30.3, and
+Harbor 0.20.0 with websockets) in a reproducible Debian-based container. It uses the host Docker daemon
+to launch the official isolated PLE task containers.
+
+## Requirements
+
+- Linux x86_64 host with the local Docker Engine 28.0.0+ running on `/var/run/docker.sock` (remote Docker contexts are rejected).
+- At least 6 CPUs, 16.25 GiB RAM, and 50 GiB free on the local Docker data filesystem (8 CPUs / 32 GiB RAM recommended).
+- Accepted access to the gated Hugging Face dataset.
+- A private environment file containing `HF_TOKEN`, `MODEL_PROXY_URL`,
+  and `MODEL_PROXY_KEY`. An optional judge endpoint may also be configured.
+- A Google Cloud project with Vertex AI enabled and Application Default
+  Credentials available to the host. Start the official `kit/model_proxy`
+  on the host with `VERTEXAI_PROJECT` and `MODEL_PROXY_KEY`; the default
+  endpoint is `http://localhost:4000`. The runner uses host networking so
+  the proxy remains reachable from inside the tools container.
+- The model proxy endpoint must be reachable from the host network. Do not
+  commit the environment file, Google credentials, or any tokens to GitHub.
+
+Create the private file outside this repository:
+
+```bash
+cp scripts/local.env.example "$HOME/ple-local.env"
+chmod 600 "$HOME/ple-local.env"
+# Edit $HOME/ple-local.env locally; never paste its values into chat or Git.
+```
+
+## Run
+
+From the repository root:
+
+```bash
+PLE_ENV_FILE="$HOME/ple-local.env" bash scripts/docker_eval.sh --preflight-only
+PLE_ENV_FILE="$HOME/ple-local.env" bash scripts/docker_eval.sh --checks-only
+PLE_ENV_FILE="$HOME/ple-local.env" bash scripts/docker_eval.sh
+```
+
+The preflight command verifies Docker prerequisites, immutable source pins, Hugging Face access, and all 29 downloaded task folders without making model calls. The second command runs the 12 programmatic-check tasks (partial artifacts only). The final command runs the full 29-task public development set, validates and grades the resulting artifacts, and executes the official submission check. The run is resumable
+under `$HOME/ple-workspace`; keep that directory between runs.
+
+The runner checks out the exact PLE evaluator commit and the immutable `eval/ple-candidate-v0.3.5` harness snapshot recorded in `scripts/ple_29_tasks_manifest.json`; it verifies both SHA values before starting any task. It also downloads all task folders from the exact Hugging Face `tasks_revision` in that manifest and passes them to every run, regrade, and artifact replay through `--tasks-dir`. This keeps the code and dataset under test stable while the runner branch continues to evolve. It refuses to overwrite tracked local changes or a non-empty non-Git PLE workspace.
+Override it explicitly with `HARNESS_BRANCH` only when updating the
+manifest pin and runner together in a reviewed change.
+
+## Security boundary
+
+Mounting `/var/run/docker.sock` gives the tools container root-equivalent
+control over the host Docker daemon. Use this only on a dedicated, trusted
+machine. The task containers are created by the official evaluator; the
+runner itself uses host networking so a host-local model proxy can be reached.
+Never mount personal directories or unrelated secrets into the runner.
+
+## What this does not do
+
+Building this image does not mean the PLE tasks have run. A successful run
+must produce the official `artifacts/` directory and pass artifact grading
+and `kit check`. Record the exact harness commit, PLE task revision, model
+configuration, task-level outcomes, and artifact hashes with each evaluation.
