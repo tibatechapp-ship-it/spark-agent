@@ -32,6 +32,7 @@ import json
 import os
 import re
 import zipfile
+import xml.etree.ElementTree as ET
 
 import taskbridge
 
@@ -256,6 +257,32 @@ _IFC_ENTITY_RX = re.compile(
     r"\bIFC(?:WALL|SLAB|BEAM|COLUMN|SPACE|DOOR|WINDOW|PIPE|DUCT|CABLECARRIER|VALVE|PUMP|FIXTURE|FOOTING|ROOF|BUILDINGSTOREY|PRODUCT)[A-Z]*\s*\(",
     re.I,
 )
+# An OOXML part that declares a DOCTYPE or a custom ENTITY is refused
+# before parsing: xml.etree expands custom entities without a cap, so a
+# crafted deliverable could declare self-expanding entities (a "billion
+# laughs" bomb) and stall the verifier inside its time budget. Real
+# OOXML parts never declare either.
+_XML_ENTITY_RX = re.compile(rb"<!\s*(DOCTYPE|ENTITY)", re.I)
+
+
+def _xml_root(data):
+    """Parses one untrusted OOXML part after rejecting entity declarations.
+
+  Args:
+    data: Raw bytes of the XML part.
+
+  Returns:
+    The parsed root element.
+
+  Raises:
+    ValueError: When the part declares a DOCTYPE or ENTITY.
+    xml.etree.ElementTree.ParseError: When the XML is malformed.
+  """
+    if _XML_ENTITY_RX.search(data):
+        raise ValueError("XML declares a DOCTYPE or ENTITY; refusing to parse")
+    # Entities (and their expansion bombs) were rejected above, so the
+    # standard-library parser is safe for these OOXML parts.
+    return ET.fromstring(data)  # nosec B314
 
 
 def scan_xlsx_errors(raw_bytes, label="workbook.xlsx", max_entries=120):
@@ -263,7 +290,6 @@ def scan_xlsx_errors(raw_bytes, label="workbook.xlsx", max_entries=120):
     problems = []
     hits = []
     try:
-        import xml.etree.ElementTree as ET
         with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
             sheets = [
                 n for n in zf.namelist()
@@ -274,7 +300,7 @@ def scan_xlsx_errors(raw_bytes, label="workbook.xlsx", max_entries=120):
                 if info.file_size > 10 * 1024 * 1024:
                     continue
                 xml_data = zf.read(sname)
-                root = ET.fromstring(xml_data)
+                root = _xml_root(xml_data)
                 for cell in root.iter():
                     if not cell.tag.endswith("}c") and cell.tag != "c":
                         continue
@@ -335,14 +361,13 @@ def check_ifc_sanity(text, path):
 def scan_docx_placeholders(raw_bytes, label="document.docx"):
     """Scans a DOCX ZIP buffer's word/document.xml for leftover draft markers."""
     try:
-        import xml.etree.ElementTree as ET
         with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
             if "word/document.xml" not in zf.namelist():
                 return [f"format: {label} is missing word/document.xml"]
             info = zf.getinfo("word/document.xml")
             if info.file_size > 10 * 1024 * 1024:
                 return []
-            root = ET.fromstring(zf.read("word/document.xml"))
+            root = _xml_root(zf.read("word/document.xml"))
             text = " ".join(t for t in root.itertext() if t)
             return scan_placeholders(text, label)
     except Exception as exc:  # pylint: disable=broad-exception-caught

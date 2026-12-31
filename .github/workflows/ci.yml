@@ -27,6 +27,30 @@ jobs:
       - name: Run tests
         run: python -m pytest tests/ -q
 
+  security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+      - name: Dependency vulnerability audit (pip-audit)
+        run: python -m pip_audit -r requirements.txt -r requirements-dev.txt
+      # B405 is accepted: the standard-library ElementTree is only reached
+      # through the hardened gate in spark/verify.py (_xml_root), which
+      # refuses any OOXML part that declares a DOCTYPE or ENTITY before
+      # parsing (tests/test_verify_xml.py covers the gate). The vendored
+      # taskbridge.py (competition protocol, Apache 2.0) is excluded from
+      # the scan; its 0.0.0.0 bind is what the evaluator requires.
+      - name: Static security analysis (bandit)
+        run: python -m bandit -r spark/ serve.py scripts/ -q --skip B405 -ll
+
   submission:
     runs-on: ubuntu-latest
     timeout-minutes: 5

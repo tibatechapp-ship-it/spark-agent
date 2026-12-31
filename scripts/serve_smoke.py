@@ -50,6 +50,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -168,7 +169,9 @@ def start_serve(python, repo, port, model_base_url, echo):
         "OPENAI_LOG": "debug",  # makes the SDK log each request to stderr
         **SPARK_ENV,
     }
-    proc = subprocess.Popen(  # pylint: disable=consider-using-with
+    # argv is the chosen interpreter and this repo's own serve.py —
+    # no untrusted input reaches the command line.
+    proc = subprocess.Popen(  # pylint: disable=consider-using-with  # nosec B603
         [python, str(repo / "serve.py")],
         cwd=repo,
         env=env,
@@ -429,8 +432,12 @@ def main():
         help=f"agent_timeout_sec in the task frame (default {DEFAULT_AGENT_TIMEOUT})",
     )
     parser.add_argument(
-        "--log", default="/tmp/spark-serve-smoke/serve.log",
-        help="where to save the serve output",
+        "--log",
+        default=os.path.join(
+            tempfile.gettempdir(), "spark-serve-smoke", "serve.log"
+        ),
+        help="where to save the serve output (default: <system temp>"
+        "/spark-serve-smoke/serve.log)",
     )
     parser.add_argument(
         "--echo", action=argparse.BooleanOptionalAction, default=True,

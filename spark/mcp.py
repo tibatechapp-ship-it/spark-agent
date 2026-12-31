@@ -91,7 +91,9 @@ async def _get_client(session, server_name, url=None):
                     await log(
                         f"mcp: init {server_name} failed ({type(exc).__name__})"
                     )
-                except Exception:  # pylint: disable=broad-exception-caught
+                # The failure is already reported above; losing this log
+                # line must not mask the original exception.
+                except Exception:  # pylint: disable=broad-exception-caught  # nosec B110
                     pass
     return client
 
@@ -127,7 +129,9 @@ async def list_tools(session):
                         f"mcp: server {name} unavailable "
                         f"({type(exc).__name__}: {str(exc)[:120]})"
                     )
-                except Exception:  # pylint: disable=broad-exception-caught
+                # The failure is already reported above; losing this log
+                # line must not mask the original exception.
+                except Exception:  # pylint: disable=broad-exception-caught  # nosec B110
                     pass
     return pairs
 

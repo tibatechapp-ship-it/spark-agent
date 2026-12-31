@@ -189,16 +189,20 @@ async def probe_tools(session):
     if key in _PROBE_CACHE:
         return dict(_PROBE_CACHE[key])
     tools = {name: False for name in PROBE_KEYS}
+    result = None
     try:
         result = await session.exec(_PROBE_COMMAND)
-        for line in result.get("output", "").splitlines():
+    except Exception:  # pylint: disable=broad-exception-caught
+        # The container could not be probed: every tool stays False, so
+        # extraction paths degrade to plain-text handling.
+        result = None
+    if result is not None:
+        for line in (result.get("output") or "").splitlines():
             kind, _, name = line.strip().partition(":")
             if name == "PyPDF2":
                 name = "pypdf"
             if kind in ("bin", "py") and name in tools:
                 tools[name] = True
-    except Exception:  # pylint: disable=broad-exception-caught
-        pass
     _PROBE_CACHE[key] = tools
     return dict(tools)
 

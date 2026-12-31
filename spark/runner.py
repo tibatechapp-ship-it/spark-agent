@@ -1,0 +1,290 @@
+"""The SPARK model loop: one role's tool-calling conversation.
+
+:func:`run_role` drives the conversation until the model answers without
+tool calls, wrapping up on the time budget (:mod:`spark.budget`) so the
+role always produces its answer before the deadline. Long conversations
+compact in two tiers (:func:`_compact`); every degradation point logs a
+one-line note, plus a full traceback when ``SPARK_DEBUG=1``.
+"""
+
+import asyncio
+import inspect
+import os
+import traceback
+
+import taskbridge
+
+from . import context, llm
+from .budget import WRAP_UP, WRAP_UP_SEC
+from .tools import run_tool
+
+# Development aid: log full tracebacks at every degradation point so a
+# swallowed exception is never invisible while debugging. Production runs
+# keep the one-line note (the traceback can be large next to the budget).
+DEBUG = os.environ.get("SPARK_DEBUG", "") not in ("", "0", "false", "no")
+# Prompt tokens at which the worker's conversation is compacted
+# proactively (old results truncated, then the oldest exchanges
+# summarized) instead of waiting for a context-overflow 400 to shred it.
+# The Gemini 4 family shares a 1M-token window, so it compacts later.
+_BIG_WINDOW = any(
+    m in llm.MODEL.lower() for m in ("gemini-4", "helium", "argon",
+                                     "carbon", "neon", "hydrogen")
+)
+COMPACT_TOKENS = int(os.environ.get(
+    "SPARK_COMPACT_TOKENS", "400000" if _BIG_WINDOW else "100000"
+))
+COMPACT_MIN_MESSAGES = 24  # a shorter conversation is never summarized
+COMPACT_KEEP_RECENT = 12  # newest messages always kept verbatim
+
+
+async def _safe_log(session, text):
+    """Logs `text`, ignoring transport failures so no stage is lost."""
+    try:
+        await session.log(text)
+    except Exception:  # pylint: disable=broad-exception-caught
+        return  # logging must never break a stage
+
+
+def _exc_note(where, exc):
+    """Renders `where` with the caught exception for the run log.
+
+  Args:
+    where: Short human-readable location, e.g. ``"plan: failed"``.
+    exc: The exception (call from inside its ``except`` block).
+
+  Returns:
+    The log line: the location with the exception type and message,
+    plus the full traceback when :data:`DEBUG` (``SPARK_DEBUG=1``) is
+    enabled, so every degradation point can be diagnosed without
+    guessing which ``except Exception`` swallowed the failure.
+  """
+    note = f"{where} ({type(exc).__name__}: {exc})"
+    if DEBUG:
+        note += "\n" + traceback.format_exc()
+    return note
+
+
+async def _compact(session, client, ctx):
+    """Compacts a long conversation in two tiers, preserving pairing.
+
+  Tier 1 truncates the older half of long tool results
+  (:meth:`spark.context.Context.shorten`). Tier 2 replaces the oldest
+  complete exchanges (everything between the initial user message and a
+  user-message boundary that keeps :data:`COMPACT_KEEP_RECENT` newest
+  messages) with a model-written summary, so assistant turns never lose
+  their tool results and nothing the continuation needs is dropped
+  silently.
+
+  Args:
+    session: Active ``taskbridge.Session`` (logging only).
+    client: :class:`spark.llm.ModelClient` for the summary call.
+    ctx: The :class:`spark.context.Context` to compact, in place.
+
+  Returns:
+    Whether any compaction happened.
+  """
+    if ctx.shorten():  # tier 1: truncate old long tool results
+        await _safe_log(session, "context: truncated old tool results")
+        return True
+    messages = ctx.messages
+    if len(messages) < COMPACT_MIN_MESSAGES:
+        return False
+    # Tier 2: find the newest user-message boundary that still leaves the
+    # recent tail verbatim; everything before it becomes the summary.
+    cutoff = None
+    for i in range(len(messages) - COMPACT_KEEP_RECENT, 1, -1):
+        if messages[i].get("role") == "user":
+            cutoff = i
+            break
+    if cutoff is None:
+        return False
+    block = messages[1:cutoff]
+    if len(block) < 8:
+        return False
+    lines = []
+    for m in block:
+        content = m.get("content")
+        if isinstance(content, list):
+            content = " ".join(
+                str(p.get("text", "")) for p in content if isinstance(p, dict)
+            )
+        lines.append(f"{m.get('role', '?')}: {str(content)[:2000]}")
+    prompt = (
+        "Summarize the engineering work so far for an engineer continuing"
+        " the same task in the same container. Keep, as compact bullets:"
+        " every deliverable path written and its current state; every key"
+        " number with its unit and the file it came from; decisions taken"
+        " and why; standards, revisions, and versions in play; open"
+        " problems and what was being tried when the history was trimmed."
+        " Lose no fact the continuation needs.\n\n"
+        + "\n".join(lines)[:60000]
+    )
+    try:
+        reply = await asyncio.wait_for(
+            client.chat([{"role": "user", "content": prompt}], None), 180
+        )
+    except taskbridge.Cancelled:
+        raise
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        await _safe_log(
+            session, _exc_note("context: summary failed", exc)
+        )
+        return False
+    summary = (reply.text or "").strip()
+    if not summary:
+        return False
+    messages[1:cutoff] = [{
+        "role": "user",
+        "content": (
+            "## Notes from earlier work (the full history was compacted;"
+            " these notes are authoritative for everything below)\n"
+            + summary
+        ),
+    }]
+    await _safe_log(
+        session, f"context: compacted {len(block)} messages into notes"
+    )
+    return True
+
+
+async def run_role(session, client, ctx, tools, until, final=False,
+                   mcp_map=None, ledger=None, state=None, mcp_catalog=None,
+                   constraint_ledger=None, heartbeat=None):
+    """Runs the tool-calling loop on `ctx` until the model answers.
+
+  Prompts the model to wrap up once fewer than `until` seconds remain on
+  the task clock; a wrap-up call gets at most :data:`WRAP_UP_SEC`. When
+  `final` is True, records every non-empty response in
+  ``session.final_message``. When the context window overflows and
+  nothing can be shortened anymore, returns the best answer so far
+  instead of raising.
+
+  Args:
+    session: Active ``taskbridge.Session``.
+    client: :class:`spark.llm.ModelClient`.
+    ctx: :class:`spark.context.Context` with the role's conversation.
+    tools: OpenAI tool definitions for this role.
+    until: Remaining-seconds threshold at which this step wraps up.
+    final: Whether responses update ``session.final_message``.
+    mcp_map: Optional mapping of exposed MCP tool name to ``(server,
+      tool_dict)``; passed through to :func:`run_tool`.
+    ledger: Optional :class:`spark.ledger.FactLedger` that receives
+      ``record_fact`` calls; passed through to :func:`run_tool`.
+    state: Optional run-state dict receiving evidence (files written,
+      computations solved); passed through to :func:`run_tool`.
+    mcp_catalog: Optional full MCP catalog; passed through to
+      :func:`run_tool` for the ``mcp_find`` fallback.
+    heartbeat: Optional zero-arg callable checked after each tool batch;
+      when it returns text, that text is injected as a user message so
+      the model sees it before its next turn (used to keep deliverables
+      landing on disk).
+
+  Returns:
+    The role's final text response (possibly empty; a best-effort answer
+    rather than an error when the context cannot be shortened).
+  """
+    nudges, head, best, compacted = 0, "", "", False
+    while True:
+        left = session.time_left()  # None when the task has no time limit
+        wrap_up = left is not None and left < until
+        if wrap_up and not ctx.last_is(WRAP_UP):  # asked once, also on a retry
+            ctx.add(dict(WRAP_UP))
+        # A call still running when the wrap-up starts is stopped; the wrap-up
+        # call itself gets at most WRAP_UP_SEC and stops at the time limit.
+        if left is None:
+            timeout = None
+        elif wrap_up:
+            timeout = min(WRAP_UP_SEC, left)
+        else:
+            timeout = max(1.0, left - until)
+        if not wrap_up and hasattr(ctx, "compact"):
+            try:
+                async def _ctx_log(msg):
+                    await _safe_log(session, msg)
+                await ctx.compact(client=client, force=False, log=_ctx_log)
+            except taskbridge.Cancelled:
+                raise
+            except Exception as exc:  # pylint: disable=broad-exception-caught
+                await _safe_log(session, _exc_note("context: compact failed", exc))
+        try:
+            reply = await asyncio.wait_for(
+                client.chat(
+                    ctx.marked(), tools,
+                    tool_choice="none" if wrap_up else "auto",
+                ),
+                timeout,
+            )
+        except asyncio.TimeoutError:
+            if wrap_up:
+                return best or head
+            continue
+        except llm.ContextFullError:
+            if ctx.shorten():
+                continue
+            if not compacted:
+                compacted = True
+                if await _compact(session, client, ctx):
+                    continue
+            return best or head  # nothing left to shorten: answer so far
+        text = head + reply.text
+        if text:
+            best = text
+        if final and text:
+            session.final_message = text
+        turn = reply.turn
+        cut = reply.finish_reason == "length"
+        if wrap_up or not reply.tool_calls:
+            turn.pop("tool_calls", None)  # calls made at the wrap-up are not run
+            if reply.text:
+                ctx.add(turn)  # a fix round continues from this answer
+            if wrap_up or (reply.text and not cut) or nudges == context.MAX_NUDGES:
+                return text
+            nudges, head = nudges + 1, text
+            ctx.add({
+                "role": "user",
+                "content": (
+                    "Your reply was cut off; continue where it stopped."
+                    if cut
+                    else "Continue, and finish with your answer."
+                ),
+            })
+            continue
+        nudges, head = 0, ""
+        ctx.add(turn)
+        for call in turn["tool_calls"]:
+            fn = call["function"]
+            await _safe_log(
+                session, f"{fn['name']} {str(fn['arguments'] or '')[:200]}"
+            )
+            content = await run_tool(
+                session, fn, mcp_map, ledger, state, mcp_catalog,
+                constraint_ledger=constraint_ledger,
+            )
+            ctx.add_tool(call["id"], content)
+        if left is not None:
+            ctx.messages[-1]["content"] += (
+                f"\n[{int(max(0.0, session.time_left() - until) // 60)} minutes"
+                " left for this step]"
+            )
+        if state is not None and state.get("pending_images"):
+            pending = state.pop("pending_images")
+            labels = ", ".join(p["label"] for p in pending)
+            parts = [{"type": "text", "text": f"Attached visual inspection image(s): {labels}. Inspect dimensions, callouts, schedules, and clashes directly."}]
+            parts.extend(p["block"] for p in pending)
+            ctx.add({"role": "user", "content": parts})
+        if heartbeat is not None and not wrap_up:
+            try:
+                note = heartbeat()
+                if inspect.isawaitable(note):
+                    note = await note
+            except Exception:  # pylint: disable=broad-exception-caught
+                note = None
+            if note:
+                await _safe_log(session, f"heartbeat: {note[:120]}")
+                ctx.add({"role": "user", "content": note})
+        if (not compacted and reply.usage
+            and reply.usage[0] >= COMPACT_TOKENS):
+            # Proactive compaction: keep the worker's own findings alive on
+            # long runs instead of shredding them on the next overflow 400.
+            compacted = True
+            await _compact(session, client, ctx)

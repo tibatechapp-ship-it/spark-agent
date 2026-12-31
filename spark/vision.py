@@ -396,5 +396,7 @@ async def _inspect_pdf(session, raw_path, page, dpi, crop=None):
         if tmp_dir:
             try:  # best-effort cleanup; /tmp in the container is ephemeral
                 await session.exec(f"rm -rf {_safe_qpath(tmp_dir)}")
-            except Exception:  # pylint: disable=broad-exception-caught
+            # A failed `rm -rf` carries no information; the inspection result
+            # above must not be masked by it.
+            except Exception:  # pylint: disable=broad-exception-caught  # nosec B110
                 pass

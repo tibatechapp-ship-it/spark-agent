@@ -930,7 +930,7 @@ async def test_spark_debug_logs_tracebacks(monkeypatch, tmp_path):
         raise RuntimeError("no endpoint configured")
 
     monkeypatch.setattr(llm_mod, "make_client", boom)
-    monkeypatch.setattr(agent, "DEBUG", True)
+    monkeypatch.setattr("spark.runner.DEBUG", True)
     await agent.solve(session)
     joined = "\n".join(session.logs)
     assert "model: unavailable (RuntimeError" in joined
@@ -944,7 +944,7 @@ async def test_no_traceback_without_spark_debug(monkeypatch, tmp_path):
         raise RuntimeError("no endpoint configured")
 
     monkeypatch.setattr(llm_mod, "make_client", boom)
-    monkeypatch.setattr(agent, "DEBUG", False)
+    monkeypatch.setattr("spark.runner.DEBUG", False)
     await agent.solve(session)
     joined = "\n".join(session.logs)
     assert "model: unavailable (RuntimeError" in joined

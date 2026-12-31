@@ -20,8 +20,31 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Regression suite `tests/test_refinements.py` covering golden values,
   sabotage detection, invalid inputs, PDF crop zoom, and XLSX recalc.
 
+### Changed
+- `spark/agent.py` split into four focused modules with no behavior
+  change: `budget` (time budget), `tools` (tool schemas and dispatch),
+  `runner` (the model tool-calling loop, logging, compaction), and
+  `pipeline` (stage orchestration). `spark.agent` remains the
+  compatibility facade — every name it exported before the split is
+  still importable from it unchanged.
+- Every silent `try/except/pass` block is now either restructured
+  (the container probe, the ledger dump) or explicitly annotated as a
+  justified best-effort swallow, so no failure degrades invisibly.
+
 ### Fixed
 - Updated stale expected test count in `OPERATIONS.md`.
+
+### Security
+- Hardened the OOXML forensics parser: spreadsheet and document parts
+  that declare a DOCTYPE or ENTITY are refused before parsing
+  (`_xml_root` in `spark/verify.py`), closing an entity-expansion
+  ("billion laughs") stall inside the verifier's time budget. Covered
+  by `tests/test_verify_xml.py`.
+- Dependency and static security scanning is now a dedicated `security`
+  CI job (`pip-audit` + `bandit` at Medium+ severity), and both join the
+  pinned dev dependencies.
+- `pytest` bumped 9.0.2 → 9.0.3 (PYSEC-2026-1845); the serve-smoke log
+  default no longer hardcodes `/tmp` (uses the system temp directory).
 
 ## [0.3.1] — 2026-12-31
 

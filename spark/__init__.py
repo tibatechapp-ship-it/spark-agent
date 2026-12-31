@@ -2,7 +2,11 @@
 
 Package layout (one owner per module; public signatures are contracts):
 
-- ``agent``      task pipeline: orient, plan, work, verify, fix, deliver
+- ``agent``      compatibility facade over the pipeline modules
+- ``budget``     time budget: stage wrap-up marks and tunable shares
+- ``tools``      tool schemas, tool dispatch, and unit normalization
+- ``runner``     the model tool-calling loop, logging, and compaction
+- ``pipeline``   task pipeline: orient, plan, work, verify, fix, deliver
 - ``llm``        model transport: retries, usage reporting, effort levels
 - ``context``    conversation state: clipping, shortening, cache marks
 - ``prompts``    role system prompts for planner, worker, verifier

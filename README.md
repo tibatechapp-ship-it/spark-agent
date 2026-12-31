@@ -117,7 +117,11 @@ and makes no network calls beyond the model endpoint it is given.
 | `scripts/serve_smoke.sh` | Offline serve smoke: builds the venv, drives one task, no Docker or key |
 | `INSTALL.md` | Local install, run, and offline smoke (developer) |
 | `OPERATIONS.md` | Owner runbook: kit check, dev set, artifacts, submission |
-| `spark/agent.py` | The pipeline and the tool-calling runner |
+| `spark/agent.py` | Compatibility facade: every pipeline name stays importable here |
+| `spark/budget.py` | Time budget: stage wrap-up marks and tunable shares |
+| `spark/tools.py` | Tool schemas, tool dispatch, and unit normalization |
+| `spark/runner.py` | The model tool-calling loop, logging, and compaction |
+| `spark/pipeline.py` | The pipeline: orient, plan, work, verify, fix, deliver |
 | `spark/llm.py` | Model transport: retries, usage, effort levels |
 | `spark/context.py` | Conversation state: clipping, shortening, cache marks |
 | `spark/prompts.py` | Role prompts for planner, worker, verifier |
