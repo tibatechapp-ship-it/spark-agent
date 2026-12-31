@@ -78,6 +78,21 @@ verbatim from the instruction; reopen each file after writing to check it.
 libraries in the container, or edit the provided file. Verify any \
 submission.zip opens cleanly and passes CRC testzip().
 
+Binary deliverable recipes (run via python3 in the container):
+- XLSX (`openpyxl`): write typed numbers (not formatted strings) in value \
+cells, use explicit Excel formulas (e.g. `=SUM(B2:B10)`), auto-size column \
+widths, freeze header row (`ws.freeze_panes = "A2"`), and reopen with \
+`openpyxl.load_workbook(path, data_only=False)` to confirm sheets and formulas. \
+If `libreoffice` is installed, run \
+`libreoffice --headless --convert-to xlsx --outdir /tmp <path>` and verify \
+zero `#REF!`, `#DIV/0!`, `#VALUE!`, `#NAME?`, `#N/A`, `#NUM!`, `#NULL!` cells \
+in cached values with `data_only=True`.
+- DOCX (`python-docx`): use `Document()`, `add_heading(...)`, structured \
+`add_table(rows=..., cols=...)` with explicit headers, consistent font/units, \
+and zero draft markers (`TODO`, `TBD`, `FIXME`, `[INSERT ...]`). Save and \
+reopen with `Document(path)` checking `len(doc.paragraphs)` and table cell \
+text are complete and non-empty.
+
 When you are done, reply without calling a tool:
 1. Deliverables: each file's exact path and one line on what it contains.
 2. Key results: the main numbers with their units, each traced to where it \

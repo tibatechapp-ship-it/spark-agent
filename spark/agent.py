@@ -351,6 +351,48 @@ def _param_si(name, raw, expected_dim):
     return val_si
 
 
+def _dedup_gaps(gaps):
+    """Deduplicates verifier and programmatic gaps while preserving order.
+
+    Args:
+      gaps: Iterable of gap strings from the verifier and programmatic checks.
+
+    Returns:
+      Tuple ``(unique_gaps, dropped_count)`` where comparison ignores leading
+      bullet/number markers, surrounding whitespace, and case.
+    """
+    seen = set()
+    unique = []
+    dropped = 0
+    for raw in gaps or []:
+        text = str(raw).strip()
+        if not text:
+            continue
+        norm = re.sub(r"^(?:[-*]|\d+[.)])\s*", "", text).strip().lower()
+        norm = re.sub(r"\s+", " ", norm)
+        if not norm or norm in seen:
+            dropped += 1
+            continue
+        seen.add(norm)
+        unique.append(text)
+    return unique, dropped
+
+
+def _fix_round_record(round_no, verifier_gaps, prog_gaps, unique_gaps,
+                      dropped, disposition, empty_verifier=False):
+    """Builds a structured telemetry dict for one verify->fix round."""
+    return {
+        "round": round_no,
+        "verifier_gaps": len(verifier_gaps),
+        "programmatic_gaps": len(prog_gaps),
+        "reported": len(verifier_gaps) + len(prog_gaps),
+        "deduped": len(unique_gaps),
+        "duplicates_dropped": dropped,
+        "empty_verifier": bool(empty_verifier),
+        "disposition": disposition,
+    }
+
+
 def _evidence_footer(state):
     """Renders the run-evidence footer appended to the final summary.
 
@@ -1232,8 +1274,11 @@ async def _run_pipeline(
         state["constraints_summary"] = csum
         await _safe_log(session, "constraints: " + csum)
 
-    # Verify and fix.
-    for _ in range(MAX_FIX_ROUNDS):
+    # Verify and fix (with per-round gap economics logging).
+    fix_rounds = []
+    state["fix_rounds"] = fix_rounds
+    prev_gap_count = None
+    for round_idx in range(1, MAX_FIX_ROUNDS + 1):
         try:
             if client is None or not time_for(until(CHECK_SHARE / 2)):
                 break
@@ -1277,12 +1322,28 @@ async def _run_pipeline(
                 session, plan, summary or session.final_message,
                 instruction=task, constraint_ledger=clg,
             )
-            gaps = []
-            if not verdict.strip():
+            empty_verifier = not verdict.strip()
+            verifier_gaps = []
+            if empty_verifier:
                 await _safe_log(session, "verifier: empty reply (not treated as PASS)")
             elif not _is_pass(verdict):
-                gaps += [line for line in verdict.splitlines() if line.strip()]
-            gaps += problems
+                verifier_gaps = [line for line in verdict.splitlines() if line.strip()]
+            gaps, dropped = _dedup_gaps(verifier_gaps + problems)
+            if not gaps:
+                disposition = "pass" if not empty_verifier else "empty_verifier_clean"
+            elif not time_for(WRAP_UP_SEC):
+                disposition = "deferred_no_budget"
+            else:
+                disposition = "fix_dispatched"
+            rec = _fix_round_record(
+                round_idx, verifier_gaps, problems, gaps, dropped,
+                disposition, empty_verifier=empty_verifier,
+            )
+            if prev_gap_count is not None:
+                rec["delta_from_prev"] = len(gaps) - prev_gap_count
+            prev_gap_count = len(gaps)
+            fix_rounds.append(rec)
+            await _safe_log(session, "fix_round: " + json.dumps(rec))
             if not gaps or not time_for(WRAP_UP_SEC):
                 break
             work_ctx.add({
@@ -1308,6 +1369,21 @@ async def _run_pipeline(
         except Exception as exc:  # pylint: disable=broad-exception-caught
             await _safe_log(session, _exc_note("verify: skipped", exc))
             break
+    if fix_rounds:
+        total_reported = sum(r["reported"] for r in fix_rounds)
+        total_dropped = sum(r["duplicates_dropped"] for r in fix_rounds)
+        final_open = fix_rounds[-1]["deduped"]
+        peak_open = max(r["deduped"] for r in fix_rounds)
+        econ = {
+            "rounds": len(fix_rounds),
+            "peak_gaps": peak_open,
+            "final_gaps": final_open,
+            "resolved": max(0, peak_open - final_open),
+            "duplicates_dropped": total_dropped,
+            "total_reported": total_reported,
+            "final_disposition": fix_rounds[-1]["disposition"],
+        }
+        await _safe_log(session, "fix_economics: " + json.dumps(econ))
     # The evidence footer names the deliverables written and the verified
     # computations, so the rubric judge reading final_message sees them.
     # A worker that wrapped up mid-tool-call (no closing text) still gets a

@@ -4,6 +4,26 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Validated `openpyxl` (XLSX) and `python-docx` (DOCX) deliverable builder
+  recipes in `spark/prompts.py` (including formula-error verification via
+  LibreOffice recalculation when available).
+- Fix-round deduplication and economics telemetry in `spark/agent.py`
+  (`fix_round:` per-round records and `fix_economics:` summary in the run
+  log, with zero change to the `final_message` contract).
+- Injected-defect verification suite (`tests/test_defect_injection.py`):
+  18 known-defect cases + clean negative controls across ZIP/XLSX/DOCX/PDF/
+  JSON/CSV/IFC/MD/TXT and hard-constraint `G=0` checks.
+- Transport chaos test suite (`tests/test_llm_chaos.py`): mid-stream drops,
+  connection resets, empty streams, one-time 400 remedies (including
+  multimodal stripping), 429 burst recovery/exhaustion, compound failures,
+  and secret redaction.
+- Manifest-level 29-task tool-gap analysis (`docs/TOOL_GAP_ANALYSIS.md`)
+  mapping the official dev set to SPARK's 16 solvers + `aabb_clash_check`
+  and prioritizing 8 M2 solver candidates.
+
 ## [0.3.0] — 2026-12-31
 
 ### Added

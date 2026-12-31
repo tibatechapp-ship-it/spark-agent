@@ -42,8 +42,10 @@ The four properties the competition actually scores, in priority order:
 
 Cover the calculations the dev set actually asks for.
 
-- Inventory the 29 public dev tasks; tabulate every numeric request and
-  map it to an existing tool or a gap. Grow the library gap-first, not
+- Inventory the 29 public dev tasks *(manifest-level tabulation shipped
+  in `docs/TOOL_GAP_ANALYSIS.md`; full prompt-level audit pending HF
+  dataset access)*; tabulate every numeric request and map it to an
+  existing tool or a gap. Grow the library gap-first, not
   formula-book-first.
 - Every tool ships with ≥2 independent checks, ≥3 golden cases, sabotage
   tests, and dimension-checked parameters — the standard set by the
@@ -61,16 +63,18 @@ Cover the calculations the dev set actually asks for.
   instruction itself (not just plan and summary) for required paths,
   parts, and constraints; feeds the checklist to both the verifier role
   and the programmatic checks.
-- Deliverable builders: validated xlsx/docx generation recipes for the
-  container's python3, documented in the worker prompt, so binary
-  deliverables stop being a per-task improvisation.
-- False-PASS measurement: inject known-defective deliverables into
-  synthetic tasks; the verifier layer must catch ≥90% of injected defects
-  (wrong format, missing part, wrong magnitude).
-- Fix-round economics *(partial in v0.3.0: gap dedup and input-context
-  extraction shipped; per-round logging remains open)*: log gap counts
-  and dispositions per round; the false-gap rate must stay below 10%
-  of reported gaps.
+- Deliverable builders *(shipped on main / Unreleased)*: validated xlsx/docx
+  generation recipes for the container's python3, documented in the
+  worker prompt, so binary deliverables stop being a per-task
+  improvisation.
+- False-PASS measurement *(shipped in `tests/test_defect_injection.py`)*:
+  18 injected defect cases across formats/constraints/missing files
+  measured against clean controls (target ≥90% catch rate, 0% false
+  positives).
+- Fix-round economics *(logging shipped in `spark/agent.py`; dev-set
+  false-gap rate measurement pending Docker run)*: logs per-round gap
+  counts, dedup drops, and dispositions plus a `fix_economics:` run
+  summary.
 
 ### W3 — Transport robustness
 
@@ -81,8 +85,10 @@ Cover the calculations the dev set actually asks for.
 - Gateway remedy table: record each 400 remedy as it fires per endpoint
   family (Claude, Gemini, GPT, GLM, DeepSeek) from dev-set logs; make the
   remedy order data-driven.
-- Chaos tests in CI: fake gateways that drop mid-stream, return empty
-  streams, reject a parameter once, and burst 429s.
+- Chaos tests in CI *(shipped in `tests/test_llm_chaos.py`)*: fake
+  gateways that drop mid-stream, reset connections, return empty streams,
+  reject parameters once (400 remedies including multimodal fallback),
+  and burst 429s (recovery + exhaustion) with zero real sleep.
 
 ### W4 — Retrieval quality
 
