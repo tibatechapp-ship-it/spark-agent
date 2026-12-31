@@ -64,7 +64,9 @@ class Context:
 
     Marks the system prompt and the newest message with
     ``cache_control: ephemeral`` (2 of Claude's 4 breakpoints) so each turn
-    reads the prior conversation from cache. Other models get the list as is.
+    reads the prior conversation from cache. Other models get the list as
+    is. An empty conversation is returned unchanged (nothing to mark), and
+    a single-message conversation marks that one message once.
 
     Args:
       claude: override for the Claude detection (defaults to the model name
@@ -75,7 +77,7 @@ class Context:
     if not (llm.CACHE_MARK if claude is None else claude):
       return self.messages
     out = list(self.messages)
-    for i in {0, len(out) - 1}:
+    for i in {i for i in (0, len(out) - 1) if 0 <= i < len(out)}:
       message, content = out[i], out[i].get("content")
       if isinstance(content, str) and content:
         out[i] = {
