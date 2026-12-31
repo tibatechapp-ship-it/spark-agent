@@ -360,3 +360,15 @@ def test_fds_mesh_ratio_warns_on_probable_wrong_units():
     clean = engineering.fds_mesh_ratio(
         Q_kW=2500.0, dx=0.1, rho=1.204, cp=1005.0, T_inf=293.15)
     assert "warning" not in clean
+
+
+def test_duct_verifier_catches_sabotaged_deq():
+    inp = {"a": 0.4, "b": 0.3, "L": 10.0, "Q": 0.5,
+           "rho": 1.2, "mu": 1.8e-5, "eps": 1.5e-4}
+    out = dict(engineering.duct_friction_loss(**inp))
+    _, ok_good = engverify.verify("duct_friction_loss", inp, out)
+    assert ok_good
+    out["D_eq"] *= 1.05
+    checks, ok_bad = engverify.verify("duct_friction_loss", inp, out)
+    assert not ok_bad
+    assert any(c["name"] == "huebscher_deq" and not c["passed"] for c in checks)

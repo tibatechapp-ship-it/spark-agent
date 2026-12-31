@@ -107,6 +107,7 @@ fi
 
 git -C "$HARNESS_DIR" fetch origin "$HARNESS_BRANCH"
 git -C "$HARNESS_DIR" checkout "$HARNESS_BRANCH"
+git -C "$HARNESS_DIR" pull --ff-only origin "$HARNESS_BRANCH"
 git -C "$HARNESS_DIR" config core.autocrlf input
 
 if [[ -n "$MODEL_PRESET" ]]; then
@@ -158,9 +159,16 @@ echo "==> Grading exported artifacts/ ..."
 
 # 7. Optional commit before final submission check
 if [[ "$AUTO_COMMIT" -eq 1 ]]; then
-  git -C "$HARNESS_DIR" add -A
-  if ! git -C "$HARNESS_DIR" diff --cached --quiet; then
-    git -C "$HARNESS_DIR" commit -m "feat(artifacts): add official PLE 29-task dev-set artifacts"
+  if [[ -n "$MODEL_PRESET" ]]; then
+    echo "NOTE: --model-preset was set; staging artifacts/ only so temporary submission.yaml is not committed."
+  fi
+  if [[ -d "$HARNESS_DIR/artifacts" ]]; then
+    git -C "$HARNESS_DIR" add artifacts/
+    if ! git -C "$HARNESS_DIR" diff --cached --quiet; then
+      git -C "$HARNESS_DIR" commit -m "feat(artifacts): add official PLE 29-task dev-set artifacts"
+    fi
+  else
+    echo "NOTE: No artifacts/ directory to commit yet."
   fi
 fi
 

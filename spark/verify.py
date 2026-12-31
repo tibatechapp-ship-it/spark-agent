@@ -566,20 +566,23 @@ async def _check_format(session, path):
                                             problems += scan_xlsx_errors(
                                                 zf.read(info.filename), f"{path}:{info.filename}"
                                             )
-                                        except Exception:  # pylint: disable=broad-exception-caught
+                                        except Exception:  # pylint: disable=broad-exception-caught  # nosec B110
+                                            # One unreadable inner archive member must not abort checks on sibling deliverables.
                                             pass
                                     elif lname.endswith(".docx") and 0 < info.file_size <= 12 * 1024 * 1024:
                                         try:
                                             problems += scan_docx_placeholders(
                                                 zf.read(info.filename), f"{path}:{info.filename}"
                                             )
-                                        except Exception:  # pylint: disable=broad-exception-caught
+                                        except Exception:  # pylint: disable=broad-exception-caught  # nosec B110
+                                            # One unreadable inner archive member must not abort checks on sibling deliverables.
                                             pass
                                     elif lname.endswith(".ifc") and 0 < info.file_size <= 12 * 1024 * 1024:
                                         try:
                                             ifc_txt = zf.read(info.filename).decode("utf-8", errors="ignore")
                                             problems += check_ifc_sanity(ifc_txt, f"{path}:{info.filename}")
-                                        except Exception:  # pylint: disable=broad-exception-caught
+                                        except Exception:  # pylint: disable=broad-exception-caught  # nosec B110
+                                            # One unreadable inner archive member must not abort checks on sibling deliverables.
                                             pass
             except Exception as exc:  # pylint: disable=broad-exception-caught
                 problems.append(
@@ -668,7 +671,7 @@ async def _missing_anywhere(session, paths, cap=20):
             names.append(base)
     if not names:
         return []
-    pattern = " ".join(
+    pattern = " -o ".join(
         f"-name {_shq(n)}" for n in names[:cap]
     )
     try:

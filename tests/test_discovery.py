@@ -260,3 +260,9 @@ def test_preview_cuts_with_marker():
     out = run(discovery.preview(session, "a.txt", limit=100))
     assert out.endswith("[...preview cut...]")
     assert len(out) == 100 + len("\n[...preview cut...]")
+
+
+def test_extract_ext_keeps_doc_and_eml():
+    assert ".doc" in discovery.EXTRACT_EXT
+    assert ".eml" in discovery.EXTRACT_EXT
+    assert ".pdf" in discovery.EXTRACT_EXT

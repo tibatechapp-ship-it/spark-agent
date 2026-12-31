@@ -6,6 +6,31 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.4] — 2026-12-31
+
+### Fixed
+- **`spark/verify.py` (`_missing_anywhere`):** joined multiple `-name`
+  predicates with `-o` instead of implicit POSIX `AND`, preventing false
+  "missing deliverable" reports on tasks naming two or more extra files.
+- **`spark/discovery.py`:** removed the duplicate trailing `EXTRACT_EXT`
+  assignment that silently dropped `.doc` and `.eml`.
+- **`spark/llm.py`:** preserved `tool_choice="none"` for Claude models
+  during step wrap-up while still omitting forced `tool_choice` values
+  (`"required"` / named objects).
+- **`spark/engverify.py` (`v_duct`):** independently recomputed
+  Huebscher's equivalent diameter `D_eq` and verified it against the
+  solver output instead of trusting `o["D_eq"]`.
+- **`scripts/run_ple_29_tasks.sh`:** added `git pull --ff-only` when
+  reusing an existing harness clone, and scoped `--commit` to `artifacts/`
+  so temporary `--model-preset` edits to `submission.yaml` are never
+  committed accidentally.
+
+### Changed
+- Annotated the three inner `.zip` forensic `except Exception` blocks in
+  `spark/verify.py` with `# nosec B110` and explicit rationale.
+- Synced `ROADMAP.md` baseline and `docs/MODEL_COMPARISON_REPORT.md`
+  version references to `v0.3.4`.
+
 ## [0.3.3] — 2026-12-31
 
 ### Fixed

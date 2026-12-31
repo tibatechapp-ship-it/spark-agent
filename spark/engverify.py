@@ -307,9 +307,13 @@ def v_lmtd(p, o):
 def v_duct(p, o):
     """Duct: Huebscher D_e recompute and iterative Colebrook when turbulent."""
     a, b, L, Q, rho, mu, eps = p["a"], p["b"], p["L"], p["Q"], p["rho"], p["mu"], p["eps"]
-    De = o["D_eq"]
-    Re = o["Re"]
-    checks = [_chk("continuity_vA", _close(o["v"] * a * b, Q, 1e-9), "v*a*b=Q")]
+    De = 1.30 * ((a * b) ** 0.625) / ((a + b) ** 0.25)
+    v_ref = Q / (a * b)
+    Re = rho * v_ref * De / mu
+    checks = [
+        _chk("huebscher_deq", _close(De, o["D_eq"], 1e-9), f"D_eq={De:.6g}"),
+        _chk("continuity_vA", _close(o["v"] * a * b, Q, 1e-9), "v*a*b=Q"),
+    ]
     if Re >= 2300.0:
         x = 1.0 / math.sqrt(o["f"])
         for _ in range(60):

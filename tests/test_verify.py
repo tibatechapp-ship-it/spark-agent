@@ -282,3 +282,18 @@ def test_extract_paths_input_mention_survives_elsewhere():
     text = ("The input file params.json is given; write params.json back"
             " updated")
     assert extract_paths(text, "/w") == ["/w/params.json"]
+
+
+@pytest.mark.asyncio
+async def test_missing_anywhere_uses_or_for_multiple_names():
+    from spark import verify
+    seen = []
+
+    class _FakeExec:
+        async def exec(self, cmd):
+            seen.append(cmd)
+            return {"exit_code": 0, "output": "./a.md\n./b.xlsx\n"}
+
+    missing = await verify._missing_anywhere(_FakeExec(), ["/app/a.md", "/app/b.xlsx"])
+    assert missing == []
+    assert seen and " -o " in seen[0]

@@ -320,7 +320,7 @@ class ModelClient:
             request["tools"] = tools
             if tool_choice is not None:
                 is_claude_model = "claude" in (self.model or "").lower()
-                if not (is_claude_model and tool_choice not in ("auto",)):
+                if not (is_claude_model and tool_choice not in ("auto", "none")):
                     request["tool_choice"] = tool_choice
         if self.stream:
             request["stream"] = True
