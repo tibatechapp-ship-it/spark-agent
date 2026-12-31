@@ -494,9 +494,14 @@ def test_glm_52_uses_max_reasoning_effort(monkeypatch):
 
     monkeypatch.delenv("SPARK_REASONING_EFFORT", raising=False)
     monkeypatch.setenv("MODEL_NAME", "glm-5.2")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     importlib.reload(llm)
     assert llm.EFFORT == "max"
-    assert llm.ModelClient().effort == "max"
+    client = llm.ModelClient()
+    assert client.model == "glm-5.2"
+    assert client.effort == "max"
+    request = client._build_request(MESSAGES, TOOLS, tool_choice="auto", max_tokens=None)
+    assert request["reasoning_effort"] == "max"
 
     # Restore module globals for tests that run after this one.
     monkeypatch.setenv("MODEL_NAME", "fake-model")
