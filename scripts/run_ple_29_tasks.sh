@@ -13,6 +13,7 @@
 #   ./run_ple_29_tasks.sh --trials 2              # Set parallel Docker slots
 #   ./run_ple_29_tasks.sh --artifacts-only        # Skip harness run; validate & grade existing artifacts/
 #   ./run_ple_29_tasks.sh --regrade runs/<dir>    # Re-grade failed judge tasks from a finished run
+#   ./run_ple_29_tasks.sh --model-preset <name>   # Apply preset from configs/models/ (claude-opus-5-5|gemini-4-neon|gemini-helium)
 #   ./run_ple_29_tasks.sh --commit                # Automatically commit verified artifacts/ in spark-agent
 
 set -euo pipefail
@@ -28,6 +29,7 @@ ENV_FILE="${PLE_ENV_FILE:-$PLE_DIR/local.env}"
 CHECKS_ONLY=0
 ARTIFACTS_ONLY=0
 AUTO_COMMIT=0
+MODEL_PRESET=""
 TASKS_ARG=""
 TRIALS_ARG=""
 REGRADE_DIR=""
@@ -58,6 +60,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --env-file)
       ENV_FILE="${2:?--env-file requires a path}"
+      shift 2
+      ;;
+    --model-preset)
+      MODEL_PRESET="${2:?--model-preset requires claude-opus-5-5|gemini-4-neon|gemini-helium}"
       shift 2
       ;;
     --commit)
@@ -102,6 +108,16 @@ fi
 git -C "$HARNESS_DIR" fetch origin "$HARNESS_BRANCH"
 git -C "$HARNESS_DIR" checkout "$HARNESS_BRANCH"
 git -C "$HARNESS_DIR" config core.autocrlf input
+
+if [[ -n "$MODEL_PRESET" ]]; then
+  PRESET_FILE="$HARNESS_DIR/configs/models/${MODEL_PRESET}.yaml"
+  if [[ ! -f "$PRESET_FILE" ]]; then
+    echo "ERROR: Unknown model preset: $MODEL_PRESET (expected: $PRESET_FILE)" >&2
+    exit 1
+  fi
+  echo "Applying comparison preset $MODEL_PRESET -> $HARNESS_DIR/submission.yaml"
+  cp "$PRESET_FILE" "$HARNESS_DIR/submission.yaml"
+fi
 
 if [[ ! -f "$ENV_FILE" ]]; then
   echo "ERROR: Missing env file: $ENV_FILE" >&2
