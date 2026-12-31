@@ -36,14 +36,55 @@ def _make_xlsx_bytes(cell_xml):
   return buf.getvalue()
 
 
+
+
+def _one_page_pdf():
+  """A minimal valid one-page PDF with the text 'SPARK TEST'."""
+  out = bytearray(b"%PDF-1.4\n")
+  offsets = []
+
+  def add(body):
+    offsets.append(len(out))
+    out.extend(f"{len(offsets)} 0 obj\n".encode() + body + b"\nendobj\n")
+
+  add(b"<< /Type /Catalog /Pages 2 0 R >>")
+  add(b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+  add(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100]"
+      b" /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>")
+  stream = b"BT /F1 12 Tf 10 50 Td (SPARK TEST) Tj ET"
+  add(b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n"
+      + stream + b"\nendstream")
+  add(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+  xref_pos = len(out)
+  out.extend(f"xref\n0 {len(offsets) + 1}\n".encode())
+  out.extend(b"0000000000 65535 f \n")
+  for off in offsets:
+    out.extend(f"{off:010d} 00000 n \n".encode())
+  out.extend(f"trailer\n<< /Size {len(offsets) + 1} /Root 1 0 R >>"
+             f"\nstartxref\n{xref_pos}\n%%EOF\n".encode())
+  return bytes(out)
+
+
 class _FakeSession:
-  def __init__(self, output=""):
+  """Minimal session: read_file over an in-memory dict, exec scripted."""
+
+  def __init__(self, output="", files=None):
     self._output = output
+    self.files = files or {}
     self.commands = []
 
   async def exec(self, cmd):
     self.commands.append(cmd)
     return {"output": self._output, "exit_code": 0}
+
+  async def read_file(self, path):
+    import taskbridge as _tb
+    data = self.files.get(path)
+    if data is None:
+      raise _tb.TaskError(f"file not found: {path}")
+    if len(data) > 10_000_000:
+      raise _tb.TaskError(f"{path} is over the 10 MB read cap")
+    return data
 
 
 class TestVisionAndLLM(unittest.TestCase):
@@ -61,14 +102,72 @@ class TestVisionAndLLM(unittest.TestCase):
 
   def test_inspect_visual_returns_image_block(self):
     png = _tiny_png_bytes(8, 6)
-    b64 = base64.b64encode(png).decode()
-    sess = _FakeSession(json.dumps({"ok": True, "b64": b64, "size": len(png), "mime": "image/png"}))
+    sess = _FakeSession(files={"plans/sheet1.png": png})
     res = asyncio.run(vision.inspect_visual(sess, "plans/sheet1.png"))
     self.assertTrue(res["ok"])
     self.assertEqual(res["width"], 8)
     self.assertEqual(res["height"], 6)
     self.assertEqual(res["image_block"]["type"], "image_url")
     self.assertTrue(res["image_block"]["image_url"]["url"].startswith("data:image/png;base64,"))
+
+  def test_inspect_visual_transports_large_image_via_read_file(self):
+    # A real drawing far exceeds the evaluator's ~100 KB exec-output clip:
+    # bytes must travel over read_file (10 MB) or they arrive destroyed.
+    import struct
+    from conftest import FakeSession as ClippingSession
+    import tempfile, os as _os
+    header = (_tiny_png_bytes(640, 480))[:33]
+    big = header + b"\x00" * (150 * 1024)
+    with tempfile.TemporaryDirectory() as td:
+      path = _os.path.join(td, "plans", "sheet-A1.png")
+      _os.makedirs(_os.path.dirname(path))
+      with open(path, "wb") as fh:
+        fh.write(big)
+      sess = ClippingSession(workdir=td)
+      res = asyncio.run(vision.inspect_visual(sess, "plans/sheet-A1.png"))
+      self.assertTrue(res["ok"], res["summary"])
+      self.assertEqual(res["size"], len(big))
+      url = res["image_block"]["image_url"]["url"]
+      self.assertGreater(len(url), 100_000)  # survived the exec clip intact
+
+  def test_inspect_visual_pdf_failure_is_never_a_corrupt_image(self):
+    from conftest import FakeSession as ClippingSession
+    import tempfile, os as _os
+    with tempfile.TemporaryDirectory() as td:
+      path = _os.path.join(td, "drawing.pdf")
+      with open(path, "wb") as fh:
+        fh.write(b"%PDF-1.4\nfake but present\n")
+      sess = ClippingSession(workdir=td)
+      res = asyncio.run(vision.inspect_visual(sess, "drawing.pdf", page=1))
+      # Corrupt PDF, or a container without a renderer: either way a clear
+      # failure string — the transport never returns a clipped image.
+      self.assertFalse(res["ok"])
+      self.assertIn("failed for drawing.pdf", res["summary"])
+
+  def test_inspect_visual_pdf_happy_path_when_renderer(self):
+    import importlib.util, shutil, tempfile, os as _os
+    if not (shutil.which("pdftoppm") or shutil.which("gs")
+            or importlib.util.find_spec("pypdfium2")):
+      self.skipTest("no PDF renderer on this machine")
+    from conftest import FakeSession as ClippingSession
+    pdf = _one_page_pdf()
+    with tempfile.TemporaryDirectory() as td:
+      path = _os.path.join(td, "drawing.pdf")
+      with open(path, "wb") as fh:
+        fh.write(pdf)
+      sess = ClippingSession(workdir=td)
+      res = asyncio.run(vision.inspect_visual(sess, "drawing.pdf", page=1))
+      self.assertTrue(res["ok"], res["summary"])
+      self.assertEqual(res["mime"], "image/png")
+      self.assertEqual(res["page"], 1)
+      self.assertTrue(
+          res["image_block"]["image_url"]["url"].startswith(
+              "data:image/png;base64,"))
+      raw = base64.b64decode(
+          res["image_block"]["image_url"]["url"].split(",", 1)[1])
+      self.assertTrue(vision._check_magic(raw, "image/png"))
+      if shutil.which("pdftotext"):
+        self.assertIn("SPARK", (res.get("text_hint") or "").upper())
 
   def test_inspect_visual_rejects_bad_extension(self):
     sess = _FakeSession()
