@@ -102,7 +102,11 @@ async def test_verify_magic_bytes(tmp_path):
     session = FakeSession(workdir=tmp_path)
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as archive:
-        archive.writestr("word/document.xml", "<w:document><w:body/></w:document>")
+        archive.writestr(
+            "word/document.xml",
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            '<w:body/></w:document>',
+        )
     (tmp_path / "good.docx").write_bytes(buf.getvalue())
     (tmp_path / "bad.docx").write_bytes(b"not a zip at all")
     (tmp_path / "good.pdf").write_bytes(b"%PDF-1.4\n%fake but right magic\n")
