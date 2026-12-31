@@ -7,3 +7,5 @@ venv/
 .DS_Store
 # never commit keys: the google-cloud model needs no .env (AGENTS.md §6)
 .env
+local.env
+*.local.env
