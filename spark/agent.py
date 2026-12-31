@@ -965,6 +965,7 @@ async def solve(session):
       else "\n\n## Project files\n(none found; list with bash)"
   )
 
+  vision.clear_cache()
   extra_tools, mcp_map, mcp_catalog = [], {}, []
   if mcp.available(session):
     try:
@@ -976,8 +977,6 @@ async def solve(session):
           tool_def["function"]["name"]: (server, t)
           for tool_def, (server, t) in zip(extra_tools, selected)
       }
-      if len(pairs) > len(selected):
-        extra_tools = extra_tools + MCP_CATALOG_TOOLS
       await _safe_log(
           session, f"mcp: {len(pairs)} tools, {len(selected)} exposed"
       )
@@ -1030,6 +1029,7 @@ async def solve(session):
   finally:
     mcp.cleanup_session(session)
     discovery.cleanup_session(session)
+    vision.clear_cache()
 
 
 async def _run_pipeline(
@@ -1241,8 +1241,9 @@ async def _run_pipeline(
       verdict_ctx = context.Context(
           prompts.VERIFIER.replace("{workdir}", str(session.workdir)), review
       )
+      verifier_state = {"files": set(), "solves": [], "pending_images": []}
       verdict = await run_role(session, client, verdict_ctx, VERIFIER_TOOLS,
-                               until(CHECK_SHARE / 2))
+                               until(CHECK_SHARE / 2), state=verifier_state)
       await _safe_log(session, f"verifier: {verdict[:1000]}")
       problems = await verify.verify_deliverables(
           session, plan, summary or session.final_message,

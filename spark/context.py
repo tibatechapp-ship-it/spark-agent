@@ -53,7 +53,10 @@ def _message_chars(message):
   elif isinstance(content, list):
     for part in content:
       if isinstance(part, dict):
-        total += len(str(part.get("text") or ""))
+        if part.get("type") in ("image_url", "input_image"):
+          total += 6400  # ~1,600 tokens per high-detail image block
+        else:
+          total += len(str(part.get("text") or ""))
   tool_calls = message.get("tool_calls")
   if tool_calls:
     try:
@@ -141,7 +144,24 @@ class Context:
       # Last resort: shorten unread tool results to keep making progress.
       candidates = all_long
     if not candidates:
-      return False
+      # Strip older multimodal image blocks to free context before failing.
+      stripped = False
+      cutoff = max(0, len(self.messages) - max(2, keep_recent))
+      for idx in range(cutoff):
+        content = self.messages[idx].get("content")
+        if isinstance(content, list):
+          new_parts = []
+          changed = False
+          for part in content:
+            if isinstance(part, dict) and part.get("type") in ("image_url", "input_image"):
+              new_parts.append({"type": "text", "text": "[older image removed during context trimming]"})
+              changed = True
+            else:
+              new_parts.append(part)
+          if changed:
+            self.messages[idx] = {**self.messages[idx], "content": new_parts}
+            stripped = True
+      return stripped
     cut = candidates[: max(1, len(candidates) // 2)]
     for n in cut:
       self.messages[n]["content"] = (

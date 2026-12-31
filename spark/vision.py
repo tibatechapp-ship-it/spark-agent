@@ -99,7 +99,7 @@ def _container_read_script(path, ext, page, dpi):
       "python3 - <<'PY'\n"
       "import base64, json, os, shutil, subprocess, tempfile\n"
       f"cfg = json.loads({payload!r})\n"
-      "p = cfg['path']\n"
+      "p = os.path.abspath(cfg['path'])\n"
       "if not os.path.isfile(p):\n"
       "    print(json.dumps({'ok': False, 'error': 'file not found'})); raise SystemExit(0)\n"
       "ext = cfg['ext']\n"
@@ -117,6 +117,13 @@ def _container_read_script(path, ext, page, dpi):
       "    try:\n"
       "        prefix = os.path.join(tmp, 'page')\n"
       "        png_path = None\n"
+      "        if shutil.which('pdfinfo'):\n"
+      "            ir = subprocess.run(['pdfinfo', '--', p], capture_output=True, text=True, timeout=15)\n"
+      "            for iln in (ir.stdout or '').splitlines():\n"
+      "                if iln.lower().startswith('pages:'):\n"
+      "                    try: out['page_count'] = int(iln.split(':', 1)[1].strip())\n"
+      "                    except ValueError: pass\n"
+      "                    break\n"
       "        if shutil.which('pdftoppm'):\n"
       "            subprocess.run(['pdftoppm', '-png', '-r', str(dpi), '-f', str(pg), '-l', str(pg), '-singlefile', '--', p, prefix], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)\n"
       "            cand = prefix + '.png'\n"
@@ -160,7 +167,7 @@ def _container_read_script(path, ext, page, dpi):
   )
 
 
-async def inspect_visual(session, path, page=1, dpi=DEFAULT_DPI):
+async def inspect_visual(session, path, page=1, dpi=DEFAULT_DPI, force_refresh=False):
   """Inspects an image or PDF page inside the task container.
 
   Args:
@@ -184,8 +191,10 @@ async def inspect_visual(session, path, page=1, dpi=DEFAULT_DPI):
     }
   pg = _clamp_int(page, 1, 500, 1)
   r_dpi = _clamp_int(dpi, MIN_DPI, MAX_DPI, DEFAULT_DPI)
-  cache_key = (raw_path, pg, r_dpi)
-  if cache_key in _CACHE:
+  _safe_qpath(raw_path)  # early path sanity & dash guard
+  sid = getattr(session, "task_id", None) or id(session)
+  cache_key = (sid, raw_path, pg, r_dpi)
+  if not force_refresh and cache_key in _CACHE:
     return _CACHE[cache_key]
 
   script = _container_read_script(raw_path, ext, pg, r_dpi)
@@ -218,7 +227,8 @@ async def inspect_visual(session, path, page=1, dpi=DEFAULT_DPI):
   w, h = _image_dimensions(raw_bytes, mime)
   dim_note = f" {w}x{h}px" if w and h else ""
   hint = (payload.get("text_hint") or "").strip()
-  page_note = f" page {pg} ({r_dpi} DPI)" if ext == ".pdf" else ""
+  pc = payload.get("page_count")
+  page_note = f" page {pg}/{pc} ({r_dpi} DPI)" if (ext == ".pdf" and pc) else (f" page {pg} ({r_dpi} DPI)" if ext == ".pdf" else "")
   summary = (
       f"Visual loaded: {raw_path}{page_note} [{mime},{dim_note} "
       f"{len(raw_bytes):,} bytes]. Attached as image block for next turn."

@@ -179,5 +179,55 @@ class TestNewSolversAndClash(unittest.TestCase):
     self.assertEqual(kinds[("pipe_A", "tray_C")], "clearance_violation")
 
 
+
+
+class TestAuditFixesRegression(unittest.TestCase):
+  def test_context_estimates_and_strips_image_blocks(self):
+    from spark import context
+    ctx = context.Context("sys", "inspect plans")
+    img_url = "data:image/png;base64," + ("A" * 100000)
+    ctx.add({"role": "user", "content": [
+        {"type": "text", "text": "drawing 1"},
+        {"type": "image_url", "image_url": {"url": img_url}},
+    ]})
+    ctx.add({"role": "assistant", "content": "noted"})
+    ctx.add({"role": "user", "content": "continue"})
+    toks = ctx.estimate_prompt_tokens()
+    self.assertGreaterEqual(toks, 1500)
+    self.assertLess(toks, 4000)
+    stripped = ctx.shorten(keep_recent=1)
+    self.assertTrue(stripped)
+    self.assertEqual(ctx.messages[2]["content"][1]["type"], "text")
+
+  def test_llm_single_retry_controller(self):
+    import inspect
+    init_src = inspect.getsource(llm.ModelClient.__init__)
+    self.assertIn("max_retries=0", init_src)
+    self.assertIn("timeout=900", init_src)
+
+  def test_docx_placeholder_scanner(self):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+      zf.writestr(
+          "word/document.xml",
+          '<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Peak load TBD kW</w:t></w:r></w:p></w:body></w:document>',
+      )
+    probs = verify.scan_docx_placeholders(buf.getvalue(), "memo.docx")
+    self.assertEqual(len(probs), 1)
+    self.assertIn("TBD", probs[0])
+
+  def test_units_hvac_btu_and_cfm(self):
+    from spark import units
+    self.assertAlmostEqual(units.to_si(1.0, "BTU")[0], 1055.05585262, places=4)
+    self.assertAlmostEqual(units.to_si(60.0, "cfm")[0], 0.3048 ** 3, places=6)
+
+  def test_vision_session_scoped_cache_key_and_verifier_state(self):
+    import inspect
+    src_solve = inspect.getsource(agent.solve)
+    src_pipe = inspect.getsource(agent._run_pipeline)
+    self.assertIn("verifier_state", src_pipe)
+    self.assertIn("vision.clear_cache()", src_solve)
+
+
 if __name__ == "__main__":
   unittest.main()

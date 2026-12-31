@@ -273,7 +273,7 @@ class ModelClient:
     # Per-read timeout: with streaming this bounds the gap between chunks
     # (the egress proxy's own idle limit is 30 minutes); without streaming
     # it bounds the whole silent wait for a max-effort reply.
-    self._client = openai.AsyncOpenAI(max_retries=5, timeout=900)
+    self._client = openai.AsyncOpenAI(max_retries=0, timeout=900)
     # 400 remedies, each applied at most once per client:
     self._drop_stream_options = False
     self._use_max_tokens_field = False

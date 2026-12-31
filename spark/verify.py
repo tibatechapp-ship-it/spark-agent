@@ -291,6 +291,24 @@ def check_ifc_sanity(text, path):
   return probs
 
 
+
+def scan_docx_placeholders(raw_bytes, label="document.docx"):
+  """Scans a DOCX ZIP buffer's word/document.xml for leftover draft markers."""
+  try:
+    import xml.etree.ElementTree as ET
+    with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+      if "word/document.xml" not in zf.namelist():
+        return [f"format: {label} is missing word/document.xml"]
+      info = zf.getinfo("word/document.xml")
+      if info.file_size > 10 * 1024 * 1024:
+        return []
+      root = ET.fromstring(zf.read("word/document.xml"))
+      text = " ".join(t for t in root.itertext() if t)
+      return scan_placeholders(text, label)
+  except Exception as exc:  # pylint: disable=broad-exception-caught
+    return [f"format: {label} DOCX XML check failed ({type(exc).__name__})"]
+
+
 async def _check_format(session, path):
   """Validates one deliverable's format by magic bytes or stdlib parsing.
 
@@ -350,12 +368,21 @@ async def _check_format(session, path):
                 bad = zf.testzip()
                 if ext == ".xlsx" and bad is None:
                   problems += scan_xlsx_errors(data, path)
+                elif ext == ".docx" and bad is None:
+                  problems += scan_docx_placeholders(data, path)
                 elif ext == ".zip" and bad is None:
                   for info in zf.infolist()[:120]:
                     lname = info.filename.lower()
                     if lname.endswith(".xlsx") and 0 < info.file_size <= 12 * 1024 * 1024:
                       try:
                         problems += scan_xlsx_errors(
+                            zf.read(info.filename), f"{path}:{info.filename}"
+                        )
+                      except Exception:  # pylint: disable=broad-exception-caught
+                        pass
+                    elif lname.endswith(".docx") and 0 < info.file_size <= 12 * 1024 * 1024:
+                      try:
+                        problems += scan_docx_placeholders(
                             zf.read(info.filename), f"{path}:{info.filename}"
                         )
                       except Exception:  # pylint: disable=broad-exception-caught
