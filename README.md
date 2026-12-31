@@ -75,6 +75,9 @@ deliverables already written still count even if time runs out.
 uv venv && uv pip install -r requirements.txt -r requirements-dev.txt
 python -m pytest tests/ -q
 
+# offline serve smoke: no Docker, no model key (RESULT: PASS, 7/7 checks)
+scripts/serve_smoke.sh
+
 # start the server (speaks the competition protocol on $PORT)
 PORT=8900 MODEL_NAME=claude-opus-5-5 python serve.py
 ```
@@ -107,6 +110,10 @@ and makes no network calls beyond the model endpoint it is given.
 | `submission.yaml` | Entry declaration for the competition |
 | `serve.py` | WebSocket endpoint |
 | `taskbridge.py` | Competition protocol (vendored from the PLE repo, Apache 2.0) |
+| `requirements.txt` | The only third-party imports: `openai`, `websockets`, `==`-pinned |
+| `scripts/serve_smoke.sh` | Offline serve smoke: builds the venv, drives one task, no Docker or key |
+| `INSTALL.md` | Local install, run, and offline smoke (developer) |
+| `OPERATIONS.md` | Owner runbook: kit check, dev set, artifacts, submission |
 | `spark/agent.py` | The pipeline and the tool-calling runner |
 | `spark/llm.py` | Model transport: retries, usage, effort levels |
 | `spark/context.py` | Conversation state: clipping, shortening, cache marks |
@@ -121,6 +128,7 @@ and makes no network calls beyond the model endpoint it is given.
 
 ## Documentation
 
+- [INSTALL.md](INSTALL.md) — local install, run, and offline smoke
 - [CONTRIBUTING.md](CONTRIBUTING.md) — development setup and conventions
 - [OPERATIONS.md](OPERATIONS.md) — running the dev set and submitting
 - [CHANGELOG.md](CHANGELOG.md)
