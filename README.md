@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/tibatechapp-ship-it/spark-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/tibatechapp-ship-it/spark-agent/actions/workflows/ci.yml)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-007EC6)](LICENSE)
+[![License: Proprietary](https://img.shields.io/badge/license-proprietary-red)](LICENSE)
 [![Benchmark](https://img.shields.io/badge/benchmark-PLE--Bench-009FDB)](https://ple-bench.com)
 
 </div>
@@ -142,4 +142,7 @@ and makes no network calls beyond the model endpoint it is given.
 
 ## License
 
-Apache 2.0 — see [LICENSE](LICENSE).
+Proprietary — all rights reserved. Cloning, copying, distribution, or
+derivative work is not permitted without the owner's written permission;
+see [LICENSE](LICENSE). The vendored `taskbridge.py` is the exception: it
+remains under Apache 2.0 per [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
