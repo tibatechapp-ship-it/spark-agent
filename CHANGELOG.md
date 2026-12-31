@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.1] — 2026-12-31
 
 ### Added
 - Validated `openpyxl` (XLSX) and `python-docx` (DOCX) deliverable builder
@@ -25,6 +25,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and prioritizing 8 M2 solver candidates.
 
 ### Fixed
+- Context compaction (`spark/agent.py`) now re-raises `taskbridge.Cancelled`
+  and logs unexpected compaction errors with `_exc_note` instead of
+  swallowing them silently.
 - Standalone `.xlsx`, `.docx`, and `.pptx` deliverables were previously
   bypassed inside `spark/verify.py` because `testzip()`,
   `scan_xlsx_errors()`, and `scan_docx_placeholders()` sat inside an

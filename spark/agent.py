@@ -785,9 +785,11 @@ async def _compact(session, client, ctx):
         reply = await asyncio.wait_for(
             client.chat([{"role": "user", "content": prompt}], None), 180
         )
+    except taskbridge.Cancelled:
+        raise
     except Exception as exc:  # pylint: disable=broad-exception-caught
         await _safe_log(
-            session, f"context: summary failed ({type(exc).__name__})"
+            session, _exc_note("context: summary failed", exc)
         )
         return False
     summary = (reply.text or "").strip()
@@ -862,8 +864,10 @@ async def run_role(session, client, ctx, tools, until, final=False,
                 async def _ctx_log(msg):
                     await _safe_log(session, msg)
                 await ctx.compact(client=client, force=False, log=_ctx_log)
-            except Exception:  # pylint: disable=broad-exception-caught
-                pass
+            except taskbridge.Cancelled:
+                raise
+            except Exception as exc:  # pylint: disable=broad-exception-caught
+                await _safe_log(session, _exc_note("context: compact failed", exc))
         try:
             reply = await asyncio.wait_for(
                 client.chat(

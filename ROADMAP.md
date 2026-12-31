@@ -17,7 +17,7 @@ The four properties the competition actually scores, in priority order:
 | O3 | Numerical correctness | key values recomputed by an independent method (verified tools, verifier role) with units intact |
 | O4 | Budget efficiency | token spend per task within the competition allowance; no context exhaustion |
 
-## Baseline (v0.3.0)
+## Baseline (v0.3.1)
 
 - 16 deterministic engineering tools plus `aabb_clash_check`, each
   independently verified with hand-checked golden values (structural,
@@ -27,10 +27,11 @@ The four properties the competition actually scores, in priority order:
   automatic text-only fallback.
 - Staged pipeline with per-stage time budgets, 1800 s per-read timeout,
   proactive context compaction, and bounded fix rounds.
-- 247 tests (unit, integration, end-to-end protocol, style guard,
-  submission schema; `test_artifacts_dir_committed_when_present` skipped
-  until `artifacts/` is generated) plus an offline serve smoke — no
-  Docker, no model key.
+- 267 passing tests (2 skipped; unit, integration, end-to-end
+  protocol, style guard, submission schema, injected-defect catch-rate
+  suite, and transport chaos suite; `test_artifacts_dir_committed_when_present`
+  skipped until `artifacts/` is generated) plus an offline serve smoke —
+  no Docker, no model key.
 - Instruction-driven deliverable verification with input-context-aware
   path extraction, XLSX/DOCX/IFC forensics, zip-bomb guards, and a
   hard-constraint gate (`G=0/G=1`).
