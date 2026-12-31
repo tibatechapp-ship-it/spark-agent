@@ -69,6 +69,32 @@ def download(manifest_path: Path, env_file: Path, destination: Path) -> Path:
             "pinned dataset contains symbolic links in: " + ", ".join(linked)
         )
 
+    # The manifest records the expected regular-file count and byte total for
+    # each task. Check both after download so a truncated or expanded snapshot
+    # cannot silently proceed to expensive model evaluation.
+    by_id = {task["id"]: task for task in manifest["tasks"]}
+    mismatches = []
+    for task_id in task_ids:
+        task_root = tasks_dir / task_id
+        regular_files = [path for path in task_root.rglob("*") if path.is_file()]
+        actual_files = len(regular_files)
+        actual_bytes = sum(path.stat().st_size for path in regular_files)
+        expected_files = by_id[task_id].get("files")
+        expected_bytes = by_id[task_id].get("bytes")
+        if expected_files is not None and actual_files != expected_files:
+            mismatches.append(
+                f"{task_id}: files expected {expected_files}, got {actual_files}"
+            )
+        if expected_bytes is not None and actual_bytes != expected_bytes:
+            mismatches.append(
+                f"{task_id}: bytes expected {expected_bytes}, got {actual_bytes}"
+            )
+    if mismatches:
+        raise RuntimeError(
+            "pinned dataset content does not match manifest metadata: "
+            + "; ".join(mismatches)
+        )
+
     print(
         f"Verified {len(task_ids)} PLE tasks from {repo}@{revision} in {tasks_dir}",
         flush=True,
