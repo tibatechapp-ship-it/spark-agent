@@ -1062,6 +1062,10 @@ async def _run_pipeline(
         p for p in paths
         if p.lower().endswith(indexable)
     ]
+    text_paths = [
+        p for p in paths
+        if p.lower().endswith(tuple(discovery.TEXT_EXT))
+    ]
     rich_paths = [
         p for p in paths
         if p.lower().endswith(tuple(discovery.EXTRACT_EXT))
