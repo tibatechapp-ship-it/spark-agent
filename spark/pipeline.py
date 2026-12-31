@@ -15,11 +15,14 @@ answer so far; and a model client that cannot be built yields a
 best-effort summary of the files in the container.
 """
 
+import hashlib
 import json
 import re
 
 import taskbridge
 
+from .agentx import language as agentx_language
+from .agentx import trace as agentx_trace
 from . import (
     context,
     disciplines,
@@ -254,8 +257,23 @@ async def solve(session):
         paths = []
         await _safe_log(session, _exc_note("orient: inventory failed", exc))
     discipline = disciplines.detect(task, paths)
+    task_language = agentx_language.detect_task_language(task)
     await _safe_log(
-        session, f"orient: {len(paths)} files, discipline {discipline}"
+        session, f"orient: {len(paths)} files, discipline {discipline}, "
+                 f"language {task_language}"
+    )
+    # AgentX trace (opt-in via SPARK_TRACE_PATH): one JSONL record per solve;
+    # the task id is deterministic (instruction hash) so runs stay comparable.
+    agentx_trace.record(
+        str((getattr(session, "task", None) or {}).get("id")
+            or hashlib.sha256(task.encode("utf-8")).hexdigest()[:12]),
+        language=task_language,
+        discipline=discipline,
+        stages=["orient"],
+        verify_pass=False,
+        fix_rounds=-1,
+        delivered_files=list(paths[:20]),
+        extra={"files_found": len(paths)},
     )
     files_note = (
         "\n\n## Project files\n" + "\n".join(paths[:80])

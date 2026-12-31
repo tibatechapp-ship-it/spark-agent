@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-31
+
+### Added
+- **AgentX technique transfer** (`spark/agentx/`, MIT attribution in
+  `THIRD_PARTY_NOTICES.md`): determinism gate (two clean runs, volatile-key
+  stripping, canonical SHA-256 comparison), tick-based circuit breaker with a
+  hashable snapshot and a `GuardedRunner` (semantic verifier rejection is
+  never an operational failure), HMAC-SHA256 secure channel with anti-replay
+  sequencing and key rotation, five-language goal detection with Arabic
+  diacritic stripping, and an opt-in JSONL run trace (`SPARK_TRACE_PATH`,
+  schema `spark-agentx-trace/1`). The pipeline's orient stage now reports the
+  detected task language and writes a trace record when tracing is enabled.
+  19 new tests; the full suite passes (329 tests).
+
 ## [Unreleased]
 
 ## [0.3.5] — 2026-12-31

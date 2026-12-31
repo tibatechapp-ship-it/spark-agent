@@ -22,6 +22,24 @@ specifications, correspondence), plans the deliverables, computes with
 code, writes each file exactly where the task asks, and verifies its own
 work — independently — before delivering.
 
+## Deterministic techniques (from AgentX)
+
+`spark/agentx/` ports four hardened techniques from the deterministic
+[AgentX](https://github.com/tibatechapp-ship-it/AgentX) engine (MIT):
+
+- **Determinism gate** — run a pipeline stage twice from clean state, strip
+  the declared timing keys, and compare canonical SHA-256s; any difference
+  fails with the first differing paths (`spark.agentx.determinism`).
+- **Circuit breaker** — isolate a repeatedly failing call path after N
+  consecutive transport failures; wall-clock-free (tick-based) so snapshots
+  are hashable (`spark.agentx.resilience`).
+- **Secure channel** — HMAC-SHA256 envelopes with anti-replay sequencing and
+  key rotation for harness-to-harness integrity (`spark.agentx.secure_channel`).
+- **Goal language detection** — Arabic diacritic stripping plus ar/en/mixed/fr/es
+  detection, wired into the orient stage (`spark.agentx.language`).
+- **Run trace** — opt-in JSONL records (`SPARK_TRACE_PATH`) covering the
+  orient stage and its findings (`spark.agentx.trace`).
+
 ## Why it works
 
 | | |
