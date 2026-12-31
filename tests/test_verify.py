@@ -286,6 +286,7 @@ def test_extract_paths_input_mention_survives_elsewhere():
 
 @pytest.mark.asyncio
 async def test_missing_anywhere_uses_or_for_multiple_names():
+    from spark import verify
     seen = []
 
     class _FakeExec:

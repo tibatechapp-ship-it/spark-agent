@@ -478,7 +478,8 @@ def test_effort_defaults_per_model_family(monkeypatch):
     importlib.reload(llm)
 
 
-def test_claude_keeps_none_tool_choice_for_wrap_up():
+def test_claude_keeps_none_tool_choice_for_wrap_up(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     client = llm.ModelClient(model="claude-opus-5-5", effort="max", stream=False)
     req_none = client._build_request(MESSAGES, TOOLS, tool_choice="none", max_tokens=100)
     assert req_none.get("tool_choice") == "none"
