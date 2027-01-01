@@ -91,15 +91,18 @@ async def _compact(session, client, ctx):
     if len(messages) < COMPACT_MIN_MESSAGES:
         return False
     # Tier 2: find the newest user-message boundary that still leaves the
-    # recent tail verbatim; everything before it becomes the summary.
+    # recent tail verbatim; everything between the kept head (system prompt
+    # and the original task instruction) and that boundary becomes the
+    # summary. messages[:2] always survive verbatim so the instruction the
+    # deliverable paths were copied from is never lost to compaction.
     cutoff = None
-    for i in range(len(messages) - COMPACT_KEEP_RECENT, 1, -1):
+    for i in range(len(messages) - COMPACT_KEEP_RECENT, 2, -1):
         if messages[i].get("role") == "user":
             cutoff = i
             break
     if cutoff is None:
         return False
-    block = messages[1:cutoff]
+    block = messages[2:cutoff]
     if len(block) < 8:
         return False
     lines = []
@@ -134,7 +137,7 @@ async def _compact(session, client, ctx):
     summary = (reply.text or "").strip()
     if not summary:
         return False
-    messages[1:cutoff] = [{
+    messages[2:cutoff] = [{
         "role": "user",
         "content": (
             "## Notes from earlier work (the full history was compacted;"

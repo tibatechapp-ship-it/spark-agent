@@ -839,7 +839,10 @@ async def test_compaction_summarizes_old_exchanges(tmp_path):
     out = await run_role(session, client, ctx, TOOLS, 0)
     assert out == "Done after compaction."
     assert client.summaries == 1
-    assert "NOTES:" in ctx.messages[1]["content"]
+    # The system prompt and the original task instruction survive verbatim;
+    # the notes replace only the compacted middle of the conversation.
+    assert ctx.messages[1]["content"] == "task"
+    assert "NOTES:" in ctx.messages[2]["content"]
     # Every kept assistant turn still carries its tool results: no orphans.
     for i, m in enumerate(ctx.messages):
         if m.get("tool_calls"):
