@@ -158,3 +158,11 @@ def test_final_gate_matches_operations_runbook(tmp_path):
     report.unlink()
     assert subprocess.run([sys.executable, "-c", gate, str(report)],
                           capture_output=True).returncode != 0
+
+
+def test_runner_image_ships_buildx_for_task_image_builds():
+    dockerfile = (ROOT / "Dockerfile.eval").read_text(encoding="utf-8")
+    assert "cli-plugins/docker-buildx" in dockerfile
+    assert "docker buildx version" in RUNNER.read_text(encoding="utf-8")
+    workflow = (ROOT / ".github" / "workflows" / "docker-eval.yml").read_text(encoding="utf-8")
+    assert "DOCKER_BUILDKIT=1 docker build" in workflow

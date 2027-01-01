@@ -18,6 +18,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- **Buildx in the evaluation tools image.** `eval/run.py` builds task
+  images with `DOCKER_BUILDKIT=1`; without the buildx plugin every such
+  task failed to build and stayed unmeasured. The runner now checks for
+  buildx up front and CI builds an image from inside the tools image.
+
 ### Changed
 - **Evaluation candidate re-pinned and final gate aligned.** The runner,
   wrapper, and manifest now pin `eval/ple-candidate-v0.3.10`, which
@@ -30,7 +36,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ple-bench.com submission is closed, so `OPERATIONS.md` now ends at the
   Kaggle Writeup, the repository URL, and the 40-character commit SHA.
   The offline suite expectation is
-  `493 passed, 2 skipped, 5 subtests passed` after the runbook and
+  `494 passed, 2 skipped, 5 subtests passed` after the runbook and
   checklist checks.
   `ROADMAP.md` records the 2027-01-05 competition gate ahead of the later
   M2/M3 dates.

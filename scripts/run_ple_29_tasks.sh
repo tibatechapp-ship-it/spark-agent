@@ -111,6 +111,11 @@ if ! docker compose version >/dev/null 2>&1; then
   exit 1
 fi
 
+if ! docker buildx version >/dev/null 2>&1; then
+  echo "ERROR: Docker buildx plugin is required; eval/run.py builds task images with BuildKit." >&2
+  exit 1
+fi
+
 mkdir -p "$WORK_DIR"
 
 # 2. Clone or update the exact official PLE evaluator revision and SPARK harness.

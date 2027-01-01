@@ -29,6 +29,7 @@ jobs:
           docker run --rm --entrypoint /bin/bash spark-agent-ple-eval:ci -lc '
             docker --version
             docker compose version
+            docker buildx version
             git --version
             uv --version
             uv python find 3.12
@@ -40,6 +41,13 @@ jobs:
             python3 -m json.tool /opt/spark-agent/scripts/ple_29_tasks_manifest.json >/dev/null
             python3 -m py_compile /opt/spark-agent/scripts/ple/download_ple_tasks.py
             /opt/spark-agent/scripts/run_ple_29_tasks.sh --help
+          '
+      - name: Build a BuildKit image from inside the tools image
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock --entrypoint /bin/bash spark-agent-ple-eval:ci -ec '
+            mkdir /tmp/ctx && echo "FROM scratch" > /tmp/ctx/Dockerfile
+            DOCKER_BUILDKIT=1 docker build -q -t spark-buildx-smoke:ci /tmp/ctx
+            docker rmi spark-buildx-smoke:ci
           '
 
   official-kit-validate:

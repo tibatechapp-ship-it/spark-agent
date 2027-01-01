@@ -1,6 +1,6 @@
 # Docker-based PLE evaluation
 
-This runner packages the host tools (Docker CLI, Git, Bash, Python 3.12, uv, Docker Compose 2.30.3, and
+This runner packages the host tools (Docker CLI, Git, Bash, Python 3.12, uv, Docker Compose 2.30.3, Docker Buildx 0.19.3, and
 Harbor 0.20.0 with websockets) in a reproducible Debian-based container. It uses the host Docker daemon
 to launch the official isolated PLE task containers.
 
