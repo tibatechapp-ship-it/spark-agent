@@ -4,9 +4,9 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.3.16] - 2027-01-01
+## [0.3.17] - 2027-01-01
 
-Fixes from a full audit. Candidate pin: `eval/ple-candidate-v0.3.16`.
+Fixes from a full audit. Candidate pin: `eval/ple-candidate-v0.3.17`.
 Tested offline only; `artifacts/` still comes from the 0.3.13 run.
 Suite: `581 passed, 1 skipped, 5 subtests passed`.
 

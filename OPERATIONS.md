@@ -19,7 +19,7 @@ submission.
 
 `artifacts/` holds one genuine task (`data-center-site-model`) produced with
 a local Granite 4.0 H Tiny model on harness commit `6cf3af8`. The guard
-changes in 0.3.14 to 0.3.16 came later and have not been re-run live. The
+changes in 0.3.14 to 0.3.17 came later and have not been re-run live. The
 Writeup, figures, and cover image are in `docs/writeup/submission/`;
 `architecture.png` is one level up in `docs/writeup/`. To submit as is,
 follow section 7 with the SHA of the commit that contains them, and skip
