@@ -50,9 +50,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **License and release metadata synced**: `THIRD_PARTY_NOTICES.md` now
   states Apache-2.0 (it still carried the pre-0.3.0 "proprietary"
   preamble), the package version is stamped `0.3.9` in `pyproject.toml`
-  and `spark/__init__.py`, and the offline suite count is synced to
-  383 passed (1 skipped, 5 subtests) across OPERATIONS, ROADMAP, and
-  MODEL_COMPARISON_REPORT. Regression tests:
+  and `spark/__init__.py`, and the offline suite count is synced to the CI-accurate
+  382 passed / 2 skipped (5 subtests; the PDF-renderer happy path passes
+  where poppler exists, giving 383/1 locally) across OPERATIONS, ROADMAP,
+  and MODEL_COMPARISON_REPORT. Regression tests:
   `tests/test_review_regressions.py`.
 
 ### Added

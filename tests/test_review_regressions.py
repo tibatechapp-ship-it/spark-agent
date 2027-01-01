@@ -32,7 +32,7 @@ def test_path_extraction_keeps_longer_ooxml_extensions():
 
 
 def test_path_extraction_still_matches_sentence_endings():
-    """The (?!\w) boundary must keep matching paths followed by punctuation."""
+    r"""The (?!\w) boundary must keep matching paths followed by punctuation."""
     out = extract_paths("Write the calculations to out/report.md. Then stop.")
     assert "out/report.md" in out
 
