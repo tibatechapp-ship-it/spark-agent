@@ -26,6 +26,8 @@ jobs:
           pip install -r requirements.txt -r requirements-dev.txt
       - name: Run tests
         run: python -m pytest tests/ -q
+      - name: Offline serve protocol smoke
+        run: SPARK_PYTHON=python scripts/serve_smoke.sh
 
   security:
     runs-on: ubuntu-latest

@@ -1,32 +1,36 @@
 #!/usr/bin/env bash
 # Turnkey runner to generate, verify, and package all 29 official PLE dev-set artifacts
-# for tibatechapp-ship-it/spark-agent (branch: main).
+# for tibatechapp-ship-it/spark-agent (candidate: eval/ple-candidate-v0.3.5).
 #
-# Run on Linux, macOS, or Windows (inside WSL 2 under ~, NOT /mnt/c).
-# Requirements: git, Docker (>=6 CPUs, >=16.25 GB RAM, ample disk), uv,
-#               accepted HF dataset license + HF_TOKEN, and model/judge credentials.
+# Executed inside Dockerfile.eval. On the host, use scripts/docker_eval.sh.
+# Host requirements: Linux x86_64, Docker Engine 28+, >=6 CPUs, >=16.25 GiB
+# RAM, >=50 GiB free Docker data disk, accepted HF license/token, model proxy.
+# uv and Harbor are installed in the tools image.
 #
-# Usage:
-#   ./run_ple_29_tasks.sh                         # Run all 29 tasks + verify + package
-#   ./run_ple_29_tasks.sh --checks-only           # Fast first pass: 12 programmatic-checks tasks
-#   ./run_ple_29_tasks.sh --tasks id1,id2         # Run / resume specific tasks only
-#   ./run_ple_29_tasks.sh --trials 2              # Set parallel Docker slots
-#   ./run_ple_29_tasks.sh --artifacts-only        # Skip harness run; validate & grade existing artifacts/
-#   ./run_ple_29_tasks.sh --regrade runs/<dir>    # Re-grade failed judge tasks from a finished run
-#   ./run_ple_29_tasks.sh --model-preset <name>   # Apply preset from configs/models/ (claude-opus-5-5|gemini-4-neon|gemini-helium)
-#   ./run_ple_29_tasks.sh --commit                # Automatically commit verified artifacts/ in spark-agent
+# Usage (passed through scripts/docker_eval.sh):
+#   scripts/docker_eval.sh                         # Run all 29 tasks + verify + package
+#   scripts/docker_eval.sh --preflight-only        # Verify Docker, source pins, HF access, and task download
+#   scripts/docker_eval.sh --checks-only           # First pass: 12 programmatic-check tasks
+#   scripts/docker_eval.sh --tasks id1,id2         # Run / resume specific tasks only
+#   scripts/docker_eval.sh --trials 2              # Set parallel Docker slots
+#   scripts/docker_eval.sh --artifacts-only        # Skip harness run; validate & grade existing artifacts/
+#   scripts/docker_eval.sh --regrade runs/<dir>    # Re-grade failed judge tasks from a finished run
+#   scripts/docker_eval.sh --model-preset <name>   # Apply preset from configs/models/
+#   scripts/docker_eval.sh --commit                # Commit verified artifacts on submission branch
 
 set -euo pipefail
 
 WORK_DIR="${PLE_WORK_DIR:-$HOME/ple-workspace}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLE_REPO_URL="https://github.com/google-research/ple.git"
 HARNESS_REPO_URL="https://github.com/tibatechapp-ship-it/spark-agent.git"
-HARNESS_BRANCH="${HARNESS_BRANCH:-main}"
+HARNESS_BRANCH="${HARNESS_BRANCH:-eval/ple-candidate-v0.3.5}"
 PLE_DIR="$WORK_DIR/ple"
 HARNESS_DIR="$WORK_DIR/spark-agent"
 ENV_FILE="${PLE_ENV_FILE:-$PLE_DIR/local.env}"
 
 CHECKS_ONLY=0
+PREFLIGHT_ONLY=0
 ARTIFACTS_ONLY=0
 AUTO_COMMIT=0
 MODEL_PRESET=""
@@ -40,6 +44,10 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --checks-only)
       CHECKS_ONLY=1
+      shift
+      ;;
+    --preflight-only)
+      PREFLIGHT_ONLY=1
       shift
       ;;
     --tasks)
@@ -81,8 +89,13 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [[ "$PREFLIGHT_ONLY" -eq 1 && ( "$CHECKS_ONLY" -eq 1 || "$ARTIFACTS_ONLY" -eq 1 || -n "$TASKS_ARG" || -n "$REGRADE_DIR" ) ]]; then
+  echo "ERROR: --preflight-only cannot be combined with task, artifact, or regrade modes." >&2
+  exit 2
+fi
+
 # 1. Verify required host tools
-for cmd in git docker uv; do
+for cmd in git docker uv harbor; do
   if ! command -v "$cmd" >/dev/null 2>&1; then
     echo "ERROR: '$cmd' is not installed or not on PATH." >&2
     exit 1
@@ -93,22 +106,80 @@ if ! docker info >/dev/null 2>&1; then
   echo "ERROR: Docker daemon is not running or not accessible." >&2
   exit 1
 fi
+if ! docker compose version >/dev/null 2>&1; then
+  echo "ERROR: Docker Compose v2 plugin is required inside the runner image." >&2
+  exit 1
+fi
 
 mkdir -p "$WORK_DIR"
 
-# 2. Clone or update official PLE evaluation repo and SPARK Agent harness
+# 2. Clone or update the exact official PLE evaluator revision and SPARK harness.
+EXPECTED_PLE_COMMIT="40357c967e22240509792623c54ffd4a61e044d3"
 if [[ ! -d "$PLE_DIR/.git" ]]; then
-  git clone --depth 1 "$PLE_REPO_URL" "$PLE_DIR"
+  if [[ -d "$PLE_DIR" ]] && [[ -n "$(find "$PLE_DIR" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
+    echo "ERROR: $PLE_DIR exists and is not an empty Git worktree; refusing to initialize over it." >&2
+    exit 1
+  fi
+  mkdir -p "$PLE_DIR"
+  git -C "$PLE_DIR" init
+  git -C "$PLE_DIR" remote add origin "$PLE_REPO_URL"
+fi
+if ! git -C "$PLE_DIR" diff --quiet || ! git -C "$PLE_DIR" diff --cached --quiet; then
+  echo "ERROR: PLE evaluator worktree has tracked local changes; refusing to discard them." >&2
+  exit 1
+fi
+git -C "$PLE_DIR" fetch --depth 1 origin "$EXPECTED_PLE_COMMIT"
+git -C "$PLE_DIR" checkout --detach FETCH_HEAD
+ACTUAL_PLE_COMMIT="$(git -C "$PLE_DIR" rev-parse HEAD)"
+if [[ "$ACTUAL_PLE_COMMIT" != "$EXPECTED_PLE_COMMIT" ]]; then
+  echo "ERROR: PLE evaluator HEAD ($ACTUAL_PLE_COMMIT) does not match pinned commit ($EXPECTED_PLE_COMMIT)." >&2
+  exit 1
 fi
 
 if [[ ! -d "$HARNESS_DIR/.git" ]]; then
   git clone "$HARNESS_REPO_URL" "$HARNESS_DIR"
 fi
 
-git -C "$HARNESS_DIR" fetch origin "$HARNESS_BRANCH"
-git -C "$HARNESS_DIR" checkout "$HARNESS_BRANCH"
-git -C "$HARNESS_DIR" pull --ff-only origin "$HARNESS_BRANCH"
+# Refresh the checked-out harness branch explicitly. A plain checkout can leave a
+# stale local main behind even after fetch updates origin/main.
+if ! git -C "$HARNESS_DIR" diff --quiet || ! git -C "$HARNESS_DIR" diff --cached --quiet; then
+  echo "ERROR: Harness worktree has tracked local changes; refusing to discard them." >&2
+  exit 1
+fi
+git -C "$HARNESS_DIR" fetch --prune origin "+refs/heads/$HARNESS_BRANCH:refs/remotes/origin/$HARNESS_BRANCH"
 git -C "$HARNESS_DIR" config core.autocrlf input
+
+# The manifest pins the exact harness commit used for reproducible evaluation.
+EXPECTED_HARNESS_COMMIT="820d1b60d69dc543d3e84ce81165fad5a4651e88"
+REMOTE_HARNESS_COMMIT="$(git -C "$HARNESS_DIR" rev-parse "origin/$HARNESS_BRANCH")"
+if [[ "$REMOTE_HARNESS_COMMIT" != "$EXPECTED_HARNESS_COMMIT" ]]; then
+  echo "ERROR: Candidate branch $HARNESS_BRANCH points to $REMOTE_HARNESS_COMMIT, not the pinned commit $EXPECTED_HARNESS_COMMIT." >&2
+  exit 1
+fi
+git -C "$HARNESS_DIR" checkout --detach "$EXPECTED_HARNESS_COMMIT"
+ACTUAL_HARNESS_COMMIT="$(git -C "$HARNESS_DIR" rev-parse HEAD)"
+if [[ "$ACTUAL_HARNESS_COMMIT" != "$EXPECTED_HARNESS_COMMIT" ]]; then
+  echo "ERROR: Harness HEAD ($ACTUAL_HARNESS_COMMIT) does not match pinned manifest commit ($EXPECTED_HARNESS_COMMIT)." >&2
+  echo "Update the manifest and runner pin together in a reviewed commit before evaluating." >&2
+  exit 1
+fi
+
+# Keep the immutable candidate branch untouched. Generated artifacts and
+# optional model-preset changes belong on a separate submission branch.
+SUBMISSION_BRANCH="${PLE_SUBMISSION_BRANCH:-submission/ple-dev-set-$(date -u +%Y%m%d-%H%M%S)}"
+if ! git -C "$HARNESS_DIR" check-ref-format --branch "$SUBMISSION_BRANCH" >/dev/null; then
+  echo "ERROR: Invalid PLE_SUBMISSION_BRANCH: $SUBMISSION_BRANCH" >&2
+  exit 1
+fi
+if git -C "$HARNESS_DIR" show-ref --verify --quiet "refs/heads/$SUBMISSION_BRANCH"; then
+  git -C "$HARNESS_DIR" switch "$SUBMISSION_BRANCH"
+  if ! git -C "$HARNESS_DIR" merge-base --is-ancestor "$EXPECTED_HARNESS_COMMIT" HEAD; then
+    echo "ERROR: Existing submission branch is not based on the pinned candidate commit." >&2
+    exit 1
+  fi
+else
+  git -C "$HARNESS_DIR" switch -c "$SUBMISSION_BRANCH"
+fi
 
 if [[ -n "$MODEL_PRESET" ]]; then
   PRESET_FILE="$HARNESS_DIR/configs/models/${MODEL_PRESET}.yaml"
@@ -126,16 +197,31 @@ if [[ ! -f "$ENV_FILE" ]]; then
   exit 1
 fi
 
+# Download exactly the dataset revision recorded by the immutable candidate manifest.
+TASKS_REVISION="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["tasks_revision"])' "$SCRIPT_DIR/ple_29_tasks_manifest.json")"
+DATASET_DIR="$WORK_DIR/ple-dataset-$TASKS_REVISION"
+TASKS_DIR="$DATASET_DIR/tasks"
+echo "==> Downloading pinned PLE task revision $TASKS_REVISION ..."
+(cd "$PLE_DIR" && uv run python "$SCRIPT_DIR/ple/download_ple_tasks.py" \
+  --manifest "$SCRIPT_DIR/ple_29_tasks_manifest.json" \
+  --env-file "$ENV_FILE" \
+  --destination "$DATASET_DIR")
+
+if [[ "$PREFLIGHT_ONLY" -eq 1 ]]; then
+  echo "PREFLIGHT PASSED: Docker, pinned PLE/harness commits, HF access, and all 29 task folders are ready."
+  exit 0
+fi
+
 # 3. Re-grade shortcut
 if [[ -n "$REGRADE_DIR" ]]; then
   echo "==> Re-grading judge tasks in $REGRADE_DIR ..."
-  (cd "$PLE_DIR" && uv run python eval/run.py --regrade "$REGRADE_DIR" --env-file "$ENV_FILE")
+  (cd "$PLE_DIR" && uv run python eval/run.py --regrade "$REGRADE_DIR" --env-file "$ENV_FILE" --tasks-dir "$TASKS_DIR")
   exit 0
 fi
 
 # 4. Run eval/run.py to produce official artifacts/
 if [[ "$ARTIFACTS_ONLY" -eq 0 ]]; then
-  RUN_CMD=(uv run python eval/run.py "$HARNESS_DIR" --env-file "$ENV_FILE")
+  RUN_CMD=(uv run python eval/run.py "$HARNESS_DIR" --env-file "$ENV_FILE" --tasks-dir "$TASKS_DIR")
   if [[ "$CHECKS_ONLY" -eq 1 ]]; then
     RUN_CMD+=(--tasks "$CHECKS_TASKS")
   elif [[ -n "$TASKS_ARG" ]]; then
@@ -147,6 +233,14 @@ if [[ "$ARTIFACTS_ONLY" -eq 0 ]]; then
 
   echo "==> Running: ${RUN_CMD[*]}"
   (cd "$PLE_DIR" && "${RUN_CMD[@]}")
+
+  # A subset run is a calibration/recovery pass, not a complete 29-task
+  # submission. Do not grade partial artifacts or report final readiness.
+  if [[ "$CHECKS_ONLY" -eq 1 || -n "$TASKS_ARG" ]]; then
+    echo "PARTIAL RUN COMPLETE: subset tasks finished; full artifact grading and kit check are intentionally deferred."
+    echo "Run this script without --checks-only/--tasks to produce and validate the complete 29-task artifacts/."
+    exit 0
+  fi
 fi
 
 # 5. Validate artifacts/ structure and git hygiene
@@ -155,20 +249,13 @@ echo "==> Checking artifacts/ rules ..."
 
 # 6. Grade committed/exported artifacts/ cleanly without re-running harness
 echo "==> Grading exported artifacts/ ..."
-(cd "$PLE_DIR" && uv run python eval/run.py --artifacts "$HARNESS_DIR" --env-file "$ENV_FILE")
+(cd "$PLE_DIR" && uv run python eval/run.py --artifacts "$HARNESS_DIR" --env-file "$ENV_FILE" --tasks-dir "$TASKS_DIR")
 
 # 7. Optional commit before final submission check
 if [[ "$AUTO_COMMIT" -eq 1 ]]; then
-  if [[ -n "$MODEL_PRESET" ]]; then
-    echo "NOTE: --model-preset was set; staging artifacts/ only so temporary submission.yaml is not committed."
-  fi
-  if [[ -d "$HARNESS_DIR/artifacts" ]]; then
-    git -C "$HARNESS_DIR" add artifacts/
-    if ! git -C "$HARNESS_DIR" diff --cached --quiet; then
-      git -C "$HARNESS_DIR" commit -m "feat(artifacts): add official PLE 29-task dev-set artifacts"
-    fi
-  else
-    echo "NOTE: No artifacts/ directory to commit yet."
+  git -C "$HARNESS_DIR" add -A
+  if ! git -C "$HARNESS_DIR" diff --cached --quiet; then
+    git -C "$HARNESS_DIR" commit -m "feat(artifacts): add official PLE 29-task dev-set artifacts"
   fi
 fi
 
@@ -177,4 +264,4 @@ echo "==> Running final official submission check (expect: 'ready to submit') ..
 (cd "$PLE_DIR" && uv run python -m kit check "$HARNESS_DIR")
 
 echo ""
-echo "DONE: Review output above for 'ready to submit' and push branch '$HARNESS_BRANCH' when verified."
+echo "DONE: Review output above for 'ready to submit' and push submission branch '$SUBMISSION_BRANCH' when verified."
