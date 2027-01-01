@@ -462,7 +462,10 @@ def scan_placeholders(text, path):
 # A unit written next to a number: "25 kPa", "1.2 m", "480 V", "95 %".
 _UNIT_TOKEN_RX = re.compile(
     r"\d[\d.,:]*\s*(?:kN|kips?|lbf?|kPa|MPa|GPa|Pa|ksi|psi|psf|ksf|kW|MW"
-    r"|kVA|kV|V\b|kA|A\b|kWh|BTU|kg|km|mm|cm|ft|in\b|deg|%|°C|°F)",
+    r"|kVA|kV|V\b|kA|A\b|kWh|BTU|kg|km|mm|cm|ft|in\b|deg|%|°C|°F"
+    r"|(?-i:m[23²³]?|N|W|L|Hz|bar|gpm|cfm|rpm|gal|tons?|tonnes?|acres?|ha"
+    r"|meters?|metres?|feet|foot|inches|hours?|minutes?|seconds?|days?"
+    r"|years?|hrs?|min|sec)\b|\$)",
     re.I,
 )
 _NAMED_UNITS = (r"kN(?:[·*/-]?m2?)?|MN|kips?|lbf?|kPa|MPa|GPa|Pa|ksi|psi|psf|ksf"
@@ -511,7 +514,8 @@ def content_gap_problems(text, path, instruction=""):
     low = (instruction or "").lower()
     if str(path).lower().endswith(_PROSE_FORMATS) and any(
             k in low for k in ("calculat", "sizing", "capacity", "load", "design")):
-        if not (_UNIT_TOKEN_RX.search(snippet) or _NAMED_UNIT_RX.search(snippet)):
+        if not (_UNIT_TOKEN_RX.search(snippet) or _NAMED_UNIT_RX.search(snippet)
+                or re.search(r"[$€£]\s?\d", snippet)):
             return [
                 f"content: {path} states numbers without any unit; add units to"
                 " every quantity (the rubric judge checks unit discipline)"
@@ -620,7 +624,7 @@ async def recalc_xlsx_errors(session, path):
                 pass
 
 
-async def _check_format(session, path):
+async def _check_format(session, path, recalc=True):
     """Validates one deliverable's format by magic bytes or stdlib parsing.
 
   Reads the file back through ``session.read_file``. A file the protocol
@@ -683,7 +687,7 @@ async def _check_format(session, path):
                             elif ext == ".xlsx":
                                 static_errs = scan_xlsx_errors(data, path)
                                 problems += static_errs
-                                if not static_errs:
+                                if not static_errs and recalc:
                                     problems += await recalc_xlsx_errors(session, path)
                             elif ext == ".docx":
                                 problems += scan_docx_placeholders(data, path)
@@ -816,9 +820,12 @@ async def _missing_anywhere(session, paths, cap=20):
         for line in result.get("output", "").splitlines()
         if line.strip()
     }
+    if len(result.get("output", "").splitlines()) >= 50:
+        return []  # a cut listing proves nothing missing
+    searched = set(names[:cap])
     return [
         p for p in paths
-        if os.path.basename(str(p).rstrip("/")) not in found
+        if os.path.basename(str(p).rstrip("/")) in searched - found
     ]
 
 
@@ -997,6 +1004,19 @@ def _route(state, gaps):
     return []
 
 
+def _soft_format(gap):
+    """Format findings that a valid deliverable can also trigger."""
+    if gap.startswith(("placeholder:", "ifc_empty:")):
+        return True
+    if gap.startswith("xlsx_errors:"):
+        cells = gap.split("error cells: ", 1)[-1].split(", ")
+        return all(c.endswith("=#N/A") for c in cells)
+    return gap.startswith("format:") and (
+        "exceeds safety cap" in gap or "too many zip entries" in gap
+        or (gap.endswith("is not valid UTF-8 text")
+            and gap.lower().split(" is not valid")[0].endswith((".eml", ".dxf"))))
+
+
 def _calc_gaps_once(instruction, state):
     """Standard-calc gaps not already sent to an earlier fix round."""
     gaps = gates.standard_calc_gaps(instruction, state.get("solves") or [])
@@ -1090,19 +1110,19 @@ async def verify_deliverables(session, plan, summary, instruction="",
                 return gate_problems + extra_gates
             if state is not None and state.get("mcp"):
                 return gate_problems + extra_gates  # work lives in the apps
-            return gate_problems + extra_gates + [
+            return gate_problems + extra_gates + _route(state, [
                 "note: no deliverable path recognized in the plan or summary;"
                 " check the task's requested files exist"
-            ]
+            ])
         try:
             status = await _stat(session, paths)
         except taskbridge.Cancelled:
             raise
         except Exception as exc:  # pylint: disable=broad-exception-caught
-            return gate_problems + [
+            return gate_problems + _route(state, [
                 f"verify error: could not list the deliverables"
                 f" ({type(exc).__name__}: {exc})"
-            ]
+            ])
         # A plan-only path may live under the other root or elsewhere.
         moved = {}
         for path in paths:
@@ -1181,8 +1201,11 @@ async def verify_deliverables(session, plan, summary, instruction="",
             )
         for path in paths:
             if status.get(path, ("unknown",))[0] == "ok":
-                problems += await _check_format(session, path)
-                problems += await _content_gaps(session, path, instruction)
+                for gap in await _check_format(session, path):
+                    problems += (_route(state, [gap]) if _soft_format(gap)
+                                 else [gap])
+                problems += _route(
+                    state, await _content_gaps(session, path, instruction))
         # Deliverables the instruction names that no promised path covers and
         # no project file carries anywhere: the highest-value miss to catch.
         if isinstance(instruction, str) and instruction:
@@ -1204,16 +1227,19 @@ async def verify_deliverables(session, plan, summary, instruction="",
             gate_text = await _gate_text(session, paths)
             problems += _calc_gaps_once(instruction, state)
             problems += _route(state, gates.verified_value_gaps(gate_text, solves))
-            problems += await gates.red_test_gaps(session, paths, instruction)
-            problems += await gates.json_type_gaps(session, paths)
-            problems += await gates.citation_gaps(
+            problems += _route(
+                state, await gates.red_test_gaps(session, paths, instruction))
+            problems += _route(
+                state, await gates.json_type_gaps(session, paths))
+            problems += _route(state, await gates.citation_gaps(
                 session, paths, instruction, gate_text, known_members=members
-            )
+            ))
         return gate_problems + problems
     except taskbridge.Cancelled:
         raise
     except Exception as exc:  # pylint: disable=broad-exception-caught
-        return gate_problems + [f"verify error: {type(exc).__name__}: {exc}"]
+        return gate_problems + _route(
+            state, [f"verify error: {type(exc).__name__}: {exc}"])
 
 
 def hard_gate_problems(constraint_ledger):

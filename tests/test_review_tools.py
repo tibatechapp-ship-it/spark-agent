@@ -73,7 +73,7 @@ async def test_preexisting_inputs_are_skipped(tmp_path, monkeypatch):
         sess, plan, "", instruction=instr, state={"solves": []}) == []
     state = {"solves": [], "files": {"docs/spec.md"}}
     problems = await verify.verify_deliverables(sess, plan, "", instruction=instr, state=state)
-    assert any("spec.md" in p for p in problems)
+    assert any("spec.md" in p for p in problems + state.get("advisories", []))
 
 
 async def test_optional_and_stray_missing_paths(tmp_path):

@@ -17,7 +17,7 @@ import time
 
 import taskbridge
 
-from . import context, engineering, engverify, mcp, units, vision
+from . import context, documents, engineering, engverify, guards, mcp, units, vision
 
 def _tool(name, _description, /, *, required=None, **params):
     """Builds an OpenAI function-tool definition.
@@ -137,7 +137,7 @@ TOOLS = [
     _tool(
         "check_units",
         "Convert a value between units with dimensional checking (e.g."
-        " 200 N/mm^2 to GPa, or 1 m/km to %).",
+        " 200 N/mm^2 to GPa, 1 m/km to %, or 20 degC to degF).",
         value="number",
         from_unit="string",
         to_unit="string",
@@ -202,11 +202,24 @@ TOOLS = [
         "Convergence/error metrics for paired simulation runs (CFD/FDS grid"
         " studies, measured-vs-predicted). observed_json and predicted_json"
         " are equal-length JSON arrays of numbers; returns RMSE, bias, MAE,"
-        " max abs error, relative RMSE, and a convergence verdict."
+        " max abs error, relative RMSE, and a generic verdict (converged below"
+        " 5%, marginal below 15%; the task's own tolerance governs)."
         " Quantify convergence before citing any simulation result.",
         observed_json="string",
         predicted_json="string",
         required=("observed_json", "predicted_json"),
+    ),
+    _tool(
+        "read_document",
+        "Extract the text of a PDF, DOCX, XLSX, or PPTX file, including"
+        " comments, tracked changes, hidden sheets, formulas, headers, and"
+        " notes. first_page and last_page limit a PDF; offset pages through"
+        " long output.",
+        path="string",
+        first_page="integer",
+        last_page="integer",
+        offset="integer",
+        required=("path",),
     ),
 ]
 MCP_CATALOG_TOOLS = [
@@ -227,7 +240,7 @@ MCP_CATALOG_TOOLS = [
 ]
 READ_ONLY = TOOLS[:2]
 PLANNER_TOOLS = READ_ONLY + [
-    t for t in TOOLS if t["function"]["name"] == "inspect_visual"
+    t for t in TOOLS if t["function"]["name"] in ("inspect_visual", "read_document")
 ]
 
 
@@ -249,6 +262,7 @@ def _read_page(text, offset, limit):
 _SI_TOOL_NAMES = {
     "solve_engineering", "check_units", "list_engineering_tools",
     "inspect_visual", "check_aabb_clash", "sim_error_metrics",
+    "read_document",
 }
 VERIFIER_TOOLS = READ_ONLY + [
     t for t in TOOLS if t["function"]["name"] in _SI_TOOL_NAMES
@@ -290,6 +304,30 @@ def _param_si(name, raw, expected_dim):
             % (name, unit, tuple(dim), tuple(expected_dim))
         )
     return val_si
+
+
+def _thermal_si(name, raw):
+    """SI value of a solver input given with a temperature or power unit
+    the four-dimension engine cannot express; None for every other input."""
+    val, unit = ((raw.get("value"), raw.get("unit")) if isinstance(raw, dict)
+                 else (raw[0], raw[1]))
+    unit = str(unit)
+    if name in ("T_h_in", "T_h_out", "T_c_in", "T_c_out", "T_inf"):
+        return units.convert_temperature(val, unit, "K")
+    if name == "Q_kW":
+        watts, dim = units.to_si(val, units.clean_unit(unit))
+        if not units.dim_ok(dim, (2, 1, -3, 0)):
+            raise units.UnitError(f"parameter Q_kW: {unit!r} is not a power unit")
+        return watts / 1000.0
+    if name in ("cp", "U"):
+        scaled = units.per_kelvin(unit)
+        if scaled is not None:
+            factor, dim = scaled
+            want = (2, 0, -2, 0) if name == "cp" else (0, 1, -3, 0)
+            if not units.dim_ok(dim, want):
+                raise units.UnitError(f"parameter {name}: wrong unit {unit!r}")
+            return float(val) * factor
+    return None
 
 
 async def run_tool(session, fn, mcp_map=None, ledger=None, state=None,
@@ -336,7 +374,13 @@ async def run_tool(session, fn, mcp_map=None, ledger=None, state=None,
             state["tools_started"] = time.monotonic()
         if name == "bash":
             timeout = args.get("timeout_sec")
-            if not isinstance(timeout, (int, float)) or timeout <= 0:
+            if isinstance(timeout, str):
+                try:
+                    timeout = float(timeout)
+                except ValueError:
+                    timeout = None
+            if (not isinstance(timeout, (int, float)) or not timeout > 0
+                    or math.isinf(timeout)):
                 timeout = 120
             cap = (getattr(session, "limits", None) or {}).get(
                 "exec_timeout_sec"
@@ -344,16 +388,26 @@ async def run_tool(session, fn, mcp_map=None, ledger=None, state=None,
             left = session.time_left()
             if left is not None:
                 cap = min(cap, max(1, int(left) - 2))
-            result = await session.exec(
-                args["command"], timeout_sec=min(int(timeout), cap)
-            )
+                mark = (state or {}).get("wrap_at") if isinstance(state, dict) else None
+                if mark and left - mark > 30:
+                    # Leave the stage time to read the result and answer.
+                    cap = min(cap, max(60, int(left - mark)))
+            try:
+                result = await session.exec(
+                    args["command"], timeout_sec=max(1, min(int(timeout), cap))
+                )
+            finally:
+                if guards.may_write(args["command"]):
+                    vision.clear_cache()  # a regenerated plot must be re-read
             return context.clip(f"exit code {result['exit_code']}\n{result['output']}")
         if name == "read_file":
             data = await session.read_file(args["path"])
             if b"\x00" in data[:8192]:
                 return (
                     f"[binary file {args['path']}: not shown as text; inspect it"
-                    " with bash or extract it with a python3 tool]"
+                    " with bash or extract it with a python3 tool"
+                    + (" or read_document]" if str(args["path"]).lower().endswith(
+                        documents.FORMATS) else "]")
                 )
             text = data.decode("utf-8", "replace")
             if args.get("offset") is not None or args.get("limit"):
@@ -363,12 +417,22 @@ async def run_tool(session, fn, mcp_map=None, ledger=None, state=None,
                         " with read_file offset=0 and following pages]\n"
                         + context.clip(text))
             return text
+        if name == "read_document":
+            text = await documents.extract(
+                session, args["path"], args.get("first_page") or 1,
+                args.get("last_page") or 0)
+            if not text.strip():
+                return "[no text found in this document]"
+            if args.get("offset") is not None or len(text) > context.RESULT_CHARS:
+                return _read_page(text, args.get("offset"), None)
+            return text
         if name == "write_file":
             if _flag(args.get("append")):
                 wrote = await session.write_file(
                     args["path"], args["content"], append=True)
             else:
                 wrote = await session.write_file(args["path"], args["content"])
+            vision.clear_cache()
             if state is not None:
                 state["files"].add(args["path"])
             return f"wrote {wrote} bytes to {args['path']}"
@@ -414,11 +478,22 @@ async def run_tool(session, fn, mcp_map=None, ledger=None, state=None,
                     )
                 spec = engineering.TOOLS[problem]
                 params = args.get("params") or {}
+                if isinstance(params, str):
+                    params = json.loads(params)
                 if not isinstance(params, dict):
                     raise TypeError(
                         "params must be an object of parameter names to values"
                     )
                 si = {}
+                temps = [params.get(k) for k in
+                         ("T_h_in", "T_h_out", "T_c_in", "T_c_out")
+                         if k in spec["params"]]
+                tagged = {bool(t.get("unit") if isinstance(t, dict) else
+                               isinstance(t, (list, tuple)) and len(t) > 1
+                               and t[1]) for t in temps}
+                if len(tagged) > 1:
+                    raise ValueError("give a unit for every temperature or"
+                                     " for none of them")
                 for pname, dim in spec["params"].items():
                     if pname not in params:
                         raise ValueError(
@@ -426,11 +501,14 @@ async def run_tool(session, fn, mcp_map=None, ledger=None, state=None,
                             f" {', '.join(spec['params'])}"
                         )
                     raw_p = params[pname]
-                    val_si = _param_si(pname, raw_p, dim)
                     has_unit = (
                         (isinstance(raw_p, dict) and bool(raw_p.get("unit")))
                         or (isinstance(raw_p, (list, tuple)) and len(raw_p) > 1 and bool(raw_p[1]))
                     )
+                    thermal = (_thermal_si(pname, raw_p)
+                               if has_unit else None)
+                    val_si = (_param_si(pname, raw_p, dim) if thermal is None
+                              else thermal)
                     if pname.endswith("_deg") and has_unit:
                         val_si = math.degrees(val_si)
                     si[pname] = val_si
@@ -482,6 +560,11 @@ async def run_tool(session, fn, mcp_map=None, ledger=None, state=None,
                 _record_fail(exc)
                 return f"error: {type(exc).__name__}: {exc}"
         if name == "check_units":
+            temp = units.convert_temperature(
+                args["value"], args["from_unit"], args["to_unit"])
+            if temp is not None:
+                return json.dumps({"value": temp, "unit": args["to_unit"],
+                                   "note": "absolute temperature conversion"})
             value, dim = units.to_si(
                 args["value"], units.clean_unit(str(args["from_unit"]))
             )
@@ -581,6 +664,9 @@ async def run_tool(session, fn, mcp_map=None, ledger=None, state=None,
             result = engineering.aabb_clash_check(
                 boxes, min_clearance=args.get("min_clearance", 0.0), **extra
             )
+            if len(result["clashes"]) > 200:
+                result = dict(result, clashes=result["clashes"][:200],
+                              note="only the first 200 clashes are listed")
             return json.dumps(result, ensure_ascii=False)
         if name == "sim_error_metrics":
             parsed = []
@@ -607,6 +693,7 @@ async def run_tool(session, fn, mcp_map=None, ledger=None, state=None,
             return f"constraint {item.cid} [{item.kind}]={item.status} (G={gate})"
         if mcp_map and name in mcp_map:
             server, _ = mcp_map[name]
+            vision.clear_cache()
             return context.clip(await mcp.call(session, server, name, args))
         if name == "mcp_find":
             if not mcp_catalog:
@@ -630,6 +717,7 @@ async def run_tool(session, fn, mcp_map=None, ledger=None, state=None,
                         for s, t in mcp_catalog or [])):
                 return ("error: refused, this stage is read-only. Use"
                         " mcp_find to see the tools available here.")
+            vision.clear_cache()
             return context.clip(await mcp.call(session, server, tool, parsed))
         return f"error: there is no tool named {name}"
     # ValueError also covers content with an unpaired surrogate.

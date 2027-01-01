@@ -27,6 +27,7 @@ import taskbridge
 from .agentx import language as agentx_language
 from .agentx import trace as agentx_trace
 from . import (
+    checkpoint,
     context,
     disciplines,
     discovery,
@@ -307,12 +308,17 @@ def _evidence_footer(state, conflicts=()):
     return ("\n\n---\nSPARK evidence\n" + "\n".join(lines)) if lines else ""
 
 
+def _real_files(state):
+    """Files the worker wrote outside scratch space."""
+    return {f for f in state.get("files") or ()
+            if not str(f).startswith(("/tmp/", "tmp/", "/var/tmp/"))}  # nosec B108
+
+
 def _clean_footer(state, footer):
     """The footer a judge may read: deliverables only, no diagnostics."""
     if not footer or not gates.advisory():
         return footer
-    files = sorted(f for f in state.get("files") or ()
-                   if not str(f).startswith(("/tmp/", "tmp/")))  # nosec B108
+    files = sorted(_real_files(state))
     if not files:
         return ""
     shown = ", ".join(files[:30]) + (" ..." if len(files) > 30 else "")
@@ -355,6 +361,13 @@ def _decorated_pass(text):
     return False
 
 
+_DEFECT_RE = re.compile(
+    r"\b(?:is|are|was|were|looks?|seems?)\s+(?:still\s+)?(?:missing|incorrect|"
+    r"wrong|invalid|incomplete|absent)\b|\b(?:does|do|did)\s+not\s+(?:match|"
+    r"comply|meet|exist)\b|\bfail(?:s|ed)?\b|\b(?:must|needs?\s+to)\s+be\s+"
+    r"(?:fixed|corrected|added|replaced)\b", re.I)
+
+
 def _is_pass(verdict):
     """Returns True only for an explicit, clean PASS verdict."""
     text = (verdict or "").strip()
@@ -370,7 +383,7 @@ def _is_pass(verdict):
     if last == "PASS" and not any(
         re.match(r"^(?:\d+[.)]|-|\*|FAIL\b|GAP\b|MISSING\b|ERROR\b)", ln, re.I)
         for ln in lines[:-1]
-    ):
+    ) and not _DEFECT_RE.search(" ".join(lines[:-1])):
         return True
     return _decorated_pass(text)
 
@@ -402,6 +415,15 @@ def _reader_tools(session, catalog, task):
                   arguments="object", required=("server", "tool")),
         ]
     return defs, mapping, readers
+
+
+def _restartable(client, exc):
+    """Whether a fresh conversation could get past this failure."""
+    return (isinstance(client, llm.ModelClient)
+            and not _off("SPARK_NO_RESTART")
+            and getattr(exc, "status_code", None) not in (401, 403, 404, 429)
+            and not isinstance(exc, llm.openai.APIConnectionError)
+            and (getattr(exc, "status_code", None) or 0) < 500)
 
 
 async def _best_effort(session, reason):
@@ -588,8 +610,10 @@ async def solve(session):
             until, time_for, verifier_client,
         )
     finally:
+        fix_rounds = state.get("fix_rounds") or []
+        fixes = sum(1 for r in fix_rounds
+                    if r.get("disposition") == "fix_dispatched")
         try:
-            fix_rounds = state.get("fix_rounds") or []
             stages = ["orient"]
             if state.get("planned"):
                 stages.append("plan")
@@ -612,7 +636,7 @@ async def solve(session):
                 discipline=discipline,
                 stages=stages,
                 verify_pass=verify_pass,
-                fix_rounds=len(fix_rounds),
+                fix_rounds=fixes,
                 delivered_files=sorted(state.get("files") or [])[:20],
                 extra={"files_found": len(paths)},
             )
@@ -622,7 +646,7 @@ async def solve(session):
             await _safe_log(session, _exc_note("trace: skipped", exc))
         try:
             memory.record(
-                task_id, discipline, stages, verify_pass, len(fix_rounds),
+                task_id, discipline, stages, verify_pass, fixes,
                 state.get("last_gaps") or [], sorted(state.get("files") or [])[:10],
             )
         except taskbridge.Cancelled:
@@ -664,6 +688,8 @@ async def _run_pipeline(
                 mcp_catalog=look_catalog,
                 state={"files": set(), "solves": [], "pending_images": [],
                        "mcp_read_only": True})
+        except taskbridge.Cancelled:
+            return await _best_effort(session, "the task was cancelled")
         except Exception as exc:  # pylint: disable=broad-exception-caught
             plan = ""
             await _safe_log(session, _exc_note("plan: failed", exc))
@@ -689,17 +715,24 @@ async def _run_pipeline(
         ]
         if len(paths) > 15 and (text_paths or rich_paths):
             index = retrieval.ProjectIndex()
-            for p in discovery.spread(text_paths, 60, task):
+            sampled = discovery.spread(text_paths, 60, task)
+            chosen = set(sampled)
+            for p in text_paths:
+                if p not in chosen:
+                    index.add_doc(p, retrieval.name_words(p))
+            for p in sampled:
                 try:
                     text = await discovery.preview(session, p, limit=1500)
                 except Exception:  # pylint: disable=broad-exception-caught
                     text = ""
-                if text and not text.startswith("["):
-                    index.add_doc(p, text)
+                if text and not discovery.is_placeholder(text):
+                    index.add_doc(p, text + "\n" + retrieval.name_words(p))
+                else:
+                    index.add_doc(p, retrieval.name_words(p))
             indexed = discovery.spread(rich_paths, 40, task)
             for p in rich_paths:
                 if p not in indexed:  # still findable by its name
-                    index.add_doc(p, re.sub(r"[_\-/.]+", " ", p))
+                    index.add_doc(p, retrieval.name_words(p))
             for p in indexed:
                 is_sheet = p.lower().endswith((".xlsx", ".xlsm", ".xls"))
                 try:
@@ -708,12 +741,15 @@ async def _run_pipeline(
                     )
                 except Exception:  # pylint: disable=broad-exception-caught
                     text = ""
-                if text and not text.startswith("["):
+                if not text or discovery.is_placeholder(text):
+                    index.add_doc(p, retrieval.name_words(p))
+                else:
                     if is_sheet and hasattr(index, "add_sheet_docs"):
                         index.add_sheet_docs(p, text)
                     else:
-                        index.add_doc(p, text)
-            relevant = _ranked_files(index, [task, plan[:1500]], k=12)
+                        index.add_doc(p, text + "\n" + retrieval.name_words(p))
+            # Sheets of one workbook share hits; ask for extra, keep 12.
+            relevant = _ranked_files(index, [task, plan[:1500]], k=60)[:12]
             if relevant:
                 await _safe_log(
                     session, f"retrieval: ranked {len(relevant)} relevant files"
@@ -810,7 +846,7 @@ async def _run_pipeline(
         now = await _fingerprints(session, required)
         if now is None:
             return False
-        if not now and state["files"]:
+        if not now and _real_files(state):
             return False  # written somewhere our path guess missed
         return not any(seeded.get(p) != fp and not fp.endswith(" 0")
                        for p, fp in now.items())
@@ -864,13 +900,28 @@ async def _run_pipeline(
         # The input reminder is for the main pass, while there is time.
         return None if state.get("fix_rounds") else inputs.objection()
 
+    def pinned():
+        """Facts the harness itself knows, kept verbatim through compaction."""
+        parts = []
+        if promised:
+            parts.append("Expected deliverables: " + ", ".join(promised[:20]))
+        if _real_files(state):
+            parts.append("Files written with tools: "
+                         + ", ".join(sorted(_real_files(state))[:30]))
+        if clg is not None and clg.all():
+            parts.append("Recorded constraints:\n" + clg.render(limit=40))
+        if lg is not None and lg.all():
+            parts.append("Recorded values:\n" + lg.render(limit=40))
+        return "\n\n".join(parts)
+
+    work_ctx.pinned = pinned
     work_ctx.on_tool = observe
     work_ctx.finish_guard = delivery_guard
     if inputs:
         work_ctx.guard_left += 1
 
     def make_heartbeat():
-        marks = {"half": False, "quarter": False}
+        marks = {"early": False, "half": False, "quarter": False}
         start_left = session.time_left()
         budget = (max(1.0, start_left - until(CHECK_SHARE))
                   if start_left is not None else None)
@@ -886,10 +937,14 @@ async def _run_pipeline(
                      if left is not None and budget is not None else 0.0)
             if tokens is not None:
                 spent = max(spent, (tokens.used - start_used) / token_room)
-            for share, key in ((0.5, "half"), (0.75, "quarter")):
+            for share, key in ((0.75, "quarter"), (0.5, "half"),
+                               (0.3, "early")):
                 if spent >= share and not marks[key]:
-                    marks[key] = True
-                    if state["files"]:
+                    for earlier in ("early", "half", "quarter"):
+                        marks[earlier] = True
+                        if earlier == key:
+                            break
+                    if _real_files(state):
                         return None
                     if seeded:
                         now = await _fingerprints(session, declared)
@@ -898,6 +953,11 @@ async def _run_pipeline(
                             return None
                     elif await verify.any_on_disk(session, promised):
                         return None
+                    if key == "early":
+                        return ("About a third of the working budget is gone"
+                                " and no deliverable file is on disk yet."
+                                " Write a first complete version of each"
+                                " deliverable NOW, then improve it.")
                     return (
                         "Half the working time is gone and no deliverable file is"
                         " on disk yet. Write a first complete version of every"
@@ -932,6 +992,32 @@ async def _run_pipeline(
                 session,
                 _exc_note("work: failed after partial work", exc),
             )
+            if _restartable(client, exc) and time_for(until(CHECK_SHARE)):
+                # One fresh conversation, continuing from what is on disk.
+                fresh = context.Context(
+                    work_ctx.messages[0]["content"],
+                    work_ctx.messages[1]["content"]
+                    + "\n\n## Resuming\nAn earlier attempt at this task"
+                    " stopped on an error. Inspect the files on disk and"
+                    " continue from them.\n\n" + pinned()
+                    + ("\n\nActions in the task apps may already have"
+                       " happened. Check their state before repeating any."
+                       if mcp_map else ""))
+                for attr in ("token_share", "on_tool", "finish_guard",
+                             "guard_left", "pinned"):
+                    setattr(fresh, attr, getattr(work_ctx, attr))
+                work_ctx = fresh
+                state.pop("pending_images", None)
+                try:
+                    summary = await run_role(
+                        session, client, work_ctx, TOOLS + extra_tools,
+                        until(CHECK_SHARE), final=True, mcp_map=mcp_map,
+                        ledger=lg, state=state, mcp_catalog=mcp_catalog,
+                        constraint_ledger=clg, heartbeat=heartbeat)
+                except taskbridge.Cancelled:
+                    await _safe_log(session, "work: cancelled; delivering best so far")
+                except Exception as again:  # pylint: disable=broad-exception-caught
+                    await _safe_log(session, _exc_note("work: restart failed", again))
     if lg is not None and lg.all():
         line = f"ledger: {len(lg.all())} facts recorded"
         try:
@@ -987,8 +1073,12 @@ async def _run_pipeline(
                     review += "\n\n## Recorded engineering values\n" + rendered
                 try:
                     lines = [
-                        f"- {a.value} vs {b.value} {a.unit or ''}"
-                        f" ({a.source_path} {a.detail or ''})".rstrip()
+                        (f"- {a.quantity}: {a.value} {a.unit or ''} [{a.source_path}"
+                         f" {a.detail or ''}] vs {b.value} {b.unit or ''}"
+                         f" [{b.source_path} {b.detail or ''}]"
+                         if getattr(a, "quantity", None) else
+                         f"- {a.value} vs {b.value} {a.unit or ''}"
+                         f" ({a.source_path} {a.detail or ''})").rstrip()
                         for a, b in _conflicts(lg)
                     ]
                 except Exception:  # pylint: disable=broad-exception-caught
@@ -1129,13 +1219,32 @@ async def _run_pipeline(
                 before = await _fingerprints(session, watched) if watched else None
                 if before:
                     fix.update(before=before, paths=watched)
-            summary = (
-                await run_role(session, client, work_ctx, TOOLS + extra_tools,
-                               WRAP_UP_SEC, final=True, mcp_map=mcp_map,
-                               ledger=lg, state=state,
-                               constraint_ledger=clg, mcp_catalog=mcp_catalog)
-                or summary
-            )
+            saved = (await checkpoint.take(
+                session, [os.path.join(base, p) for p in declared])
+                if declared and not _off("SPARK_NO_ROLLBACK") else {})
+            prior = summary or session.final_message
+            try:
+                summary = (
+                    await run_role(session, client, work_ctx,
+                                   TOOLS + extra_tools, WRAP_UP_SEC,
+                                   final=True, mcp_map=mcp_map, ledger=lg,
+                                   state=state, constraint_ledger=clg,
+                                   mcp_catalog=mcp_catalog)
+                    or summary
+                )
+            finally:
+                restored = await checkpoint.restore(session, saved)
+                if restored:
+                    vision.clear_cache()
+                    rec["restored"] = len(restored)
+                    summary = prior or summary
+                    session.final_message = summary
+                    work_ctx.completed = summary
+                    note = ("These files were missing, empty, or invalid after"
+                            " your changes, so their earlier valid versions"
+                            " were restored: " + ", ".join(restored))
+                    work_ctx.add({"role": "user", "content": note})
+                    await _safe_log(session, "fix: " + note)
             stale_fix = await unchanged()
             rec.pop("unchanged_after_fix", None)
             if not stale_fix:
@@ -1170,7 +1279,10 @@ async def _run_pipeline(
     # computations, so the rubric judge reading final_message sees them.
     # A worker that wrapped up mid-tool-call (no closing text) still gets a
     # real summary: the run state says what was produced.
-    conflicts = _conflicts(lg) if lg is not None else ()
+    try:
+        conflicts = _conflicts(lg) if lg is not None else ()
+    except Exception:  # pylint: disable=broad-exception-caught
+        conflicts = ()
     footer = _evidence_footer(state, conflicts=conflicts)
     base = summary or session.final_message
     if base and not gates.final_message_usable(base):
@@ -1185,6 +1297,12 @@ async def _run_pipeline(
     if not base and state and (state["files"] or state["solves"]):
         base = ("The run ended before the engineer wrote a closing summary;"
                 " the work produced the following.")
+        if footer and gates.advisory():
+            await _safe_log(session, "evidence: " + footer.strip()[:1500])
+            footer = _clean_footer(state, footer).replace(
+                'Files written:', 'Deliverables written:', 1)
+            if not footer:
+                base = "The run ended before the engineer wrote a closing summary."
     elif base and footer:
         await _safe_log(session, "evidence: " + footer.strip()[:1500])
         footer = _clean_footer(state, footer)

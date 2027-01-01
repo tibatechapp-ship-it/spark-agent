@@ -327,7 +327,7 @@ async def inspect_visual(session, path, page=1, dpi=DEFAULT_DPI, force_refresh=F
             "ok": False,
             "summary": f"inspect_visual error: unsupported extension {ext!r}",
         }
-    pg = _clamp_int(page, 1, 500, 1)
+    pg = _clamp_int(page, 1, 100000, 1)
     r_dpi = _clamp_int(dpi, MIN_DPI, MAX_DPI, DEFAULT_DPI)
     _safe_qpath(raw_path)  # early path sanity & dash guard
     try:
@@ -344,6 +344,8 @@ async def inspect_visual(session, path, page=1, dpi=DEFAULT_DPI, force_refresh=F
     else:
         result = await _inspect_pdf(session, raw_path, pg, r_dpi, crop=norm_crop)
 
+    if not result.get("ok"):
+        return result  # the file may exist, or the render work, next time
     if len(_CACHE) >= MAX_CACHE_ITEMS:
         oldest = next(iter(_CACHE))
         del _CACHE[oldest]
@@ -495,6 +497,7 @@ async def _inspect_pdf(session, raw_path, page, dpi, crop=None):
     render_dpi = dpi
     payload = None
     for attempt_dpi in (render_dpi, max(MIN_DPI, int(render_dpi * 0.6))):
+        dpi = attempt_dpi
         res = await session.exec(_container_render_script(raw_path, page, attempt_dpi, crop=crop))
         payload = _parse_exec_json(res)
         if payload is None:
@@ -508,6 +511,13 @@ async def _inspect_pdf(session, raw_path, page, dpi, crop=None):
                 f" {attempt_dpi} DPI)"
             )
             payload["ok"] = False
+            if attempt_dpi == render_dpi and payload.get("tmp_dir"):
+                try:
+                    await session.exec(f"rm -rf {_safe_qpath(payload['tmp_dir'])}")
+                except taskbridge.Cancelled:
+                    raise
+                except Exception:  # pylint: disable=broad-exception-caught  # nosec B110
+                    pass
             continue  # one automatic retry at a lower DPI
         break
 

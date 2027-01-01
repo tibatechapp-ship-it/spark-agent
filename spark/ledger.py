@@ -65,6 +65,14 @@ def _values_differ(a, b):
 def _items_differ(a, b):
     """Compares two Evidence items, normalizing compatible units when possible."""
     ua, ub = (a.unit or "").strip(), (b.unit or "").strip()
+    if ua and ub and ua != ub:
+        try:
+            ta = units.convert_temperature(a.value, ua, "K")
+            tb = units.convert_temperature(b.value, ub, "K")
+            if ta is not None and tb is not None:
+                return not math.isclose(ta, tb, abs_tol=0.05)
+        except (TypeError, ValueError):
+            pass
     if ua and ub:
         try:
             va, da = units.to_si(float(a.value), units.clean_unit(ua))
@@ -261,6 +269,15 @@ class FactLedger:
         if not self._items or limit <= 0:
             return ""
         shown = self._items[:limit]
+        if any(i.quantity for i in shown):
+            rows = [f"| {i.quantity or ''} | {i.value} | {i.unit or ''} |"
+                    f" {i.source_path} | {i.detail or ''} |" for i in shown]
+            table = ("| quantity | value | unit | source | detail |\n"
+                     "|---|---|---|---|---|\n" + "\n".join(rows))
+            hidden = len(self._items) - len(shown)
+            return table + (f"\n\n({hidden} more fact"
+                            f"{'s' if hidden != 1 else ''} not shown)"
+                            if hidden > 0 else "")
         rows = [
             f"| {i.value} | {i.unit or ''} | {i.source_path} | {i.detail or ''} |"
             for i in shown
@@ -286,6 +303,8 @@ class ConstraintCheck:
         kind = str(kind).lower().strip()
         self.kind = kind if kind in ("hard", "finding") else "soft"
         st = str(status).lower().strip()
+        st = {"passed": "pass", "passes": "pass", "ok": "pass",
+              "failed": "fail", "fails": "fail"}.get(st, st)
         self.status = st if st in VALID_STATUSES else "unknown"
         self.evidence = str(evidence or "").strip()
         self.margin = None if margin is None else str(margin).strip()

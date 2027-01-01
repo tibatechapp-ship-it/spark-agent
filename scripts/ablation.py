@@ -35,6 +35,8 @@ VARIANTS = {
     "no-guidance": {"SPARK_NO_GUIDANCE": "1"},
     "strict-gates": {"SPARK_STRICT_GATES": "1"},
     "high-effort": {"SPARK_REASONING_EFFORT": "high"},
+    "medium-effort": {"SPARK_REASONING_EFFORT": "medium"},
+    "one-fix": {"SPARK_MAX_FIX_ROUNDS": "1"},
 }
 RUNTIME = ("spark", "serve.py", "harness.py", "taskbridge.py", "requirements.txt")
 

@@ -42,20 +42,21 @@ DESIGN = """## System design
 SPARK treats an engineering task as a small project with a fixed deadline. \
 One WebSocket session per task runs a fixed sequence of stages.
 
-- **Orient.** List the project files, detect the discipline, index file text \
-with BM25 and reciprocal-rank fusion (no embeddings, no network), and \
+- **Orient.** List the project files, detect the discipline, and \
 discover any MCP tool servers the task provides.
 - **Plan.** A read-only planner lists deliverables and their paths. It wraps \
-up at 15% of the task time.
+up at 15% of the task time. In projects with more than 15 files, file text \
+is then ranked against the task and the plan with BM25 and reciprocal-rank \
+fusion (no embeddings, no network).
 - **Work.** The worker computes with code and records key values, with units, \
 in an evidence ledger that flags conflicting quantities. It can call 25 \
 deterministic solvers across structural, civil, electrical, and mechanical \
 engineering, plus a 3D clash check and simulation error metrics. PDF and image drawings \
-can be rendered, cropped, and inspected visually, with a text-only fallback. \
+can be rendered, cropped, and inspected visually, with a text-only fallback, and a document reader exposes comments, tracked changes, and hidden sheets. \
 The worker stops with 25% of the time or token budget left.
 - **Verify and fix.** A fresh verifier conversation re-reads the deliverables \
 and recomputes numbers. Programmatic checks confirm paths, formats, and \
-XLSX/DOCX/IFC structure; heuristic findings reach the verifier as hints. Gaps go back to the worker for at most two fix rounds.
+XLSX/DOCX/IFC structure; heuristic findings reach the verifier as hints. Gaps go back to the worker for at most two fix rounds; the last round is not re-checked. If a fix round deletes, empties, or breaks a declared deliverable, its earlier valid version is restored.
 - **Deliver.** Every stage degrades on failure, so the harness returns the \
 best result so far and files already written still count.
 
@@ -108,8 +109,8 @@ def architecture_svg():
         ("1. Orient", ["File inventory", "Discipline detection", "MCP discovery"]),
         ("2. Plan", ["Read-only planner", "Deliverables + paths", "Up to 15% of time"]),
         ("3. Work", ["Compute with code", "Evidence ledger", "Wraps up at 75% of time"]),
-        ("4. Verify", ["Fresh verifier context", "Programmatic checks", "Hard-constraint gate"]),
-        ("5. Deliver", ["Best result so far", "done + final message", "4 min wrap-up margin"]),
+        ("4. Verify", ["Fresh verifier context", "Programmatic checks", "Advisory hints"]),
+        ("5. Deliver", ["Best result so far", "done + final message", "Restart and fallback"]),
     ]
     for i, (t, lines) in enumerate(stages):
         x = 40 + i * 230
@@ -118,12 +119,12 @@ def architecture_svg():
             b.append(arrow(x + 200, 275, x + 227, 275))
     b.append('<path d="M830,335 L830,375 L600,375 L600,340" fill="none" stroke="#374151" '
              'stroke-width="2" marker-end="url(#a)"/>')
-    b.append(text(715, 398, "gaps: up to 2 fix rounds", 13, "middle"))
+    b.append(text(715, 400, "up to 2 fix rounds, ending 4 min before the deadline; the last is not re-checked; broken files are restored", 13, "middle"))
     tools = [
-        ("Retrieval", ["BM25 + rank fusion", "Sheet-aware chunks"]),
+        ("Retrieval", ["BM25 + rank fusion", "Ranks files after planning"]),
         ("Engineering solvers", ["25 solvers, clash check", "Units and cross-checks"]),
-        ("Drawings and files", ["PDF/image render and crop", "XLSX/DOCX/IFC checks"]),
-        ("Task MCP tools", ["Selective exposure", "Circuit breaker"]),
+        ("Drawings and files", ["PDF/image render and crop", "Office/PDF text, file checks"]),
+        ("Task MCP tools", ["Selective exposure + search", "Circuit breaker"]),
     ]
     for i, (t, lines) in enumerate(tools):
         b.append(box(40 + i * 285, 450, 265, 90, t, lines, "#ecfdf5", "#059669"))

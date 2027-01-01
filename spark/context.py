@@ -123,6 +123,16 @@ class Context:
         self.guard_left = 2
         self.read_only = False  # refuse tool calls that change files
         self.on_tool = None  # (name, args, result) observer for each call
+        self.pinned = None  # () -> harness-held facts kept through compaction
+
+    def with_pinned(self, notes):
+        """Appends the harness-held facts to model-written notes."""
+        try:
+            extra = self.pinned() if self.pinned else ""
+        except Exception:  # pylint: disable=broad-exception-caught
+            extra = ""
+        return (notes + "\n\n## State held by the harness\n" + clip(extra, 8000)
+                if extra else notes)
 
     def add(self, message):
         """Appends a raw message dict (assistant turn or user nudge)."""
@@ -353,7 +363,7 @@ class Context:
                                 "role": "user",
                                 "content": (
                                     "Working notes from earlier turns (summarized to "
-                                    "save context):\n" + summary_text
+                                    "save context):\n" + self.with_pinned(summary_text)
                                 ),
                             }]
                             + self.messages[cut:]

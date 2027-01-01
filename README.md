@@ -3,7 +3,7 @@
 <img src="docs/assets/hero.svg" alt="SPARK Agent: a self-checking agent harness for physical engineering" width="100%">
 
 [![CI](https://github.com/tibatechapp-ship-it/spark-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/tibatechapp-ship-it/spark-agent/actions/workflows/ci.yml)
-![Tests](https://img.shields.io/badge/tests-581%20passing-2ea043)
+![Tests](https://img.shields.io/badge/tests-605%20passing-2ea043)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![Benchmark](https://img.shields.io/badge/benchmark-PLE--Bench-ff8a2a)](https://ple-bench.com)
@@ -25,7 +25,7 @@ SPARK Agent runs a language model the way an engineering office runs a project. 
 | **The task is the authority** | Instructions, criteria, and project documents override generic guidance and textbook solvers. |
 | **Compute, then trace** | Numbers come from code. Key values are recorded with unit and source, and disagreements under one key are flagged. |
 | **Review in a fresh context** | A separate reviewer reopens the deliverables. A PASS given without inspecting anything is sent back. |
-| **Block on facts, advise on guesses** | Missing or malformed files force a fix. Heuristic findings reach the reviewer as hints. |
+| **Block on facts, advise on guesses** | Missing or malformed files force a fix. Heuristic findings (constraints, citations, placeholders, test runs, JSON types) reach the reviewer as hints. |
 | **Budget is a first-class input** | Time and a 90M-token cap are split across stages, and every call is bounded by the deadline. |
 | **Always deliver something** | Each stage degrades on failure, so work already written still counts. |
 
@@ -87,7 +87,7 @@ python3 scripts/ablation.py run --ple ~/ple --env-file ~/ple-local.env --out ~/s
 | Planner | 15% of the task time is used (`SPARK_PLAN_SHARE`) |
 | Worker | 25% of the task time remains (`SPARK_CHECK_SHARE`) |
 | Verifier | 12.5% of the task time remains |
-| Fix rounds | at most 2, with 4 minutes reserved for wrap-up |
+| Fix rounds | at most 2, with 4 minutes reserved for wrap-up; the last round is not re-checked; deliverables broken by a fix are restored |
 
 A step only starts when enough time remains to finish it, and every model
 call is bounded so the harness always sends `done` before the deadline —
@@ -114,6 +114,8 @@ Environment variables (all optional):
 | `SPARK_DEBUG` | off | `1` logs full tracebacks at every degradation point |
 | `SPARK_PHASE1_GATES` | `1` | phase-1 verification gates (standard-calc coverage, verified-value cross-check, red-tests, JSON types, final-message hygiene); `0` disables |
 | `SPARK_STRICT_GATES` | off | `1` makes heuristic gates force fix rounds and restores the diagnostic footer |
+| `SPARK_NO_ROLLBACK` | off | `1` stops restoring deliverables that a fix round broke |
+| `SPARK_NO_RESTART` | off | `1` disables the single fresh-conversation restart after a worker failure |
 | `SPARK_NO_PLAN`, `SPARK_NO_VERIFY`, `SPARK_NO_GUIDANCE` | off | ablation switches that skip one component |
 | `SPARK_VERIFY_EFFORT` | worker's | run the verifier at a different reasoning effort (e.g. `high` under a `max` worker) to break shared blind spots |
 | `SPARK_MEMORY_FILE` | off | JSONL ledger of finished runs; lessons from failed runs are prepended to the next worker's prompt |
@@ -159,6 +161,8 @@ and makes no network calls beyond the model endpoint it is given.
 | `spark/engverify.py` | Independent mathematical checks for engineering solvers |
 | `spark/units.py` | Unit conversion and dimensional helpers |
 | `spark/pngcrop.py` | Standard-library PNG cropping and downscaling |
+| `spark/documents.py` | PDF and Office text extraction, including comments, tracked changes, and hidden sheets |
+| `spark/checkpoint.py` | Restores deliverables broken during a fix round |
 | `spark/vision.py` | PDF drawing rendering and multimodal image inspection |
 | `tests/` | Unit, integration, and end-to-end protocol tests |
 

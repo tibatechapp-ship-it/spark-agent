@@ -31,7 +31,7 @@ DEBUG = os.environ.get("SPARK_DEBUG", "") not in ("", "0", "false", "no")
 # compaction never disagree about the model's window threshold.
 COMPACT_TOKENS = context.resolve_compact_threshold(llm.MODEL)
 PARALLEL_SAFE_TOOLS = frozenset({
-    "read_file", "inspect_visual", "solve_engineering",
+    "read_file", "read_document", "inspect_visual", "solve_engineering",
     "check_units", "list_engineering_tools", "sim_error_metrics",
     "check_aabb_clash", "record_fact", "check_constraint",
 })
@@ -82,6 +82,8 @@ def _is_tool_failure(content):
     return text.startswith((
         "check_aabb_clash error:",
         "sim_error_metrics error:",
+        "inspect_visual failed",
+        "inspect_visual error:",
     ))
 
 
@@ -172,6 +174,16 @@ async def _compact(session, client, ctx, tools=None, need=0):
     return done or trimmed
 
 
+async def _bounded(coro, room):
+    """Runs a compaction step within `room` seconds (None: unbounded)."""
+    if room is None:
+        return await coro
+    try:
+        return await asyncio.wait_for(coro, max(0.0, room))
+    except asyncio.TimeoutError:
+        return False
+
+
 def _has_old_results(ctx):
     unread = {id(m) for m in ctx.unread()}
     return any(m.get("role") == "tool" and id(m) not in unread
@@ -214,7 +226,7 @@ async def _summarize(session, client, ctx, tools=None):
         except TokenBudgetExhausted:
             return False
     if summary:
-        _replace_with_notes(messages, cutoff, summary)
+        _replace_with_notes(messages, cutoff, ctx.with_pinned(summary))
         await _safe_log(
             session, f"context: compacted {len(block)} messages into notes")
         return True
@@ -257,7 +269,7 @@ async def _summarize(session, client, ctx, tools=None):
     summary = (reply.text or "").strip()
     if not summary:
         return False
-    _replace_with_notes(messages, cutoff, summary)
+    _replace_with_notes(messages, cutoff, ctx.with_pinned(summary))
     await _safe_log(
         session, f"context: compacted {len(block)} messages into notes"
     )
@@ -374,6 +386,8 @@ async def run_role(session, client, ctx, tools, until, final=False,
     # Only the verifier (state without a final message) discards chatter:
     # a remark made beside a tool call is no review finding.
     chatter_ok = final or state is None
+    if isinstance(state, dict):
+        state["wrap_at"] = until
 
     def fallback():
         return _fallback(ctx, best, head, final, chatter_ok)
@@ -399,12 +413,19 @@ async def run_role(session, client, ctx, tools, until, final=False,
             try:
                 async def _ctx_log(msg):
                     await _safe_log(session, msg)
-                if await ctx.compact(client=client, force=False, log=_ctx_log):
+                if await _bounded(
+                        ctx.compact(client=client, force=False, log=_ctx_log),
+                        timeout):
                     compacted_at = ctx.estimate_prompt_tokens()
             except taskbridge.Cancelled:
                 raise
             except Exception as exc:  # pylint: disable=broad-exception-caught
                 await _safe_log(session, _exc_note("context: compact failed", exc))
+                now = session.time_left()
+                if now is not None:
+                    if now < until:
+                        continue  # compaction used the rest of the step
+                    timeout = max(1.0, now - until)
         try:
             sent_estimate = ctx.estimate_prompt_tokens()
             call = (context.quick_chat(client, ctx.marked(), tools, tool_choice="none")
@@ -423,7 +444,9 @@ async def run_role(session, client, ctx, tools, until, final=False,
         except llm.ContextFullError:
             if ctx.shorten():
                 continue
-            if await _compact(session, client, ctx):
+            now = session.time_left()
+            room = None if now is None else now - (0 if wrap_up else until)
+            if await _bounded(_compact(session, client, ctx), room):
                 compacted_at = ctx.estimate_prompt_tokens()
                 continue
             return fallback()  # nothing left to shorten: answer so far
@@ -480,7 +503,9 @@ async def run_role(session, client, ctx, tools, until, final=False,
                     if final:
                         session.final_message = text
                     return text
-                return fallback() if wrap_up else text
+                if wrap_up or (final and getattr(ctx, "completed", "")):
+                    return fallback()
+                return text
             nudges, head = nudges + 1, text
             note = ("Your reply was cut off; continue where it stopped."
                     if cut else "Continue, and finish with your answer.")
@@ -576,7 +601,10 @@ async def run_role(session, client, ctx, tools, until, final=False,
             hidden = max(0, reply.usage[0] - sent_estimate)
             reasoning = _hidden_tokens(ctx.messages)
             need = COMPACT_TOKENS // 4 if hidden else 0
-            if await _compact(session, client, ctx, tools=tools, need=need):
+            now = session.time_left()
+            room = None if now is None else now - until
+            if await _bounded(
+                    _compact(session, client, ctx, tools=tools, need=need), room):
                 left_reasoning = _hidden_tokens(ctx.messages)
                 if reasoning:
                     hidden = int(hidden * (0.2 + 0.8 * left_reasoning / reasoning))
