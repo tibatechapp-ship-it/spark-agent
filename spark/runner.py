@@ -38,6 +38,34 @@ COMPACT_MIN_MESSAGES = 24  # a shorter conversation is never summarized
 COMPACT_KEEP_RECENT = 12  # newest messages always kept verbatim
 
 
+def _resolve_loop_limit():
+    raw = os.environ.get("SPARK_LOOP_LIMIT", "")
+    if not raw:
+        return 3
+    try:
+        value = int(raw)
+    except ValueError:
+        return 3
+    return max(2, value)
+
+
+LOOP_LIMIT = _resolve_loop_limit()
+
+
+def _is_tool_failure(content):
+    """Returns True when a tool result string indicates a tool failure."""
+    text = str(content or "")
+    if text.startswith("error:"):
+        return True
+    if text.startswith("exit code "):
+        first = text.splitlines()[0].strip()
+        return first != "exit code 0"
+    return text.startswith((
+        "check_aabb_clash error:",
+        "sim_error_metrics error:",
+    ))
+
+
 async def _safe_log(session, text):
     """Logs `text`, ignoring transport failures so no stage is lost."""
     try:
@@ -188,6 +216,7 @@ async def run_role(session, client, ctx, tools, until, final=False,
     rather than an error when the context cannot be shortened).
   """
     nudges, head, best, compacted_at = 0, "", "", 0
+    fail_streaks = {}
     while True:
         left = session.time_left()  # None when the task has no time limit
         wrap_up = left is not None and left < until
@@ -278,13 +307,36 @@ async def run_role(session, client, ctx, tools, until, final=False,
                     session, call["function"], mcp_map, ledger, state, mcp_catalog,
                     constraint_ledger=constraint_ledger,
                 ))
+        stuck_call = None
         for call, content in zip(calls, results):
             ctx.add_tool(call["id"], content)
+            fn = call["function"]
+            key = (fn.get("name") or "", str(fn.get("arguments") or ""))
+            if _is_tool_failure(content):
+                count = fail_streaks.get(key, 0) + 1
+                fail_streaks[key] = count
+                if count >= LOOP_LIMIT and stuck_call is None:
+                    stuck_call = key
+                    fail_streaks[key] = 0
+            else:
+                fail_streaks.pop(key, None)
         if left is not None:
             ctx.messages[-1]["content"] += (
                 f"\n[{int(max(0.0, session.time_left() - until) // 60)} minutes"
                 " left for this step]"
             )
+        if stuck_call is not None and not wrap_up:
+            name, raw_args = stuck_call
+            await _safe_log(session, f"loop: pivot nudge for {name}")
+            ctx.add({
+                "role": "user",
+                "content": (
+                    f"You repeated the exact same failing call `{name}` "
+                    f"({raw_args[:120]}) {LOOP_LIMIT} times. "
+                    "Do not retry it unchanged — inspect the error output, "
+                    "check inputs/paths, or switch to a different approach."
+                ),
+            })
         if state is not None and state.get("pending_images"):
             pending = state.pop("pending_images")
             labels = ", ".join(p["label"] for p in pending)

@@ -66,6 +66,13 @@ MAX_OUTPUT_TOKENS = int(os.environ.get("SPARK_MAX_OUTPUT_TOKENS", "32000"))
 STREAM_ENABLED = os.environ.get("SPARK_STREAM", "1") not in (
     "0", "false", "no",
 )
+# Opt-in W3 stream resumption: keep partial text when a stream drops without a
+# finish_reason and ask the model to continue instead of restarting from scratch.
+# Kept default-off until measured on the 29-task Docker dev set.
+STREAM_RESUME = os.environ.get("SPARK_STREAM_RESUME", "0") not in (
+    "", "0", "false", "no",
+)
+MAX_STREAM_RESUMES = 2
 # Seconds between retries once the SDK's own quick retries are exhausted.
 RETRY_WAITS = (5, 15, 30, 60, 120)
 # How endpoints word a 400 saying the conversation no longer fits the context
@@ -134,6 +141,10 @@ class EmptyReplyError(RuntimeError):
 
 class StreamCutError(RuntimeError):
     """A stream ended without a finish reason; the reply is incomplete."""
+
+    def __init__(self, message="", partial_text=""):
+        super().__init__(message)
+        self.partial_text = partial_text or ""
 
 
 class Reply:
@@ -265,10 +276,13 @@ class ModelClient:
     stream: whether requests stream (default :data:`STREAM_ENABLED`).
   """
 
-    def __init__(self, model=None, effort=None, stream=None):
+    def __init__(self, model=None, effort=None, stream=None, stream_resume=None):
         self.model = model or MODEL
         self.effort = effort or EFFORT
         self.stream = STREAM_ENABLED if stream is None else bool(stream)
+        self.stream_resume = (
+            STREAM_RESUME if stream_resume is None else bool(stream_resume)
+        )
         self.on_usage = None
         self.on_error = None
         self.time_left = None
@@ -398,7 +412,10 @@ class ModelClient:
         if not state["finish_reason"] and not state["calls"] and not state["text"]:
             raise EmptyReplyError("the model returned an empty stream")
         if not state["finish_reason"] and not state["calls"]:
-            raise StreamCutError("stream ended without a finish_reason")
+            raise StreamCutError(
+                "stream ended without a finish_reason",
+                partial_text="".join(state["text"]),
+            )
         text = "".join(state["text"])
         tool_calls = [state["calls"][k] for k in sorted(state["calls"])]
         turn = {"role": "assistant", "content": text}
@@ -437,13 +454,39 @@ class ModelClient:
     """
         waits = iter(RETRY_WAITS)
         remedies_left = 4
+        resumes_left = MAX_STREAM_RESUMES
+        resume_prefix = ""
+        active_messages = messages
         while True:
-            request = self._build_request(messages, tools, tool_choice, max_tokens)
+            request = self._build_request(
+                active_messages, tools, tool_choice, max_tokens
+            )
             try:
                 response = await self._client.chat.completions.create(**request)
                 reply = (await self._consume_stream(response) if self.stream
                          else self._parse_non_stream(response))
             except (openai.APIError, EmptyReplyError, StreamCutError) as exc:
+                if (isinstance(exc, StreamCutError) and self.stream_resume
+                    and resumes_left > 0 and exc.partial_text):
+                    resumes_left -= 1
+                    resume_prefix += exc.partial_text
+                    active_messages = list(messages) + [
+                        {"role": "assistant", "content": resume_prefix},
+                        {
+                            "role": "user",
+                            "content": (
+                                "Your previous response was cut off mid-stream."
+                                " Continue strictly from where you stopped"
+                                " without repeating anything above."
+                            ),
+                        },
+                    ]
+                    await self._note(
+                        f"stream cut with {len(exc.partial_text)} chars; "
+                        f"resuming ({MAX_STREAM_RESUMES - resumes_left}/"
+                        f"{MAX_STREAM_RESUMES})"
+                    )
+                    continue
                 status = getattr(exc, "status_code", None)
                 if (isinstance(exc, openai.APIError) and status == 400
                     and CONTEXT_FULL.search(str(exc))):
@@ -478,6 +521,11 @@ class ModelClient:
                 )
                 await asyncio.sleep(wait)
                 continue
+            if resume_prefix:
+                combined = resume_prefix + (reply.text or "")
+                reply.text = combined
+                if isinstance(reply.turn, dict):
+                    reply.turn["content"] = combined
             if reply.usage and self.on_usage:
                 result = self.on_usage(self.model, *reply.usage)
                 if inspect.isawaitable(result):

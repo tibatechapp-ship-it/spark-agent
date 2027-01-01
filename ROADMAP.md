@@ -98,10 +98,10 @@ Cover the calculations the dev set actually asks for.
 
 ### W3 — Transport robustness
 
-- Stream resumption: today a cut stream restarts the turn from scratch.
-  Design a resumable path (keep partial text, continue with a nudge)
-  behind `SPARK_STREAM_RESUME=1`, default off until measured on the dev
-  set.
+- Stream resumption *(implemented behind `SPARK_STREAM_RESUME=1`, default
+  off until measured on the dev set)*: preserves partial text on
+  `StreamCutError` and sends up to 2 continuation nudges instead of
+  restarting the turn from scratch.
 - Gateway remedy table: record each 400 remedy as it fires per endpoint
   family (Claude, Gemini, GPT, GLM, DeepSeek) from dev-set logs; make the
   remedy order data-driven.

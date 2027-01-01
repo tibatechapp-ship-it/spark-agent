@@ -19,6 +19,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- **PR #22 (stuck-loop detector, W3 stream resume, lean MCP override):**
+  repeated-identical-failure loop detector in `spark/runner.py`
+  (`SPARK_LOOP_LIMIT`, default `3`) that injects a concise pivot nudge
+  without disrupting `wrap_up` or tool messages; opt-in W3 stream
+  resumption in `spark/llm.py` (`SPARK_STREAM_RESUME=1`, default off)
+  that preserves partial streamed text on `StreamCutError` and continues
+  up to `MAX_STREAM_RESUMES = 2` times; and env-configurable
+  `SPARK_MCP_DIRECT_LIMIT` in `spark/mcp.py` (default `30`).
 - **PR #21 (v2 architecture & W4 retrieval):** opt-in parallel specialist
   pre-pass (`SPARK_PARALLEL_PREPASS=1`, read-only Researcher + Auditor via
   `asyncio.gather`), sheet-aware XLSX chunk indexing
