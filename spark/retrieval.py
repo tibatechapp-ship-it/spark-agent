@@ -42,6 +42,28 @@ def _tokens(text):
     return [t for t in _TOKEN.findall(_normalize_text(text)) if len(t) > 1]
 
 
+def split_sheet_sections(text):
+    """Splits extracted spreadsheet text into ``(sheet_name, body)`` pairs.
+
+    Recognizes ``## sheet: <name>`` headers emitted by :mod:`spark.discovery`.
+    Returns an empty list when no sheet headers are present.
+    """
+    sections = []
+    current_name = None
+    buf = []
+    for line in (text or "").splitlines():
+        if line.startswith("## sheet:"):
+            if current_name is not None:
+                sections.append((current_name, "\n".join(buf).strip()))
+            current_name = line[len("## sheet:"):].strip() or "sheet"
+            buf = [current_name]
+        elif current_name is not None:
+            buf.append(line)
+    if current_name is not None:
+        sections.append((current_name, "\n".join(buf).strip()))
+    return [(name, body) for name, body in sections if body]
+
+
 class ProjectIndex:
     """Accumulates file text and ranks files against a query."""
 
@@ -73,6 +95,20 @@ class ProjectIndex:
         self._lengths[path] = sum(counts.values())
         if self._lengths:
             self._avg_len = sum(self._lengths.values()) / len(self._lengths)
+
+    def add_sheet_docs(self, path, text):
+        """Indexes each ``## sheet:`` section of a workbook independently.
+
+        Falls back to :meth:`add_doc` when no sheet markers are present.
+        Returns the number of indexed chunks.
+        """
+        sections = split_sheet_sections(text)
+        if not sections:
+            self.add_doc(path, text)
+            return 1
+        for sheet_name, body in sections:
+            self.add_doc(f"{path}::sheet:{sheet_name}", f"{path} {sheet_name}\n{body}")
+        return len(sections)
 
     def __contains__(self, path):
         return path in self._docs

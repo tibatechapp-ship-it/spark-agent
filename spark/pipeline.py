@@ -15,6 +15,7 @@ answer so far; and a model client that cannot be built yields a
 best-effort summary of the files in the container.
 """
 
+import asyncio
 import hashlib
 import json
 import os
@@ -74,9 +75,48 @@ def _ranked_files(index, queries, k=12):
     for hit in hits or []:
         parts = hit if isinstance(hit, (tuple, list)) else (None, hit)
         path = next((p for p in reversed(parts) if isinstance(p, str)), None)
-        if path and path not in out:
-            out.append(path)
+        if path:
+            base_path = path.split("::sheet:", 1)[0]
+            if base_path not in out:
+                out.append(base_path)
     return out
+
+
+def _parallel_prepass_enabled():
+    """Opt-in Spark v2 parallel specialist pre-pass (``SPARK_PARALLEL_PREPASS=1``)."""
+    return os.environ.get("SPARK_PARALLEL_PREPASS", "0") not in ("", "0", "false", "no")
+
+
+async def _run_parallel_specialists(session, client, task, files_note, relevant, stop_at):
+    """Runs read-only Researcher + Conflict Auditor in parallel (Fan-out/Fan-in)."""
+    rel_note = (
+        "\n\n## Ranked relevant files\n" + "\n".join(relevant)
+        if relevant else ""
+    )
+    payload = task + files_note + rel_note
+    workdir = str(getattr(session, "workdir", "") or "")
+
+    async def _run_one(label, sys_prompt):
+        try:
+            ctx = context.Context(sys_prompt.replace("{workdir}", workdir), payload)
+            out = await run_role(session, client, ctx, READ_ONLY, stop_at)
+            return (out or "").strip()
+        except taskbridge.Cancelled:
+            raise
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            await _safe_log(session, _exc_note(f"prepass:{label} failed", exc))
+            return ""
+
+    res_txt, aud_txt = await asyncio.gather(
+        _run_one("researcher", prompts.RESEARCHER),
+        _run_one("auditor", prompts.AUDITOR),
+    )
+    blocks = []
+    if res_txt:
+        blocks.append("### Verified facts (Researcher)\n" + res_txt[:3000])
+    if aud_txt:
+        blocks.append("### Conflicts & hard gates (Auditor)\n" + aud_txt[:3000])
+    return "\n\n".join(blocks)
 
 
 def _dedup_gaps(gaps):
@@ -509,12 +549,18 @@ async def _run_pipeline(
                 if text and not text.startswith("["):
                     index.add_doc(p, text)
             for p in rich_paths[:20]:
+                is_sheet = p.lower().endswith((".xlsx", ".xlsm", ".xls"))
                 try:
-                    text = await discovery.text_extract(session, p, limit=1500)
+                    text = await discovery.text_extract(
+                        session, p, limit=6000 if is_sheet else 2500
+                    )
                 except Exception:  # pylint: disable=broad-exception-caught
                     text = ""
                 if text and not text.startswith("["):
-                    index.add_doc(p, text)
+                    if is_sheet and hasattr(index, "add_sheet_docs"):
+                        index.add_sheet_docs(p, text)
+                    else:
+                        index.add_doc(p, text)
             relevant = _ranked_files(index, [task, plan[:1500]], k=12)
             if relevant:
                 await _safe_log(
@@ -523,6 +569,20 @@ async def _run_pipeline(
     except Exception as exc:  # pylint: disable=broad-exception-caught
         relevant = []
         await _safe_log(session, _exc_note("retrieval: skipped", exc))
+
+    # Optional parallel specialist Fan-out/Fan-in pre-pass (SPARK_PARALLEL_PREPASS=1).
+    specialist_notes = ""
+    if client is not None and _parallel_prepass_enabled() and len(paths) >= 4 and time_for(until(1 - PLAN_SHARE)):
+        try:
+            specialist_notes = await _run_parallel_specialists(
+                session, client, task, files_note, relevant, until(1 - PLAN_SHARE)
+            )
+            if specialist_notes:
+                await _safe_log(session, f"prepass: gathered {len(specialist_notes)} chars")
+        except taskbridge.Cancelled:
+            raise
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            await _safe_log(session, _exc_note("prepass: skipped", exc))
 
     # Work (a failed worker keeps its last summary; verification still runs).
     guidance = disciplines.multi_guidance_for(task, paths)
@@ -554,6 +614,8 @@ async def _run_pipeline(
             " documents, spreadsheets, email, or CAD files. Prefer them over"
             " raw bash for the file types they cover."
         )
+    if specialist_notes:
+        work_prompt += "\n\n## Parallel specialist findings\n" + specialist_notes
     if plan:
         work_prompt += "\n\n## Plan\n" + plan
     summary = ""

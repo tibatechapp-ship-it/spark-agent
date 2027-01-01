@@ -19,6 +19,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- **PR #21 (v2 architecture & W4 retrieval):** opt-in parallel specialist
+  pre-pass (`SPARK_PARALLEL_PREPASS=1`, read-only Researcher + Auditor via
+  `asyncio.gather`), sheet-aware XLSX chunk indexing
+  (`ProjectIndex.add_sheet_docs` / `split_sheet_sections`, up to 25 sheets;
+  PDF scan widened to 40 pages), unified `resolve_compact_threshold()` across
+  `context.py` and `runner.py`, and explicit untrusted-data framing for all
+  MCP tool outputs in `prompts.WORKER`.
+- **PR #20 (deep audit P0/P1 fixes):** exact `deg`->`rad` conversion
+  (`math.pi/180`), unit aliases (`kNm`, `N-m`, `GW`, `kips`, `m2`, `m3`),
+  Arabic/English input-vs-deliverable path masking (`verify.extract_paths`),
+  tighter `standard_calc_gaps` false-positive guards, boolean/non-finite JSON
+  type checks, Arabic diacritic citation matching, `citation_gaps` `head -5000`,
+  `ctx.compact()` 180 s timeout & Arabic-aware token estimate, Arabic MCP
+  tokenization, locked `memory.record()`, and `edit_file` workdir containment.
 - **Phase-2/3 generalization** from the same 2027-01-01 review:
   - *Coding and research discipline packs* (`spark/disciplines.py`): weighted
     signals (English + Arabic) and 60–120-word guidance packs, so a

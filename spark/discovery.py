@@ -285,7 +285,7 @@ async def _pdf_text(session, path, tools, limit):
     if tools.get("pdftotext"):
         out = await _run(
             session,
-            f"pdftotext -layout -l 30 -- {qpath} - 2>/dev/null | head -c {cap}",
+            f"pdftotext -layout -l 40 -- {qpath} - 2>/dev/null | head -c {cap}",
         )
         if out.strip():
             return _clip(out, limit)
@@ -339,7 +339,7 @@ async def _sheet_text(session, path, tools, limit, legacy):
             "import openpyxl\n"
             "wb = openpyxl.load_workbook(sys.argv[1], read_only=True,"
             " data_only=True)\n"
-            "for ws in wb.worksheets[:10]:\n"
+            "for ws in wb.worksheets[:25]:\n"
             '    print("## sheet:", ws.title)\n'
             "    for i, row in enumerate(ws.iter_rows(values_only=True)):\n"
             "        if i >= 40:\n"
@@ -352,7 +352,7 @@ async def _sheet_text(session, path, tools, limit, legacy):
             "import sys\n"
             "import xlrd\n"
             "book = xlrd.open_workbook(sys.argv[1])\n"
-            "for sh in book.sheets()[:10]:\n"
+            "for sh in book.sheets()[:25]:\n"
             '    print("## sheet:", sh.name)\n'
             "    for r in range(min(40, sh.nrows)):\n"
             '        print("\\t".join(str(c.value) for c in sh.row(r)))'
@@ -362,7 +362,7 @@ async def _sheet_text(session, path, tools, limit, legacy):
             "import sys\n"
             "import pandas as pd\n"
             "xl = pd.ExcelFile(sys.argv[1])\n"
-            "for name in xl.sheet_names[:10]:\n"
+            "for name in xl.sheet_names[:25]:\n"
             '    print("## sheet:", name)\n'
             "    print(xl.parse(name, header=None).head(40)\n"
             "          .to_string(index=False, header=False))"
