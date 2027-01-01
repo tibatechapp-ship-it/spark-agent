@@ -1,8 +1,8 @@
 # Third-Party Notices
 
-This repository is proprietary software (see [LICENSE](LICENSE)), except for
-the third-party components listed below, which remain under their own
-licenses.
+This repository is licensed under the Apache License 2.0 (see
+[LICENSE](LICENSE)), except for the third-party components listed below,
+which remain under their own licenses.
 
 ## taskbridge.py
 

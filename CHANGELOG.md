@@ -18,6 +18,41 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- **Deliverable path extraction no longer truncates longer extensions**
+  (`spark/verify.py`): `_PATH_RE` now lists `xlsm/xlsb/docm/pptm/jsonl`
+  explicitly and right-bounds the extension with `(?!\w)`, so `book.xlsm`
+  is no longer extracted as `book.xls` (which produced false
+  `missing:` gaps and burned fix rounds).
+- **Arabic discipline ranking uses the same normalization as detection**
+  (`spark/disciplines.py`): `ranked()` now runs `_normalize_text` (diacritics,
+  tatweel, alef folding) instead of bare `strip_diacritics().lower()`, so
+  hamza-spelled tasks no longer lose their discipline guidance.
+- **Tier-2 compaction preserves the original task instruction**
+  (`spark/runner.py`): the summary now replaces `messages[2:cutoff]` and
+  `messages[:2]` (system prompt + first user instruction) always survive
+  verbatim, matching `spark/context.py`'s compaction contract.
+- **`npv_euac` no longer crashes on valid-but-extreme inputs**
+  (`spark/engineering.py`): a tiny rate whose `(1+r)**n` rounds to `1.0`
+  falls back to the `1/n` CRF limit instead of dividing by zero, and a
+  discount factor beyond float range raises a clean `EngineeringError`.
+- **Arithmetic errors can no longer abort a work step**
+  (`spark/tools.py`): `run_tool`'s `solve_engineering` filter now also
+  catches `ArithmeticError`, so `ZeroDivisionError`/`OverflowError` slip
+  through as a corrective error string for the model instead of killing
+  the stage.
+- **`sim_error_metrics` invariant guard uses a relative tolerance**
+  (`spark/engineering.py`): the `rmse >= |bias|` and `max_abs >= rmse`
+  checks scale with the data's magnitude, so float noise on 1e9-scale
+  fields no longer trips "metric invariants violated" on valid metrics.
+- **License and release metadata synced**: `THIRD_PARTY_NOTICES.md` now
+  states Apache-2.0 (it still carried the pre-0.3.0 "proprietary"
+  preamble), the package version is stamped `0.3.9` in `pyproject.toml`
+  and `spark/__init__.py`, and the offline suite count is synced to
+  381 passed (1 skipped, 5 subtests) across OPERATIONS, ROADMAP, and
+  MODEL_COMPARISON_REPORT. Regression tests:
+  `tests/test_review_regressions.py`.
+
 ### Added
 - Defined the fix-round false-gap rate in `spark/pipeline.py`
   (`FALSE_GAP_RATE_LIMIT = 0.10`, `_false_gap_rate`) and added a labeled

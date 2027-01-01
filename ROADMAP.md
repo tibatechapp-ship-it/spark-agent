@@ -27,7 +27,7 @@ The four properties the competition actually scores, in priority order:
   automatic text-only fallback.
 - Staged pipeline with per-stage time budgets, 1800 s per-read timeout,
   proactive context compaction, and bounded fix rounds.
-- 373 passing tests (1 skipped, 5 subtests passed; unit, integration, end-to-end
+- 381 passing tests (1 skipped, 5 subtests passed; unit, integration, end-to-end
   protocol, style guard, submission schema, injected-defect catch-rate
   suite, and transport chaos suite; `test_artifacts_dir_committed_when_present`
   skipped until `artifacts/` is generated) plus an offline serve smoke —
