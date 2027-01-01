@@ -55,12 +55,19 @@ def _default_effort(model_name):
     return "high"
 
 
-EFFORT = os.environ.get("SPARK_REASONING_EFFORT") or (
-    "max" if any(m in MODEL.lower() for m in MAX_EFFORT_MODELS)
-    else "xhigh" if any(m in MODEL.lower() for m in XHIGH_EFFORT_MODELS)
-    else "high"
-)
-MAX_OUTPUT_TOKENS = int(os.environ.get("SPARK_MAX_OUTPUT_TOKENS", "32000"))
+def _resolve_max_output_tokens():
+    raw = os.environ.get("SPARK_MAX_OUTPUT_TOKENS", "")
+    if not raw:
+        return 32000
+    try:
+        value = int(raw)
+    except ValueError:
+        return 32000
+    return value if value > 0 else 32000
+
+
+EFFORT = os.environ.get("SPARK_REASONING_EFFORT") or _default_effort(MODEL)
+MAX_OUTPUT_TOKENS = _resolve_max_output_tokens()
 # Streaming keeps bytes flowing through the egress proxy; disable with
 # SPARK_STREAM=0 (some proxies and fakes speak only request/response).
 STREAM_ENABLED = os.environ.get("SPARK_STREAM", "1") not in (

@@ -9,6 +9,7 @@ one-line note, plus a full traceback when ``SPARK_DEBUG=1``.
 
 import asyncio
 import inspect
+import json
 import os
 import traceback
 
@@ -50,6 +51,23 @@ def _resolve_loop_limit():
 
 
 LOOP_LIMIT = _resolve_loop_limit()
+
+
+def _loop_call_key(fn):
+    """Canonicalizes a tool call into a stable key for loop detection."""
+    name = str(fn.get("name") or "")
+    raw = fn.get("arguments")
+    if isinstance(raw, (dict, list)):
+        return (name, json.dumps(raw, sort_keys=True, separators=(",", ":")))
+    text = str(raw or "").strip()
+    if text:
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, (dict, list)):
+                return (name, json.dumps(parsed, sort_keys=True, separators=(",", ":")))
+        except (TypeError, ValueError):
+            pass
+    return (name, text)
 
 
 def _is_tool_failure(content):
@@ -311,7 +329,7 @@ async def run_role(session, client, ctx, tools, until, final=False,
         for call, content in zip(calls, results):
             ctx.add_tool(call["id"], content)
             fn = call["function"]
-            key = (fn.get("name") or "", str(fn.get("arguments") or ""))
+            key = _loop_call_key(fn)
             if _is_tool_failure(content):
                 count = fail_streaks.get(key, 0) + 1
                 fail_streaks[key] = count

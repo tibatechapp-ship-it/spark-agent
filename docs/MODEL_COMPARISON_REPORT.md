@@ -13,6 +13,7 @@
 | **Claude Opus 5.5** *(current default)* | `google-cloud/claude-opus-5-5` | `0.47–0.49` | Higher | `max` | `150000` | Pending (`0/29`) |
 | **Gemini 4 Neon** | `google-cloud/gemini-4-neon` | `~0.52` | Higher | `xhigh` | `400000` | Pending (`0/29`) |
 | **Gemini Helium** | `google-cloud/gemini-helium` | `~0.48` | `~$3 / task` | `xhigh` | `400000` | Pending (`0/29`) |
+| **GLM 5.2** | `google-cloud/glm-5.2` | Unlisted | Proxy-dependent | `max` | `150000` | Pending (`0/29`) |
 
 *Harness-level variance averages `~±0.05` across published runs (higher for some Gemini pairings). Only **3 scored submissions** are permitted per participant.*
 
@@ -23,6 +24,7 @@ Ready-to-use presets live under `configs/models/` (root `submission.yaml` remain
 - `configs/models/claude-opus-5-5.yaml` — strongest tool-calling discipline; conservative `150k` compaction threshold.
 - `configs/models/gemini-4-neon.yaml` — highest published reference score (`~0.52`); `400k` compaction threshold for the 1M-token context window.
 - `configs/models/gemini-helium.yaml` — best cost/performance ratio (`~$3/task`, `~0.48`) for fast local iteration, calibration, and prompt/tool tuning.
+- `configs/models/glm-5.2.yaml` — eligible Google-sponsored GLM preset (`max` reasoning, `150k` compaction threshold; added on `main` after the `v0.3.5` candidate pin).
 
 ## Recommended 3-Phase Evaluation & Submission Strategy
 

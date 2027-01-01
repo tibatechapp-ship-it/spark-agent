@@ -71,7 +71,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     --model-preset)
-      MODEL_PRESET="${2:?--model-preset requires claude-opus-5-5|gemini-4-neon|gemini-helium}"
+      MODEL_PRESET="${2:?--model-preset requires claude-opus-5-5|gemini-4-neon|gemini-helium|glm-5.2}"
       shift 2
       ;;
     --commit)
@@ -184,11 +184,15 @@ fi
 if [[ -n "$MODEL_PRESET" ]]; then
   PRESET_FILE="$HARNESS_DIR/configs/models/${MODEL_PRESET}.yaml"
   if [[ ! -f "$PRESET_FILE" ]]; then
-    echo "ERROR: Unknown model preset: $MODEL_PRESET (expected: $PRESET_FILE)" >&2
+    echo "ERROR: Unknown model preset '$MODEL_PRESET' on candidate $EXPECTED_HARNESS_COMMIT (missing: $PRESET_FILE)." >&2
+    echo "If this preset was added on main after the pinned candidate commit, update the candidate pin first." >&2
     exit 1
   fi
   echo "Applying comparison preset $MODEL_PRESET -> $HARNESS_DIR/submission.yaml"
   cp "$PRESET_FILE" "$HARNESS_DIR/submission.yaml"
+  if [[ "$AUTO_COMMIT" -eq 0 && "$PREFLIGHT_ONLY" -eq 0 ]]; then
+    echo "WARNING: --model-preset modified submission.yaml without --commit; kit check requires a clean committed tree." >&2
+  fi
 fi
 
 if [[ ! -f "$ENV_FILE" ]]; then
