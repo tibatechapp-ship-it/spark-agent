@@ -388,7 +388,7 @@ async def solve(session):
         clg = ledger.ConstraintLedger()
     except Exception as exc:  # pylint: disable=broad-exception-caught
         await _safe_log(session, _exc_note("ledger: unavailable", exc))
-    state = {"files": set(), "solves": []}
+    state = {"files": set(), "solves": [], "last_gaps": [], "discipline": discipline}
 
     # A verifier at a different reasoning effort breaks the shared-blind-spot
     # failure mode (worker and verifier from the same model at the same
@@ -454,7 +454,7 @@ async def solve(session):
         try:
             memory.record(
                 task_id, discipline, stages, verify_pass, len(fix_rounds),
-                [], sorted(state.get("files") or [])[:10],
+                state.get("last_gaps") or [], sorted(state.get("files") or [])[:10],
             )
         except taskbridge.Cancelled:
             raise
@@ -535,7 +535,7 @@ async def _run_pipeline(
     work_prompt = task
     if guidance:
         work_prompt += "\n\n## Discipline guidance\n" + guidance
-    lessons = memory.lessons_block()
+    lessons = memory.lessons_block(discipline=state.get("discipline"))
     if lessons:
         # Cross-run memory (SPARK_MEMORY_FILE): what failed last time is
         # checked first this time. The worker verifies lessons against the
@@ -705,6 +705,7 @@ async def _run_pipeline(
             elif not _is_pass(verdict):
                 verifier_gaps = [line for line in verdict.splitlines() if line.strip()]
             gaps, dropped = _dedup_gaps(verifier_gaps + problems)
+            state["last_gaps"] = list(gaps)
             if not gaps:
                 disposition = "pass" if not empty_verifier else "empty_verifier_clean"
             elif not time_for(WRAP_UP_SEC):

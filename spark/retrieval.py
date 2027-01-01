@@ -17,7 +17,9 @@ import math
 import re
 from collections import Counter
 
-_TOKEN = re.compile(r"[a-z0-9.]+")
+_AR_DIACRITICS = re.compile(r"[\u064B-\u0652\u0670\u0640]")
+_AR_FOLD = str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا", "ى": "ي", "ة": "ه"})
+_TOKEN = re.compile(r"[a-z0-9\u0621-\u064A][a-z0-9\u0621-\u064A._]*")
 
 # Okapi BM25 parameters (the SPARK engine's arithmetic with k1 tuned to the
 # classic 1.5; b = 0.75 length-normalizes as there).
@@ -31,8 +33,13 @@ IDF_FLOOR = 1e-6
 RRF_K = 60
 
 
+def _normalize_text(text):
+    cleaned = _AR_DIACRITICS.sub("", (text or "").lower())
+    return cleaned.translate(_AR_FOLD)
+
+
 def _tokens(text):
-    return [t for t in _TOKEN.findall(text.lower()) if len(t) > 1]
+    return [t for t in _TOKEN.findall(_normalize_text(text)) if len(t) > 1]
 
 
 class ProjectIndex:

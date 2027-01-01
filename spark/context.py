@@ -22,7 +22,14 @@ RESULT_CHARS = 20_000
 CUT_KEEP = 1000
 UNREAD_KEEP = 600
 KEEP_RECENT_RESULTS = 12
-COMPACT_AT_TOKENS = int(os.environ.get("SPARK_COMPACT_AT_TOKENS", os.environ.get("SPARK_COMPACT_TOKENS", "150000")))
+_MODEL_ENV = os.environ.get("MODEL_NAME", "").lower()
+_BIG_WINDOW = any(
+    m in _MODEL_ENV for m in ("gemini-4", "helium", "argon", "carbon", "neon", "hydrogen")
+)
+COMPACT_AT_TOKENS = int(os.environ.get(
+    "SPARK_COMPACT_AT_TOKENS",
+    os.environ.get("SPARK_COMPACT_TOKENS", "400000" if _BIG_WINDOW else "150000"),
+))
 MAX_NUDGES = 3
 
 SUMMARY_PROMPT = (

@@ -48,9 +48,8 @@ def _enabled():
 
 
 def _norm_text(text):
-    """Lowercases and strips Arabic diacritics/tatweel for signal matching."""
-    text = (text or "").lower()
-    return re.sub(r"[\u064B-\u0652\u0640]", "", text)
+    """Lowercases and normalizes Arabic diacritics, tatweel, and hamza forms."""
+    return disciplines._normalize_text(text or "")
 
 
 # ---------------------------------------------------------------------------
@@ -81,10 +80,10 @@ _FAMILY_SIGNALS = (
     ("rankine_earth_pressure", ("rankine", "earth pressure"), None),
     ("weir_discharge", ("weir",), ("discharge", "flow", "تصرف")),
     ("terzaghi_bearing", ("bearing capacity", "terzaghi"), None),
-    ("consolidation_settlement", ("consolidation",), ("settlement", "ترسيب")),
+    ("consolidation_settlement", ("consolidation", "هبوط التماسك", "تماسك"), ("settlement", "هبوط", "ترسيب")),
     ("diaphragm_force", ("diaphragm force", "asce 7"), None),
     ("cable_ampacity", ("ampacity",), None),
-    ("short_circuit_current", ("short circuit", "short-circuit", "قصار"),
+    ("short_circuit_current", ("short circuit", "short-circuit", "قصر الدائرة", "تيار قصر", "تيار القصر", "قصر"),
      ("current", "تيار")),
     ("feeder_losses", ("feeder loss",), ("loss", "فقد")),
     ("three_phase_power", ("three-phase", "three phase"),
@@ -97,7 +96,7 @@ _FAMILY_SIGNALS = (
     ("lmtd_heat_exchanger", ("lmtd", "heat exchanger", "مبادل حراري"), None),
     ("duct_friction_loss", ("duct friction", "duct pressure"), None),
     ("orifice_flow", ("orifice",), ("discharge", "flow", "تصرف")),
-    ("npv_euac", ("npv", "euac", "lifecycle cost", "present worth"), None),
+    ("npv_euac", ("npv", "euac", "lifecycle cost", "life-cycle cost", "life cycle cost", "present worth"), None),
     ("fds_mesh_ratio", ("fds", "mesh ratio", "grid study"), None),
 )
 
@@ -160,6 +159,19 @@ _PROBLEM_QUANTITIES = {
     "pump_power": ("P_shaft", "P_hydraulic"),
     "three_phase_power": ("P",),
     "hydrostatic_wall": ("F_total",),
+    "steel_tension_lrfd": ("phi_Pn",),
+    "concrete_takeoff": ("V_wet", "V_dry"),
+    "feeder_losses": ("P_loss", "P_delivered"),
+    "npv_euac": ("npv_cost", "euac"),
+    "rankine_earth_pressure": ("P_a", "P_p"),
+    "weir_discharge": ("Q",),
+    "fds_mesh_ratio": ("ratio",),
+    "terzaghi_bearing": ("q_ult", "q_net", "FS"),
+    "consolidation_settlement": ("S",),
+    "diaphragm_force": ("Fpx",),
+    "cable_ampacity": ("required", "available"),
+    "short_circuit_current": ("I_sc", "I_peak"),
+    "lmtd_heat_exchanger": ("LMTD", "Q", "A_req"),
 }
 
 _QUANTITY_LABELS = {
@@ -179,6 +191,27 @@ _QUANTITY_LABELS = {
     "P_hydraulic": re.compile(r"(?:hydraulic|fluid) power|قدرة", re.I),
     "P": re.compile(r"(?:active|real) power|القدرة", re.I),
     "F_total": re.compile(r"(?:hydrostatic|lateral) (?:force|pressure)|القوة", re.I),
+    "phi_Pn": re.compile(r"design (?:tensile )?capacity|phi_pn|φPn|المقاومة التصميمية", re.I),
+    "V_wet": re.compile(r"wet volume|concrete volume|كمية الخرسانة", re.I),
+    "V_dry": re.compile(r"dry volume|حجم جاف", re.I),
+    "P_loss": re.compile(r"feeder loss|power loss|فقد القدرة", re.I),
+    "P_delivered": re.compile(r"delivered power|القدرة الواصلة", re.I),
+    "npv_cost": re.compile(r"\bnpv\b|net present value|صافي القيمة الحالية", re.I),
+    "euac": re.compile(r"\beuac\b|equivalent uniform annual", re.I),
+    "P_a": re.compile(r"active (?:earth )?(?:force|thrust|pressure)|ضغط التربة الفعال", re.I),
+    "P_p": re.compile(r"passive (?:earth )?(?:force|thrust|pressure)", re.I),
+    "ratio": re.compile(r"mesh ratio|d\*/dx", re.I),
+    "q_ult": re.compile(r"ultimate bearing|قدرة التحمل القصوى", re.I),
+    "q_net": re.compile(r"net (?:ultimate )?bearing|قدرة التحمل الصافية", re.I),
+    "FS": re.compile(r"factor of safety|\bFS\b|معامل الأمان", re.I),
+    "S": re.compile(r"consolidation settlement|settlement|هبوط التماسك", re.I),
+    "Fpx": re.compile(r"diaphragm force|F_?px|قوة الغشاء", re.I),
+    "required": re.compile(r"required ampacity|I_req", re.I),
+    "available": re.compile(r"derated ampacity|available ampacity", re.I),
+    "I_sc": re.compile(r"short[- ]circuit current|I_sc|تيار القصر", re.I),
+    "I_peak": re.compile(r"peak (?:short[- ]circuit |fault )?current|I_peak", re.I),
+    "LMTD": re.compile(r"\bLMTD\b|log mean temperature", re.I),
+    "A_req": re.compile(r"required (?:heat transfer )?area|A_req", re.I),
 }
 
 # A number with a unit written next to it: "20.6 mm", "54 kN·m", "95 %".
@@ -187,10 +220,10 @@ _QUANTITY_LABELS = {
 # bare number (spans, factors) would manufacture contradictions.
 _NUMBER_UNIT_RX = re.compile(
     r"(-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?\d+(?:[.,]\d+)?)\s*"
-    r"(kN·m|kNm|N·m|N\*m|kN/m|MN|kN|N\b|MPa|GPa|kPa|Pa\b|mm|cm|km|m\b"
-    r"|kW|MW|W\b|kVA|kVAR|kV|V\b|kA|A\b|kWh|kg|t\b|m3|m³|m2|m²|L\b"
-    r"|s\b|min\b|h\b|%|deg|°C)",
-    re.I,
+    r"(m3/s|m³/s|L/s|l/s|m/s|ft/s|kN·m|kNm|N·m|N-m|N\*m|kN/m|MN|mN|kN|N\b"
+    r"|MPa|GPa|kPa|Pa\b|mm|cm|km|m\b|in\b|ft\b|psi|ksi|kip|kips"
+    r"|kW|MW|mW|GW|W\b|kVA|kVAR|kvar|kV|V\b|kA|mA|A\b|kWh|MWh|kg|t\b"
+    r"|gpm|cfm|hp\b|m3|m³|m2|m²|L\b|s\b|min\b|h\b|%|deg|°C|°F)"
 )
 # A number that names a *different* quantity of the same dimension (the
 # limit, the span, the allowable value) is the memo's neighbor, not the
@@ -247,7 +280,9 @@ def _same_dim_values(cands, dim):
     out = []
     for v, u in cands:
         try:
-            si, got = units.to_si(v, units.clean_unit(u))
+            norm_u = (u.replace("m3", "m^3").replace("m2", "m^2")
+                      .replace("l/s", "L/s"))
+            si, got = units.to_si(v, units.clean_unit(norm_u))
         except units.UnitError:
             continue
         if units.dim_ok(got, dim):
@@ -293,7 +328,10 @@ def verified_value_gaps(deliverable_text, solves):
             dim = spec.get(key)
             if dim is None:
                 continue
-            cands = _candidates_near(text, _QUANTITY_LABELS[key])
+            label_rx = _QUANTITY_LABELS.get(key)
+            if label_rx is None:
+                continue
+            cands = _candidates_near(text, label_rx)
             if not cands:
                 continue  # the deliverable never prints this quantity
             relevant = _same_dim_values(cands, dim)
@@ -378,10 +416,17 @@ _UNIT_KEY_RX = re.compile(
 _BOOL_KEY_RX = re.compile(r"_(ok|passed|pass|valid|satisfied|compliant)$", re.I)
 
 
-def _json_key_gaps(path, data):
-    """Renders type gaps for one parsed JSON deliverable (dict body)."""
+def _json_key_gaps(path, data, prefix=""):
+    """Renders type gaps recursively for one parsed JSON deliverable."""
     gaps = []
+    if isinstance(data, list):
+        for idx, item in enumerate(data):
+            gaps += _json_key_gaps(path, item, f"{prefix}[{idx}]")
+        return gaps
+    if not isinstance(data, dict):
+        return gaps
     for key, value in data.items():
+        full_key = f"{prefix}.{key}" if prefix else key
         if _UNIT_KEY_RX.search(key) and isinstance(value, str):
             stripped = value.strip()
             try:
@@ -389,16 +434,18 @@ def _json_key_gaps(path, data):
             except ValueError:
                 continue  # not numeric at all: not this gate's business
             gaps.append(
-                f"json-types: {path} key \"{key}\" holds the string"
+                f"json-types: {path} key \"{full_key}\" holds the string"
                 f" \"{value}\"; unit-suffixed keys must carry JSON numbers"
                 " (graders parse them numerically)"
             )
         elif _BOOL_KEY_RX.search(key) and isinstance(value, str) and \
                 value.strip().lower() in ("true", "false"):
             gaps.append(
-                f"json-types: {path} key \"{key}\" holds the string"
+                f"json-types: {path} key \"{full_key}\" holds the string"
                 f" \"{value}\"; use a JSON boolean (true/false)"
             )
+        elif isinstance(value, (dict, list)):
+            gaps += _json_key_gaps(path, value, full_key)
     return gaps
 
 
@@ -430,7 +477,7 @@ async def json_type_gaps(session, paths):
             # an unreadable or non-JSON deliverable is the format checks'
             # business; the type gate stays silent rather than false-fire
             continue
-        if isinstance(data, dict):
+        if isinstance(data, (dict, list)):
             gaps += _json_key_gaps(path, data)
     return gaps
 
@@ -555,25 +602,3 @@ async def citation_gaps(session, paths, instruction, text):
             " reference fails the underlying claim)"
         )
     return gaps
-    """Whether `text` can stand as the grader-facing final message.
-
-    Args:
-      text: The candidate final message.
-
-    Returns:
-      True for ordinary prose. False for an empty body, a leaked
-      tool-call JSON blob (the model answered with tool calls at the
-      wrap-up and the transport surfaced them as text), or a body made
-      only of fenced code blocks carrying a tool-call payload with no
-      prose around it — all three observed once as a grader-facing
-      summary; the evidence footer is the better message in each case.
-    """
-    s = (text or "").strip()
-    if not s:
-        return False
-    if _TOOLCALL_LEAD_RX.match(s):
-        return False
-    outside = re.sub(r"```[\s\S]*?```", "", s).strip()
-    if not outside and _PSEUDO_TOOLCALL_RX.search(s):
-        return False
-    return True

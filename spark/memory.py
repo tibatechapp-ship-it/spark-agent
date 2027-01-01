@@ -70,7 +70,7 @@ def record(task_id, discipline, stages, verify_pass, fix_rounds, gaps,
         return False
 
 
-def load_lessons(path=None, limit=_MAX_LESSONS):
+def load_lessons(path=None, limit=_MAX_LESSONS, discipline=None):
     """Renders the most recent records as compact worker lessons.
 
     Args:
@@ -101,6 +101,8 @@ def load_lessons(path=None, limit=_MAX_LESSONS):
             continue
         if not isinstance(entry, dict):
             continue
+        if discipline and entry.get("discipline") and entry.get("discipline") != discipline:
+            continue
         parts = []
         if not entry.get("verify_pass", True):
             parts.append("verification did not pass")
@@ -119,9 +121,9 @@ def load_lessons(path=None, limit=_MAX_LESSONS):
     return lessons
 
 
-def lessons_block(path=None):
+def lessons_block(path=None, discipline=None):
     """The lessons as a ready-to-prepend prompt fragment, or ``""``."""
-    lessons = load_lessons(path)
+    lessons = load_lessons(path, discipline=discipline)
     if not lessons:
         return ""
     return ("## Lessons from previous runs on this benchmark\n"
