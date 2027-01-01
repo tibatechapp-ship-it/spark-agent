@@ -3,7 +3,7 @@
 <img src="docs/assets/hero.svg" alt="SPARK Agent: a self-checking agent harness for physical engineering" width="100%">
 
 [![CI](https://github.com/tibatechapp-ship-it/spark-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/tibatechapp-ship-it/spark-agent/actions/workflows/ci.yml)
-![Tests](https://img.shields.io/badge/tests-605%20passing-2ea043)
+![Tests](https://img.shields.io/badge/tests-619%20passing-2ea043)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![Benchmark](https://img.shields.io/badge/benchmark-PLE--Bench-ff8a2a)](https://ple-bench.com)
@@ -87,7 +87,7 @@ python3 scripts/ablation.py run --ple ~/ple --env-file ~/ple-local.env --out ~/s
 | Planner | 15% of the task time is used (`SPARK_PLAN_SHARE`) |
 | Worker | 25% of the task time remains (`SPARK_CHECK_SHARE`) |
 | Verifier | 12.5% of the task time remains |
-| Fix rounds | at most 2, with 4 minutes reserved for wrap-up; the last round is not re-checked; deliverables broken by a fix are restored |
+| Fix rounds | at most 2, with 4 minutes reserved for wrap-up; the last round gets only a logged structural check; deliverables broken by a fix are restored |
 
 A step only starts when enough time remains to finish it, and every model
 call is bounded so the harness always sends `done` before the deadline —

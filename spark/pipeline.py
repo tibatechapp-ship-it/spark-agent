@@ -54,6 +54,9 @@ from .budget import (
 from .runner import _exc_note, _safe_log, run_role
 from .tools import PLANNER_TOOLS, READ_ONLY, TOOLS, VERIFIER_TOOLS, _tool
 
+FINAL_CHECK_SEC = 60  # bound on the structural check after the last fix
+
+
 async def _fingerprints(session, paths):
     """Checksums of deliverable paths that already exist, or None if unknown."""
     if not paths:
@@ -296,6 +299,9 @@ def _evidence_footer(state, conflicts=()):
         elif last.get("fix_applied"):
             verdict = (f"{last.get('deduped', 0)} gap(s) sent for a final fix"
                        " round; the result was not re-checked")
+            if "final_check_gaps" in last:
+                verdict += (f" by the reviewer (final structural check:"
+                            f" {last['final_check_gaps']} finding(s))")
         else:
             open_gaps = last.get("deduped", 0)
             verdict = (
@@ -909,7 +915,10 @@ async def _run_pipeline(
             parts.append("Files written with tools: "
                          + ", ".join(sorted(_real_files(state))[:30]))
         if clg is not None and clg.all():
-            parts.append("Recorded constraints:\n" + clg.render(limit=40))
+            hidden = len(clg.all()) - 40
+            parts.append("Recorded constraints:\n" + clg.render(limit=40)
+                         + (f"\n\n({hidden} more constraint(s) not shown)"
+                            if hidden > 0 else ""))
         if lg is not None and lg.all():
             parts.append("Recorded values:\n" + lg.render(limit=40))
         return "\n\n".join(parts)
@@ -1220,8 +1229,8 @@ async def _run_pipeline(
                 if before:
                     fix.update(before=before, paths=watched)
             saved = (await checkpoint.take(
-                session, [os.path.join(base, p) for p in declared])
-                if declared and not _off("SPARK_NO_ROLLBACK") else {})
+                session, [os.path.join(base, p) for p in promised])
+                if promised and not _off("SPARK_NO_ROLLBACK") else {})
             prior = summary or session.final_message
             try:
                 summary = (
@@ -1233,7 +1242,8 @@ async def _run_pipeline(
                     or summary
                 )
             finally:
-                restored = await checkpoint.restore(session, saved)
+                restored = await checkpoint.restore(
+                    session, saved, may_delete=not declared)
                 if restored:
                     vision.clear_cache()
                     rec["restored"] = len(restored)
@@ -1260,6 +1270,26 @@ async def _run_pipeline(
         except Exception as exc:  # pylint: disable=broad-exception-caught
             await _safe_log(session, _exc_note("verify: skipped", exc))
             break
+    if (len(fix_rounds) == MAX_FIX_ROUNDS and fix_rounds[-1].get("fix_applied")
+            and not mcp_map):
+        # No reviewer sees the last fix; at least log its structural state.
+        try:
+            named = [os.path.join(base, p) for p in declared]
+            checked = [os.path.join(base, p) for p in
+                       list(promised) + sorted(_real_files(state))]
+            left = session.time_left()
+            room = FINAL_CHECK_SEC if left is None else min(FINAL_CHECK_SEC, left - 120)
+            if checked and room > 5:
+                found = await asyncio.wait_for(
+                    checkpoint.inspect(session, checked, named), room)
+                if found is not None:
+                    fix_rounds[-1]["final_check_gaps"] = len(found)
+                    await _safe_log(session, "final_check: " + (
+                        "; ".join(found)[:1000] or "no structural findings"))
+        except taskbridge.Cancelled:
+            await _safe_log(session, "final_check: cancelled")
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            await _safe_log(session, _exc_note("final_check: skipped", exc))
     if fix_rounds:
         total_reported = sum(r["reported"] for r in fix_rounds)
         total_dropped = sum(r["duplicates_dropped"] for r in fix_rounds)
@@ -1274,6 +1304,8 @@ async def _run_pipeline(
             "total_reported": total_reported,
             "final_disposition": fix_rounds[-1]["disposition"],
         }
+        if "final_check_gaps" in fix_rounds[-1]:
+            econ["final_check_gaps"] = fix_rounds[-1]["final_check_gaps"]
         await _safe_log(session, "fix_economics: " + json.dumps(econ))
     # The evidence footer names the deliverables written and the verified
     # computations, so the rubric judge reading final_message sees them.

@@ -4,9 +4,29 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 from pathlib import Path
+
+
+def tree_sha256(folder: Path) -> str:
+    """Folder digest as PLE's eval/run.py computes it for `dev_set.yaml`."""
+    files = sorted(
+        (p.relative_to(folder).as_posix(), p)
+        for p in folder.rglob("*")
+        if p.is_file() and not p.is_symlink()
+    )
+    listing = hashlib.sha256()
+    for rel, path in files:
+        if "__pycache__" in rel.split("/"):
+            continue
+        digest = hashlib.sha256()
+        with path.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1 << 20), b""):
+                digest.update(chunk)
+        listing.update(f"{digest.hexdigest()}  {rel}\n".encode())
+    return listing.hexdigest()
 
 
 def download(manifest_path: Path, env_file: Path, destination: Path) -> Path:
@@ -69,9 +89,9 @@ def download(manifest_path: Path, env_file: Path, destination: Path) -> Path:
             "pinned dataset contains symbolic links in: " + ", ".join(linked)
         )
 
-    # The manifest records the expected regular-file count and byte total for
-    # each task. Check both after download so a truncated or expanded snapshot
-    # cannot silently proceed to expensive model evaluation.
+    # The manifest records the expected regular-file count, byte total, and
+    # folder digest for each task. Check them after download so a truncated,
+    # expanded, or altered snapshot cannot silently proceed to evaluation.
     by_id = {task["id"]: task for task in manifest["tasks"]}
     mismatches = []
     for task_id in task_ids:
@@ -89,6 +109,13 @@ def download(manifest_path: Path, env_file: Path, destination: Path) -> Path:
             mismatches.append(
                 f"{task_id}: bytes expected {expected_bytes}, got {actual_bytes}"
             )
+        expected_sha = by_id[task_id].get("sha256")
+        if expected_sha is not None:
+            actual_sha = tree_sha256(task_root)
+            if actual_sha != expected_sha:
+                mismatches.append(
+                    f"{task_id}: sha256 expected {expected_sha}, got {actual_sha}"
+                )
     if mismatches:
         raise RuntimeError(
             "pinned dataset content does not match manifest metadata: "

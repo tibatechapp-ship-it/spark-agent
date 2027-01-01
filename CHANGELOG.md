@@ -4,6 +4,28 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.19] - 2027-01-01
+
+Fixes taken from an external review. Candidate pin:
+`eval/ple-candidate-v0.3.19`. Tested offline only; `artifacts/` still comes
+from the 0.3.13 run. Suite: `619 passed, 1 skipped, 5 subtests passed`.
+
+### Added
+- A bounded structural check after the last fix round, recorded in the log.
+- `read_document` annotates XLSX dates, times, and percentages.
+- Solver cross-checks for `N_gamma`, `q_net`, Reynolds number, discharge
+  coefficient, heat duty, and LMTD.
+
+### Fixed
+- `read_document` caps archive members and total XML size and marks
+  truncated output.
+- Deliverables named only in the plan are restored when a fix empties or
+  breaks them; deleting one is still allowed.
+- The PLE runner verifies each task folder's SHA-256.
+- Pinned state says how many constraints were left out.
+- ROADMAP baseline and targets refreshed; post-competition milestones are
+  labeled as such.
+
 ## [0.3.18] - 2027-01-01
 
 Stage-by-stage review fixes and resilience work. Candidate pin:

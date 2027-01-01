@@ -23,7 +23,7 @@ One WebSocket session per task runs five stages.
 1. **Orient.** Inventory the files, detect the discipline, and discover task MCP servers.
 2. **Plan.** A planner lists deliverables, exact paths, sources, and methods. It wraps up at 15% of the budget. BM25 and rank fusion then rank relevant files.
 3. **Work.** The worker computes with code and records key values with units and sources in a ledger that flags conflicts. It can call 25 deterministic solvers, a 3D clash check, and simulation error metrics, and it can crop and inspect drawings. It wraps up with 25% of the budget left.
-4. **Verify and fix.** A fresh verifier conversation reopens the deliverables. Programmatic checks inspect paths, formats, and file structure. Gaps return to the worker for at most two fix rounds; the last is not re-checked. Files broken by a fix are restored.
+4. **Verify and fix.** A fresh verifier conversation reopens the deliverables. Programmatic checks inspect paths, formats, and file structure. Gaps return to the worker for at most two fix rounds; the last gets only a logged structural check. Files broken by a fix are restored.
 5. **Deliver.** Each stage degrades on failure, so files already written still count.
 
 ## Insight and failure analysis
@@ -70,7 +70,7 @@ The review found that these guards could hurt a stronger model. A one-line reply
 
 **Audit fixes, also unmeasured.** A later audit found that fixed rules could mislead a strong model. The hard-constraint gate treated a correctly reported violation in a review task as a defect, and one scoring formula was applied to every task. Heuristic checks now go to the verifier as hints, task instructions override generic guidance, and diagnostics stay out of the final message. Compaction accounts for hidden reasoning so it does not repeat every turn. The planner and verifier can inspect images and read-only MCP tools, and long files can be read in pages.
 
-**Offline evidence.** 581 unit and integration tests pass. The checker catches all 18 injected synthetic defects and reports nothing on 8 clean controls. These measure components only.
+**Offline evidence.** 619 unit and integration tests pass. The checker catches all 18 injected synthetic defects and reports nothing on 8 clean controls. These measure components only.
 
 ## Cross-model generalizability
 

@@ -4,6 +4,10 @@
 > metadata in `scripts/ple_29_tasks_manifest.json` (`tasks_revision: a10b6d1b5653`, dataset `v0.4.8`). Exact per-equation counts inside
 > gated task prompts require fetching the Hugging Face dataset with
 > `HF_TOKEN` during the Docker dev-set run.
+> The percentages below count tasks whose metadata suggests a relevant
+> tool. They do not measure how many of a task's actual calculations the
+> catalog covers, and they do not satisfy the ROADMAP W1 acceptance target.
+> The catalog is unchanged as of v0.3.19.
 
 > **Coverage legend:**
 > - **direct** — at least one v0.3.8 solver or auxiliary tool implements a

@@ -56,7 +56,7 @@ can be rendered, cropped, and inspected visually, with a text-only fallback, and
 The worker stops with 25% of the time or token budget left.
 - **Verify and fix.** A fresh verifier conversation re-reads the deliverables \
 and recomputes numbers. Programmatic checks confirm paths, formats, and \
-XLSX/DOCX/IFC structure; heuristic findings reach the verifier as hints. Gaps go back to the worker for at most two fix rounds; the last round is not re-checked. If a fix round deletes, empties, or breaks a declared deliverable, its earlier valid version is restored.
+XLSX/DOCX/IFC structure; heuristic findings reach the verifier as hints. Gaps go back to the worker for at most two fix rounds; the last round gets only a logged structural check. If a fix round deletes, empties, or breaks a declared deliverable, or empties or breaks one named only in the plan, its earlier valid version is restored.
 - **Deliver.** Every stage degrades on failure, so the harness returns the \
 best result so far and files already written still count.
 
@@ -119,7 +119,7 @@ def architecture_svg():
             b.append(arrow(x + 200, 275, x + 227, 275))
     b.append('<path d="M830,335 L830,375 L600,375 L600,340" fill="none" stroke="#374151" '
              'stroke-width="2" marker-end="url(#a)"/>')
-    b.append(text(715, 400, "up to 2 fix rounds, ending 4 min before the deadline; the last is not re-checked; broken files are restored", 13, "middle"))
+    b.append(text(715, 400, "up to 2 fix rounds, ending 4 min before the deadline; the last is not re-reviewed; broken files are restored", 13, "middle"))
     tools = [
         ("Retrieval", ["BM25 + rank fusion", "Ranks files after planning"]),
         ("Engineering solvers", ["25 solvers, clash check", "Units and cross-checks"]),

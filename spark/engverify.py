@@ -166,8 +166,9 @@ def v_pump(p, o):
 def v_pipe(p, o):
     """Pipe: Hagen-Poiseuille (laminar) or iterative Colebrook (turbulent)."""
     D, L, Q, rho, mu, eps = p["D"], p["L"], p["Q"], p["rho"], p["mu"], p["eps"]
-    Re = o["Re"]
-    checks = []
+    Re = 4.0 * rho * Q / (math.pi * D * mu)  # from the flow, not the output
+    checks = [_chk("reynolds_from_flow", _close(Re, o["Re"], 1e-9),
+                   "4 rho Q / (pi D mu)")]
     if Re < 2300.0:
         hf2 = 128.0 * mu * L * Q / (math.pi * D ** 4) / (rho * G)
         checks.append(_chk("hagen_poiseuille", _close(hf2, o["h_f"], 1e-6),
@@ -260,6 +261,9 @@ def v_orifice(p, o):
              _close(area_num, o["A"], 5e-6), "numeric %.6g" % area_num),
         _chk("continuity_QA",
              _close(o["Q"], o["A"] * o["v_jet"], 1e-12), "Q=A v_jet"),
+        _chk("discharge_coefficient_back",
+             _close(o["Q"] / (o["A"] * math.sqrt(2.0 * G * H)), Cd, 1e-9),
+             "Q/(A sqrt(2gH))=Cd"),
         _chk("discharge_bound",
              o["Q"] <= o["A"] * o["v_ideal"] * (1.0 + 1e-12)
              and o["Q"] > 0.0,
@@ -297,7 +301,15 @@ def v_lmtd(p, o):
     dt1 = (p["T_h_in"] - p["T_c_out"]) if p["counterflow"] >= 0.5 else (p["T_h_in"] - p["T_c_in"])
     dt2 = (p["T_h_out"] - p["T_c_in"]) if p["counterflow"] >= 0.5 else (p["T_h_out"] - p["T_c_out"])
     amtd = 0.5 * (dt1 + dt2)
+    # The solver snaps near-equal terminal differences to dt1.
+    lmtd2 = dt1 if abs(dt1 - dt2) < 1e-9 else (
+        (dt1 - dt2) / (math.log(dt1) - math.log(dt2)))
     return [
+        _chk("energy_balance", _close(o["Q"] / (p["m_dot"] * p["cp"]),
+                                      p["T_h_in"] - p["T_h_out"], 1e-9),
+             "Q/(m cp)=hot-side drop"),
+        _chk("lmtd_recompute", _close(lmtd2, o["LMTD"], 1e-4),
+             "LMTD %.6g" % lmtd2),
         _chk("heat_rate_balance", _close(o["UA"] * o["LMTD"], o["Q"], 1e-9), "UA*LMTD=Q"),
         _chk("lmtd_le_amtd", o["LMTD"] <= amtd + 1e-9, "LMTD<=AMTD"),
         _chk("area_recompute", _close(o["A_req"] * p["U"] * o["LMTD"], o["Q"], 1e-9), "U*A*LMTD=Q"),
@@ -423,10 +435,19 @@ def v_terzaghi(inp, out):
                            f"Nq={n_q_id:.6g}"))
         checks.append(_chk("Nc_from_Nq", _close((out["N_q"] - 1.0) / t,
                                                 out["N_c"], 1e-9), "(Nq-1)/tan"))
+        checks.append(_chk("Ngamma_vesic", _close(2.0 * (n_q_id + 1.0) * t,
+                                                  out["N_gamma"], 1e-9),
+                           "2(Nq+1)tan"))
     else:
         checks.append(_chk("Nc_prandtl_limit",
                            _close(out["N_c"], math.pi + 2.0, 1e-9),
                            "Nc(0)=pi+2"))
+        checks.append(_chk("phi_zero_factors",
+                           _close(out["N_q"], 1.0, 1e-9)
+                           and abs(out["N_gamma"]) <= 1e-12, "Nq=1, Ngamma=0"))
+    checks.append(_chk("net_capacity",
+                       abs(out["q_net"] - (out["q_ult"] - inp["q_sur"]))
+                       <= 1e-9 * max(abs(out["q_ult"]), 1e-12), "q_ult-q"))
     checks.append(_chk("terms_back_substitution",
                        _close(inp["c"] * out["N_c"] + inp["q_sur"] * out["N_q"]
                               + 0.5 * inp["gamma"] * inp["B"] * out["N_gamma"],

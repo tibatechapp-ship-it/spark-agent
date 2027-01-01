@@ -8,10 +8,11 @@ shipped items move there, upcoming items live here.
 
 ## Competition gate (deadline 2027-01-05 23:59 UTC)
 
-The Kaggle entry is not ready until these measured items exist. Offline
-M1 work (checklists, builder recipes, injected-defect catch rate, chaos
-tests, manifest-level tool-gap tabulation) is already on `main`. What
-still blocks submission:
+Offline M1 work (checklists, builder recipes, injected-defect catch rate,
+chaos tests, manifest-level tool-gap tabulation) is already on `main`.
+`artifacts/` currently holds one genuine task (`data-center-site-model`,
+score 0) from a local Granite 4.0 H Tiny run on an earlier harness commit.
+A full, measured entry still needs:
 
 1. Run the 29 public tasks with the official kit and commit the resulting
    `artifacts/` in the same commit as the harness. The repository root
@@ -21,9 +22,9 @@ still blocks submission:
 4. Submit the Kaggle Writeup with the repository URL, the 40-character
    commit SHA, and the three required figures.
 
-The M2 and M3 dates below fall after the competition close. They remain
-the measurement plan for calibration work, and they do not replace the
-gate above.
+Only the items above belong to the competition window. Every milestone
+date below falls after the competition close. They form a separate
+post-competition measurement plan and do not replace the gate above.
 
 ## Objectives
 
@@ -33,27 +34,30 @@ The four properties the competition actually scores, in priority order:
 |---|---|---|
 | O1 | Deadline safety | fraction of tasks that send `done` before the deadline; target 100% — the harness must never forfeit |
 | O2 | Deliverable completeness | programmatic pass rate: every path the task requests exists, non-empty, and format-valid |
-| O3 | Numerical correctness | key values recomputed by an independent method (verified tools, verifier role) with units intact |
+| O3 | Numerical correctness | key values recomputed by an independent method (verified tools, verifier role) with units intact; on real tasks, the per-task dev-set score and the share of deterministic checks passed (unmeasured) |
 | O4 | Budget efficiency | token spend per task within the competition allowance; no context exhaustion |
 
-## Baseline (v0.3.8)
+## Baseline (v0.3.19)
 
 - 25 deterministic engineering solvers plus `aabb_clash_check` and `sim_error_metrics`, each
-  independently verified with hand-checked golden values (structural,
+  cross-checked by a second computation and tested with golden values (structural,
   civil, electrical, and mechanical disciplines).
 - Multimodal visual inspection (`spark/vision.py`) transporting PDF
   drawing renders over the 10 MB `read_file` protocol path, with
   automatic text-only fallback.
 - Staged pipeline with per-stage time budgets, 1800 s per-read timeout,
-  proactive context compaction, and bounded fix rounds.
-- 31+ test files passing on CI through PR #21 (unit, integration, end-to-end
-  protocol, style guard, submission schema, injected-defect catch-rate
-  suite, and transport chaos suite; `test_artifacts_dir_committed_when_present`
-  skipped until `artifacts/` is generated) plus an offline serve smoke —
-  no Docker, no model key.
+  proactive context compaction, bounded fix rounds, and rollback of
+  deliverables a fix round breaks.
+- `read_document` for PDF and Office text, including comments, tracked
+  changes, hidden sheets, and XLSX dates and percentages.
+- 600+ offline tests (unit, integration, end-to-end protocol, style guard,
+  submission schema, injected-defect catch-rate suite, and transport chaos
+  suite; the current count is in [CHANGELOG.md](CHANGELOG.md)) plus an
+  offline serve smoke — no Docker, no model key.
+- No live result exists for the declared model or for this version.
 - Instruction-driven deliverable verification with input-context-aware
-  path extraction, XLSX/DOCX/IFC forensics, zip-bomb guards, and a
-  hard-constraint gate (`G=0/G=1`).
+  path extraction, XLSX/DOCX/IFC forensics, zip-bomb guards, and
+  hard-constraint findings (`G=0/G=1`) that are advisory by default.
 - Apache-2.0 license verified against competition submission rules.
 
 ## Workstreams
@@ -68,14 +72,14 @@ Cover the calculations the dev set actually asks for.
   existing tool or a gap. Grow the library gap-first, not
   formula-book-first.
 - Every tool ships with ≥2 independent checks, ≥3 golden cases, sabotage
-  tests, and dimension-checked parameters — the standard set by the
-  existing sixteen tools.
+  tests, and dimension-checked parameters.
 - Candidate families: RC section capacity (rectangular stress block),
   steel connection checks, trapezoidal/open-channel sections, detention
-  storage, fault-current estimation, heat exchangers, fan and pump
-  affinity laws, engineering economics (present and annual worth).
-- Target: 24 tools by M2 close; acceptance = the dev-set tabulation shows
-  ≥70% of numeric requests served by a verified tool.
+  storage, and fan and pump affinity laws.
+- Target: coverage, with no tool-count goal (25 solvers already exist);
+  acceptance = a prompt-level dev-set tabulation shows ≥70% of numeric
+  requests served by a verified tool. The manifest-level estimate in
+  `docs/TOOL_GAP_ANALYSIS.md` does not satisfy this.
 
 ### W2 — Verification depth
 
@@ -114,6 +118,13 @@ Cover the calculations the dev set actually asks for.
   deduplicated gap strings, where a gap is false when its category has no
   matching defect (or it is raised on a clean control); target <10%
   (`spark.pipeline.FALSE_GAP_RATE_LIMIT`).
+- Engineering quality on real tasks *(unmeasured)*: record the per-task
+  score and the share of deterministic checks passed on the 12
+  checks-graded tasks. That first full run sets the baseline. Acceptance
+  for later changes = the mean score on those tasks does not fall below
+  the baseline by more than the measured repeat-run variance, and no
+  previously passing task regresses to zero. No absolute score target is
+  set before a baseline exists.
 
 ### W3 — Transport robustness
 
@@ -149,18 +160,18 @@ Cover the calculations the dev set actually asks for.
 
 ### W6 — Operations
 
-- Kit check in CI: the `artifacts/` gate test (currently skipped until
-  the owner runs the dev set) must run green before every submission.
+- Kit check: `kit artifacts` and `kit check --cancel-test` must run green
+  on the commit of every submission.
 - Release discipline: tag `vX.Y.Z` per CHANGELOG entry; keep the suite
   under ten seconds so it runs on every push.
 
-## Milestones
+## Post-competition milestones
 
 | Milestone | Target | Scope | Acceptance |
 |---|---|---|---|
 | M1 | 2027-01-31 | W2 checklists and builders, W3 chaos tests, W1 gap tabulation | suite ≥230 tests; verifier catches ≥90% of injected defects; no new runtime dependencies |
-| M2 | 2027-02-28 | W1 to 24 tools, W5 calibration over the full 29-task dev set | 100% `done` before deadline across two full runs; deliverable presence ≥85% measured programmatically; false-gap rate <10% |
-| M3 | 2027-03-31 | W4 retrieval tuning, W3 stream-resume decision, submission hardening | dev-set score trends upward across 3 runs; kit check green; submission.yaml validated |
+| M2 | 2027-02-28 | W1 prompt-level coverage, W2 engineering-quality baseline, W5 calibration over the full 29-task dev set | engineering-quality baseline recorded for the 12 checks-graded tasks; 100% `done` before deadline across two full runs; deliverable presence ≥85% measured programmatically; false-gap rate <10% |
+| M3 | 2027-03-31 | W4 retrieval tuning, W3 stream-resume decision | dev-set score trends upward across 3 runs; no regression against the W2 engineering-quality baseline |
 
 ## Risk register
 
