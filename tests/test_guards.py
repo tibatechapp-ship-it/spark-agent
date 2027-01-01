@@ -180,3 +180,118 @@ def test_persistently_unchanged_fix_is_reported(monkeypatch, tmp_path):
         reply("fixed"), reply("fixed")], gaps=[["bad"], ["bad"]])
     assert state["fix_rounds"][-1]["unchanged_after_fix"]
     assert "left the deliverables unchanged" in out
+
+
+# Final review regressions
+
+def py(code):
+    return "python3 - <<'EOF'\n" + code + "\nEOF"
+
+
+def test_common_inspection_is_allowed():
+    for command in [
+        "pip list", "pip3 show ezdxf | head", "python3 -m pip freeze",
+        "command -v soffice libreoffice", "git log --oneline -5",
+        "python3 -m zipfile -l a.zip", "unzip -Z1 a.zip", "gzip -dc a.gz",
+        "pdfimages -list a.pdf", "yq -o json . a.yaml",
+        "awk '{print $1 \" > \" $2}' f", "awk '{print ($1 > 5)}' f",
+        "python3 <<< 'print(1)'", "python3 -uc 'print(1)'",
+        py("print(df.to_csv(index=False))"),
+        py("print(df.rename(columns={'a': 'b'}).to_json(orient='records'))"),
+        py("print(df['x'].str.extract(r'(\\d+)'))"),
+        py("json.dump(d, sys.stdout, indent=2)"),
+        py("import importlib.util, shutil\n"
+           "print(importlib.util.find_spec('ezdxf'), shutil.which('gs'))"),
+    ]:
+        assert guards.write_reason(command) is None, command
+
+
+def test_lookalike_writes_stay_refused():
+    for command in [
+        "pip install x", "python3 -m pip install x", "git checkout .",
+        "git log --output=f", "gzip a", "command rm a", "yq -i .a=1 f",
+        "xmllint -o out f", "python3 <<< \"open('o','w')\"",
+        "awk '{print $1 | \"sh\"}' f", "source ./setup.sh",
+        py("df.to_csv('o.csv')"), py("df.to_json(path_or_buf='o')"),
+        py("os.rename('a', 'b')"), py("Path('a').rename('b')"),
+        py("json.dump(d, fh)"), py("import shutil\nshutil.copy('a', 'b')"),
+        py("import importlib\nimportlib.import_module('x')"), py("eval('1')"),
+        py("z.extract('a')"),
+    ]:
+        assert guards.write_reason(command), command
+
+
+def test_guard_parsing_stays_bounded():
+    import time
+    start = time.monotonic()
+    blob = "a" * 60000
+    guards.InputTracker(["x.csv"]).observe("bash", {"command": "cat " + blob + " *"})
+    guards.declared_inputs(blob, ["x.csv"])
+    guards.write_reason("awk '" + "print " * 20000 + "' f")
+    assert guards.reads_content("$(" * 3000)
+    assert time.monotonic() - start < 5
+
+
+def test_more_indirect_reads_are_credited():
+    for command in ["cat docs/*", "grep -n -r load .",
+                    py("import glob\nx = a*b\nglob.glob(p)")]:
+        tracker = guards.InputTracker(["docs/spec.md"])
+        tracker.observe("bash", {"command": command})
+        assert not tracker.missing(), command
+    tracker = guards.InputTracker(["docs/spec.md", "b.csv"])
+    tracker.observe("write_file", {"path": "util.py", "content": "open('spec.md')"})
+    tracker.observe("write_file", {"path": "go.py", "content": "import util"})
+    tracker.observe("bash", {"command": "python3 go.py"})
+    tracker.observe("record_fact", {"source": "b.csv"})
+    assert not tracker.missing()
+
+
+def test_output_sections_are_not_inputs():
+    text = "Inputs:\n- a.csv\nOutputs:\n- b.csv\n"
+    assert guards.declared_inputs(text, ["a.csv", "b.csv"])[0] == ["a.csv"]
+    text = "## Inputs and outputs\n- a.csv\n"
+    assert guards.declared_inputs(text, ["a.csv"])[0] == []
+
+
+SUMMARY = "1. Deliverables: report.md. 2. Key results: 12 kN. " * 6
+
+
+def test_short_reply_to_reminder_keeps_summary(monkeypatch, tmp_path):
+    (tmp_path / "loads.csv").write_text("a,1\n")
+    task = "## Inputs\n- `loads.csv`\n\n## Deliverable\nWrite `report.md`."
+    out, _, model = run(monkeypatch, tmp_path, task, [
+        reply("plan"), WRITE, reply(SUMMARY), reply("Used it earlier."),
+        READ, reply("PASS")])
+    assert "complete summary" in model.messages_seen[3][-1]["content"]
+    assert SUMMARY.strip() in out and "Used it earlier." in out
+
+
+def test_summary_survives_failure_after_reminder():
+    async def guard(_):
+        return guards.Reminder("look again")
+
+    ctx = context.Context("s", "t")
+    ctx.finish_guard = guard
+    model = FakeModel([reply(SUMMARY), call("bash", command="true"),
+                       reply(""), reply(""), reply(""), reply("")])
+    out = asyncio.run(runner.run_role(FakeSession(), model, ctx, tools.TOOLS, 0,
+                                      final=True))
+    assert out == SUMMARY
+
+
+def test_nonzero_inspection_and_unknown_writers():
+    assert guards.inspected("bash", {"command": "cat a | head"},
+                            "exit code 141\nrow")
+    assert not guards.inspected("bash", {"command": "nope a"},
+                                "exit code 127\nnope: not found")
+    assert guards.may_write("./generate --all")
+    assert not guards.may_write("cat a | grep b")
+
+
+def test_later_real_fix_clears_stale_note(monkeypatch, tmp_path):
+    out, state, _ = run(monkeypatch, tmp_path, "Write report.md.", [
+        reply("plan"), WRITE, reply("done"), reply("1. gap"),
+        reply("fixed"), reply("fixed"), reply("1. gap"),
+        call("write_file", path="report.md", content="draft 2"), reply("ok")])
+    assert "unchanged_after_fix" not in state["fix_rounds"][-1]
+    assert "not re-checked" in out and "unchanged" not in out

@@ -4,6 +4,27 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.15] - 2027-01-01
+
+Final review of the 0.3.14 guards. Candidate pin:
+`eval/ple-candidate-v0.3.15`. Tested offline only; `artifacts/` still comes
+from the 0.3.13 run. Suite: `559 passed, 1 skipped, 5 subtests passed`.
+
+### Fixed
+- A short reply to an input or fix-round reminder, or a failure after it,
+  no longer replaces the full summary. Reminders ask for the summary again.
+- The read-only filter allows common inspection: `pip list`,
+  `command -v`, read-only `git`, in-memory pandas calls, and similar.
+- Guard parsing no longer slows quadratically on long unbroken text.
+- Fewer false input reminders: more indirect reads are credited, output
+  sections are excluded, and the reminder is limited to the main pass.
+- The fix-round guard counts unknown programs as possible writes, clears
+  a stale note after a later fix, and the footer no longer calls gaps
+  open when the last fix round was not re-checked.
+- Nonzero-exit inspections with output count, and MCP tasks whose work is
+  only in apps are exempt from the uninspected-PASS guard.
+- Runbook and model notes follow the Kaggle rule of one submission.
+
 ## [0.3.14] - 2027-01-01
 
 Guards for weaknesses seen in the local runs. Candidate pin:
@@ -89,7 +110,7 @@ Fixes from a full code review. Candidate pin: `eval/ple-candidate-v0.3.13`.
   ple-bench.com submission is closed, so `OPERATIONS.md` now ends at the
   Kaggle Writeup, the repository URL, and the 40-character commit SHA.
   The offline suite expectation is
-  `550 passed, 1 skipped, 5 subtests passed` after the runbook and
+  `559 passed, 1 skipped, 5 subtests passed` after the runbook and
   checklist checks.
   `ROADMAP.md` records the 2027-01-05 competition gate ahead of the later
   M2/M3 dates.

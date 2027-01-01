@@ -288,6 +288,7 @@ async def run_role(session, client, ctx, tools, until, final=False,
     rather than an error when the context cannot be shortened).
   """
     nudges, head, best, compacted_at = 0, "", "", 0
+    held = ""  # the answer an advisory reminder interrupted
     fail_streaks = {}
     budget = getattr(client, "token_budget", None)
     if not hasattr(budget, "reached"):
@@ -367,12 +368,21 @@ async def run_role(session, client, ctx, tools, until, final=False,
                 except Exception:  # pylint: disable=broad-exception-caught
                     objection = None
                 if objection:
+                    if isinstance(objection, guards.Reminder):
+                        held = held or text
+                        ctx.completed = held
                     ctx.guard_left -= 1
                     await _safe_log(session, f"guard: {objection[:120]}")
                     ctx.add({"role": "user", "content": objection})
                     nudges, head = 0, ""
                     continue
             if wrap_up or (reply.text and not cut) or nudges == context.MAX_NUDGES:
+                if held and text and len(text) < len(held) / 2:
+                    # A one-line answer to the reminder must not replace
+                    # the summary the judge reads.
+                    text = held + "\n\n" + text
+                elif held and not text:
+                    return held
                 if text:
                     ctx.completed = text
                     if final:

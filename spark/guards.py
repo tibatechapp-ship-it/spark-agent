@@ -7,6 +7,7 @@ shell filter is a static check that catches ordinary writes; it is not
 an operating-system sandbox.
 """
 
+import ast
 import fnmatch
 import json
 import os
@@ -29,7 +30,9 @@ _PREFIXES = frozenset("""
 if then else elif do while until ! { } time command builtin nohup env nice
 stdbuf timeout xargs
 """.split())
-_SINKS = frozenset({"/dev/null", "/dev/stdout", "/dev/stderr"})
+_SINKS = frozenset({"/dev/null", "/dev/stdout", "/dev/stderr", "/dev/fd/1",
+                    "/dev/fd/2"})
+MAX_COMMAND = 200_000  # longer commands are not parsed
 _HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)([A-Za-z_]\w*)\1")
 
 _PY_WRITE = re.compile(
@@ -38,12 +41,14 @@ _PY_WRITE = re.compile(
     r"|\bopen\s*\([^)]*mode\s*=\s*['\"][rbt]*[wax+]"
     r"|\.(?:open)\s*\(\s*['\"][rbt]*[wax+][rwxabt+]*['\"]"
     r"|\b(?:ZipFile|TarFile)\s*\([^)]*,\s*(?:mode\s*=\s*)?['\"][wax]"
-    r"|\.(?:write_text|write_bytes|write|writelines|save|savefig|to_csv|to_excel"
-    r"|to_json|to_parquet|to_pickle|to_file|unlink|rmdir|mkdir|makedirs|touch"
-    r"|rename|rmtree|copyfile|copytree|copy2|move|extractall|extract|symlink_to"
-    r"|hardlink_to|chmod|truncate|system|popen|imwrite|savetxt|savez|dump)\s*\("
+    r"|\.(?:write_text|write_bytes|write|writelines|save|savefig|to_excel"
+    r"|to_parquet|to_pickle|to_file|unlink|rmdir|mkdir|makedirs|touch"
+    r"|rmtree|copyfile|copytree|copy2|move|extractall|symlink_to"
+    r"|hardlink_to|chmod|truncate|system|popen|imwrite|savetxt|savez)\s*\("
+    # In-memory forms of these are removed by _py_in_memory first.
+    r"|\.(?:to_csv|to_json|rename|extract|dump)\s*\("
     r"|\b(?:subprocess|shutil|tempfile|ctypes|importlib|__import__)\b"
-    r"|\b(?:exec|eval)\s*\(|\bExcelWriter\b|\bos\.(?:remove|replace|link|symlink"
+    r"|(?<![.\w])(?:exec|eval)\s*\(|\bExcelWriter\b|\bos\.(?:remove|replace|link|symlink"
     r"|open|exec\w*|spawn\w*)\s*\(|\bfile\s*=\s*open\b"
 )
 
@@ -138,8 +143,12 @@ def _scan(text):
             target = text[j:k].strip("'\"")
             if not (dup and re.fullmatch(r"\d+|-", target)):
                 targets.append(target)
-            joined = re.sub(r"(?:\d+|&)$", "", "".join(buf))
-            buf[:] = [joined]
+            while buf and buf[-1][-1:].isdigit():
+                buf[-1] = buf[-1][:-1]
+                if not buf[-1]:
+                    buf.pop()
+            if buf and buf[-1].endswith("&"):
+                buf[-1] = buf[-1][:-1]
             i = k
             continue
         elif c in ";\n|&()":
@@ -195,32 +204,152 @@ def _short_flag(args, letters):
 _STDOUT_WRITE = re.compile(r"\b(?:stdout|stderr|buffer|buf|out|stream|StringIO\(\))\.write(?:lines)?\s*\(")
 
 
+_STREAMS = ("stdout", "stderr")
+
+
+def _is_stream(node):
+    if isinstance(node, ast.Attribute):
+        return node.attr in _STREAMS or (
+            node.attr == "buffer" and _is_stream(node.value))
+    if isinstance(node, ast.Call) and node.args and isinstance(node.args[0], ast.Constant):
+        return node.args[0].value == "/dev/stdout"
+    return False
+
+
+def _in_memory(call):
+    """Whether a call that shares a writer's name only returns a value."""
+    func = call.func
+    attr, owner = func.attr, func.value
+    kw = {k.arg: k.value for k in call.keywords}
+    if None in kw or any(isinstance(a, ast.Starred) for a in call.args):
+        return False
+    owner_name = getattr(owner, "id", "")
+    if attr in ("to_csv", "to_json"):
+        target = call.args[0] if call.args else kw.get("path_or_buf")
+        return target is None or _is_stream(target)
+    if attr == "rename":
+        return owner_name != "os" and bool(
+            kw.keys() & {"columns", "index", "mapper", "axis", "inplace"})
+    if attr == "extract":
+        return getattr(owner, "attr", "") == "str"
+    if attr == "dump":
+        target = call.args[1] if len(call.args) > 1 else (
+            kw.get("stream") or kw.get("fp"))
+        if target is None:
+            return owner_name == "yaml" and len(call.args) == 1
+        return _is_stream(target)
+    return False
+
+
+def _py_in_memory(code):
+    """Masks calls that cannot write, so the pattern below skips them."""
+    code = re.sub(r"\bimportlib\.util\.find_spec\b|\bimportlib\.metadata\b"
+                  r"|\bfrom\s+importlib(?:\.util)?\s+import\s+(?:find_spec|metadata)\b"
+                  r"|\bshutil\.(?:which|disk_usage|get_terminal_size)\b", "probe", code)
+    # A plain import is harmless; any other use of the module still counts.
+    code = re.sub(r"(?m)^([ \t]*import[ \t]+)([^;\n#]*)", lambda m: m.group(1) + re.sub(
+        r"\b(?:importlib(?:\.util)?|shutil)\b(?!\s+as\b)", "probe", m.group(2)), code)
+    if not re.search(r"\.(?:to_csv|to_json|rename|extract|dump)\s*\(", code):
+        return code
+    try:
+        tree = ast.parse(code)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return code
+    lines = [ln.encode("utf-8") for ln in code.split("\n")]
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and _in_memory(node)):
+            row, end = node.func.end_lineno - 1, node.func.end_col_offset
+            size = len(node.func.attr)
+            if row < len(lines) and lines[row][end - size:end] == node.func.attr.encode():
+                lines[row] = lines[row][:end - size] + b"_" * size + lines[row][end:]
+    return b"\n".join(lines).decode("utf-8", "replace")
+
+
 def _py_write(code):
-    return _PY_WRITE.search(_STDOUT_WRITE.sub("", code))
+    return _PY_WRITE.search(_STDOUT_WRITE.sub("", _py_in_memory(code)))
+
+
+_PIP_READS = ("list", "show", "freeze", "check", "inspect", "--version", "-V")
+_GIT_READS = ("log", "status", "show", "diff", "ls-files", "ls-tree",
+              "rev-parse", "blame", "shortlog", "--version")
+
+
+def _reads_only(name, args):
+    """Whether a usually writing command was called in an inspecting form."""
+    first = args[0] if args else ""
+    if args in (["--version"], ["--help"]) and name not in ("eval", "source", ".", "exec"):
+        return True
+    if name in ("pip", "pip3"):
+        return first in _PIP_READS
+    if name == "git":
+        return first in _GIT_READS and not any(
+            a.startswith(("--output", "--ext-diff")) for a in args)
+    if name in ("gzip", "gunzip", "bzip2", "xz", "zstd"):
+        return any(a in ("--stdout", "--to-stdout", "--list", "--test") for a in args) \
+            or _short_flag(args, "clt")
+    if name == "pdfimages":
+        return "-list" in args
+    if name in ("7z", "7za"):
+        return first in ("l", "t")
+    if name in ("source", "."):
+        return len(args) == 1 and first.endswith("bin/activate")
+    if name == "exec":
+        return not args
+    return False
+
+
+def _awk_writes(prog):
+    prog = re.sub(r'"(?:\\.|[^"\\\n])*"', '""', prog)
+    if re.search(r"\bsystem\s*\(", prog):
+        return True
+    for stmt in re.split(r"[;}\n]", prog):
+        hit = re.search(r"\bprintf?\b", stmt)
+        if hit:
+            rest = re.sub(r"\([^()]*\)", "", stmt[hit.end():])
+            if re.search(r"[>|]", rest):
+                return True
+    return False
 
 
 def _segment_write(segment, bodies, depth):
     words = _words(segment)
+    if words[:1] == ["command"] and words[1:2] in (["-v"], ["-V"]):
+        return None  # only asks whether a program exists
     name, args = _command(words)
     if not name:
         return None
     if name in _WRITE_COMMANDS:
+        if _reads_only(name, args):
+            return None
         return f"`{name}` can change files"
     if name == "SUB" or name.startswith("$"):
         return "a computed command name cannot be checked"
     if name in ("bash", "sh", "dash", "zsh", "ksh"):
+        if args == ["--version"]:
+            return None
         for idx, a in enumerate(args):
             if re.fullmatch(r"-[a-z]*c[a-z]*", a) and idx + 1 < len(args):
                 return write_reason(args[idx + 1], depth + 1)
         return f"`{name}` running a script cannot be checked"
     if re.fullmatch(r"python[\d.]*|ipython", name):
         code = list(bodies)
+        args = ["-c" if re.fullmatch(r"-[IBuEsSq]+c", a) else a for a in args]
+        if "<<<" in segment and "-c" not in args:
+            code += args
+            args = []
         if "-c" in args:
             code += args[args.index("-c") + 1:args.index("-c") + 2]
         elif "-m" in args:
             module = (args[args.index("-m") + 1:] or [""])[0]
             rest = args[args.index("-m") + 2:]
             if module == "json.tool" and len(_operands(rest, ("--indent",))) <= 1:
+                return None
+            if module == "pip" and rest[:1] and rest[0] in _PIP_READS:
+                return None
+            if module in ("zipfile", "tarfile") and rest[:1] in (["-l"], ["--list"]):
+                return None
+            if module in ("site", "sysconfig", "platform") and not rest:
                 return None
             return f"`python -m {module}` cannot be checked"
         elif _operands(args, ("-W", "-X"))[:1] not in ([], ["-"]):
@@ -240,7 +369,7 @@ def _segment_write(segment, bodies, depth):
             return "`sed w` writes a file"
     if name in ("awk", "gawk", "mawk", "nawk"):
         prog = " ".join(args)
-        if "inplace" in prog or re.search(r"\bprintf?\b[^;}]*[>|]|\bsystem\s*\(", prog):
+        if "inplace" in prog or _awk_writes(prog):
             return "this awk program can write files"
     if name == "find":
         for idx, a in enumerate(args):
@@ -260,7 +389,8 @@ def _segment_write(segment, bodies, depth):
         return "`sort -o` writes a file"
     if name == "uniq" and len(_operands(args, ("-f", "-s", "-w"))) > 1:
         return "`uniq` with an output file writes it"
-    if name == "unzip" and not _short_flag(args, "lptZv"):
+    if name == "unzip" and not (_short_flag(args, "lptZv")
+                                or (args and args[0].startswith("-Z"))):
         return "`unzip` extracts files; use `unzip -l` or `unzip -p`"
     if name == "tar":
         flags = args[0].lstrip("-") if args else ""
@@ -275,8 +405,10 @@ def _segment_write(segment, bodies, depth):
                                             "--upload", "--form"))
                               or re.match(r"-[A-Za-z]*[oOdFTX]", a) for a in args):
         return "this curl call can write or change state"
-    if name in ("yq", "xmllint") and any(a in ("-i", "--inplace", "--output", "-o")
-                                         for a in args):
+    # `yq -o` picks an output format; `xmllint -o` names a file.
+    flags = (("-i", "--inplace", "-s", "--split-exp") if name == "yq"
+             else ("--output", "-o"))
+    if name in ("yq", "xmllint") and any(a in flags for a in args):
         return f"`{name}` with that flag writes a file"
     return None
 
@@ -285,6 +417,8 @@ def write_reason(command, depth=0):
     """Why a shell command may change files, or None when it looks read-only."""
     if depth > 4:
         return "the command is nested too deeply to check"
+    if len(str(command or "")) > MAX_COMMAND:
+        return "the command is too long to check"
     shell, bodies = _split_heredocs(str(command or ""))
     segments, targets, inner = _scan(shell)
     for target in targets:
@@ -310,7 +444,10 @@ def read_only_refusal(name, args):
     if name in ("write_file", "edit_file"):
         reason = f"`{name}` changes files"
     elif name == "bash":
-        reason = write_reason(args.get("command"))
+        try:
+            reason = write_reason(args.get("command"))
+        except Exception:  # pylint: disable=broad-exception-caught
+            reason = "the command could not be checked"
     else:
         return None
     if not reason:
@@ -341,11 +478,13 @@ for in done fi esac case
 """.split())
 
 
-def reads_content(command):
+def reads_content(command, depth=0):
     """Whether a shell command plausibly opens file content."""
+    if depth > 8 or len(str(command or "")) > MAX_COMMAND:
+        return True
     shell, bodies = _split_heredocs(str(command or ""))
     segments, _, inner = _scan(shell)
-    if any(reads_content(sub) for sub in inner):
+    if any(reads_content(sub, depth + 1) for sub in inner):
         return True
     if re.search(r"(?<!<)<(?![<(])\s*[^\s<]", shell):
         return True
@@ -374,9 +513,15 @@ def inspected(name, args, result):
         if text.startswith("error:") or not reads_content(args.get("command")):
             return False
         head, _, body = text.partition("\n")
-        # `grep` finding nothing exits 1 and is still an inspection.
-        return head.strip() == "exit code 0" or (
-            head.strip() == "exit code 1" and "No such file" not in body)
+        # `grep` finding nothing exits 1 and is still an inspection; so is
+        # a script that printed content and then exited nonzero.
+        code = head.strip()
+        if code == "exit code 0":
+            return True
+        if "No such file" in body or not code.startswith("exit code "):
+            return False
+        return code == "exit code 1" or (
+            code not in ("exit code 126", "exit code 127") and bool(body.strip()))
     return False
 
 
@@ -391,7 +536,7 @@ _INPUT_HEADING = re.compile(
 _ANY_HEADING = re.compile(r"^(#{1,4})\s+(.+)$", re.M)
 _PLAIN_HEADING = re.compile(r"^\s*\**([A-Za-z][^\n]{0,90}?)\**:?\**\s*$")
 _FILE_RE = re.compile(
-    r"[\w./-]+\.(?:md|txt|csv|tsv|json|jsonl|ya?ml|toml|ini|xlsx?|xlsm|xlsb|docx?"
+    r"(?<![\w./-])[\w./-]{1,300}\.(?:md|txt|csv|tsv|json|jsonl|ya?ml|toml|ini|xlsx?|xlsm|xlsb|docx?"
     r"|pptx?|pdf|ifc|dxf|xml|html|eml|zip|png|jpe?g|webp|tiff?|dat|inp|parquet)"
     r"(?!\w)", re.I)
 _READ_CUE = re.compile(
@@ -405,9 +550,10 @@ _SKIP_CUE = re.compile(
     r"|don't (?:use|read|open)|ignore|optional(?:ly)?|does not apply|cannot connect"
     r"|distractor|decoy|for reference only|you may|e\.g\.|for example|such as)\b",
     re.I)
-_FOLDER_RE = re.compile(r"(?<![\w./-])(/?(?:[\w.-]+/)+)(?![\w.-])")
+_FOLDER_RE = re.compile(r"(?<![\w./-])(/?(?:[\w.-]{1,100}/){1,20})(?![\w.-])")
+_GLOB_RE = re.compile(r"(?<![\w./*?-])[\w./*?-]{1,300}")
 _BULK_READ = re.compile(
-    r"\b(?:glob|rglob|iglob|listdir|iterdir|scandir|walk)\b|\bgrep\s+-\w*[rR]"
+    r"\b(?:glob|rglob|iglob|listdir|iterdir|scandir|walk)\b|\bgrep\s+(?:-\S+\s+){0,5}(?:-\w*[rR]|--recursive)"
     r"|\brg\b|-exec|\bxargs\b|\$\(|\bfor\s+\w+\s+in\b")
 MAX_INPUTS = 12
 
@@ -417,7 +563,8 @@ def _input_sections(text):
     heads = list(_ANY_HEADING.finditer(text))
     out = []
     for i, head in enumerate(heads):
-        if not _INPUT_HEADING.match(head.group(2).strip("* ")):
+        if not _INPUT_HEADING.match(head.group(2).strip("* ")) or re.search(
+                r"\b(?:outputs?|deliverables?)\b", head.group(2), re.I):
             continue
         end = len(text)
         for nxt in heads[i + 1:]:
@@ -438,7 +585,10 @@ def _input_sections(text):
             current = [line]
             out.append(current)
         elif current is not None:
-            if alone and len(s.split()) <= 6 and not s.endswith((".", ",", ";")) \
+            if re.match(r"\**(?:expected |required )?(?:outputs?|deliverables?)"
+                        r"[^\n]{0,40}:\**$", s, re.I):
+                current = None
+            elif alone and len(s.split()) <= 6 and not s.endswith((".", ",", ";")) \
                     and not _FILE_RE.search(s) and not s.startswith(("-", "*")):
                 current = None
             else:
@@ -525,13 +675,19 @@ class InputTracker:
         return bool(self.files or self.folder_files)
 
     def _credit(self, text, bulk=False):
-        globs = [g for g in re.findall(r"[\w./*?-]*\*[\w./*?-]*", text)
-                 if len(g.strip("*/")) > 0] if bulk else []
-        sweep = bulk and not globs and _BULK_READ.search(text)
+        globs = set()
+        if bulk and "*" in text:
+            # `a*b` and `**kwargs` are arithmetic or Python, not globs.
+            globs = {g for g in _GLOB_RE.findall(text) if "*" in g and (
+                g == "*" or (re.search(r"[/.]", g)
+                             and not re.fullmatch(r"[\d.*]+", g)))}
+        # A named glob says what was read; otherwise trust the sweep.
+        sweep = bulk and (not globs or "*" in globs) and _BULK_READ.search(text)
+        names = {os.path.basename(g.rstrip("/")) for g in globs}
         for path in self.files + self.folder_files:
             base = os.path.basename(path)
             if base in text or sweep or any(
-                    fnmatch.fnmatch(base, os.path.basename(g)) for g in globs):
+                    fnmatch.fnmatch(base, g) for g in names):
                 self.seen.add(path)
 
     def observe(self, name, args):
@@ -539,6 +695,11 @@ class InputTracker:
         if name in ("read_file", "inspect_visual", "edit_file"):
             # A failed attempt counts too: nagging cannot fix a bad file.
             self._credit(str(args.get("path") or ""))
+            script = os.path.basename(str(args.get("path") or ""))
+            if name == "edit_file" and script in self.scripts:
+                self.scripts[script] += "\n" + str(args.get("new_text") or "")
+        elif name == "record_fact":
+            self._credit(str(args.get("source") or ""))
         elif name == "write_file":
             path = str(args.get("path") or "")
             if path.lower().endswith((".py", ".sh", ".r", ".js", ".m", ".jl")):
@@ -547,9 +708,15 @@ class InputTracker:
             command = str(args.get("command") or "")
             if not reads_content(command):
                 return
-            for script, body in self.scripts.items():
-                if script in command:
-                    command += "\n" + body
+            # A script may import helper modules the worker also wrote.
+            pending = dict(self.scripts)
+            while pending:
+                used = [s for s in pending if s in command or re.search(
+                    r"(?:\bimport|-m|\bfrom)\s+(?:[\w.]*\.)?%s\b"
+                    % re.escape(os.path.splitext(s)[0]), command)]
+                if not used:
+                    break
+                command += "".join("\n" + pending.pop(s) for s in used)
             self._credit(command, bulk=True)
 
     def missing(self):
@@ -567,8 +734,42 @@ class InputTracker:
         self.nudged = True
         what = ("these input files the task declares: " if self.files
                 else "any file in the input folder the task declares, such as: ")
-        return ("You have not opened " + what + ", ".join(missing) + ". Read "
+        return Reminder("You have not opened " + what + ", ".join(missing) + ". Read "
                 "them now with read_file, inspect_visual or bash, correct your "
                 "deliverables wherever they disagree with those inputs, then "
-                "give your summary. If you already used them another way, say "
-                "how in your summary.")
+                "give your summary. If you already used them another way, or "
+                "they are not needed, add one line saying so. Either way, "
+                "reply with your complete summary again: only your last "
+                "reply is kept.")
+
+
+# ------------------------------------------------------------ fix rounds
+
+_KNOWN_READERS = _NO_CONTENT | frozenset("""
+cat tac head tail less more grep egrep fgrep rg diff cmp comm cut sort uniq tr
+nl od xxd hexdump strings jq column fold fmt paste join basename dirname
+realpath readlink find sed awk gawk mawk md5sum sha256sum cksum pdfinfo
+pdftotext unzip tar identify seq expr bc read
+""".split())
+
+
+def may_write(command):
+    """Generous test for whether a fix-round command could change files."""
+    if write_reason(command):
+        return True
+    shell, bodies = _split_heredocs(str(command or ""))
+    segments, _, inner = _scan(shell)
+    if any(may_write(sub) for sub in inner):
+        return True
+    for segment in segments:
+        name, args = _command(_words(segment))
+        if not name or name in _KNOWN_READERS:
+            continue
+        if re.fullmatch(r"python[\d.]*", name) and ("-c" in args or bodies):
+            continue
+        return True  # an unknown program may be the task's own generator
+    return False
+
+
+class Reminder(str):
+    """An advisory nudge: the answer it interrupted is worth keeping."""

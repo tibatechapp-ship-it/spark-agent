@@ -3,7 +3,7 @@
 Repository: https://github.com/tibatechapp-ship-it/spark-agent
 Commit: PASTE_THE_40_CHARACTER_SHA_HERE
 
-SPARK organizes each task the way an engineering office runs a small project: survey the documents, plan, compute with code, have the result checked independently, and repair what the check finds. The harness is built and covered by offline tests. **Its performance with the declared model, `google-cloud/claude-opus-5-5`, has not been measured.** The only live evidence is one dev task run with a small local model, which scored 0. This writeup separates what was built, what was tested offline, and what was observed live.
+SPARK organizes each task the way an engineering office runs a small project: survey the documents, plan, compute with code, have the result checked independently, and repair what the check finds. The harness is built and covered by offline tests. **Its performance with the declared model, `google-cloud/claude-opus-5-5`, has not been measured.** The only live evidence is one dev task run with a small local model, which scored 0. My headline observation: in both runs a same-model verifier approved bad work without inspecting it, and deterministic checks caught it. This writeup separates what was built, what was tested offline, and what was observed live.
 
 ## Constraints and how the artifacts were made
 
@@ -11,8 +11,8 @@ Because of my circumstances, I have no machine or environment of my own on which
 
 - **Coverage.** Seven of the 29 dev tasks were fully downloaded before the download was rate-limited. I ran the lightest one, `data-center-site-model`, which has six text inputs and a deterministic grader, so no judge model was involved. The other 28 tasks are omitted.
 - **Model.** IBM Granite 4.0 H Tiny (Q4_K_M GGUF), served on CPU by llama.cpp (build b13865) with a 32,768-token context. An earlier attempt with Qwen3-4B-Instruct-2507 generated only about 3 tokens per second and was stopped after roughly 20 minutes, before it wrote anything.
-- **Dev-only settings.** A 30-minute clock, 3,000 output tokens per call, compaction at 20,000 tokens, one fix round, and no reasoning-effort parameter. The submitted commit keeps the full task clock and the Stage 2 settings.
-- **Provenance.** The unmodified artifact in `artifacts/` came from the official `eval/run.py` (kit commit `40357c9`) and harness commit `6cf3af87ae29dd09dafe7192e51e3b41b6f41c5b`. The submitted commit adds the four guards described below and restores the full `submission.yaml` settings, so its harness differs from the one that produced the artifact.
+- **Dev-only settings.** A 30-minute clock, 3,000 output tokens per call, compaction at 20,000 tokens, 20% of the clock reserved for checking, one fix round, and no reasoning-effort parameter. The submitted commit keeps the full task clock and the Stage 2 settings.
+- **Provenance.** The unmodified artifact in `artifacts/` came from the official `eval/run.py` (kit commit `40357c9`) and harness commit `6cf3af87ae29dd09dafe7192e51e3b41b6f41c5b`. The submitted commit adds the four guards described below, with their later corrections, and restores the full `submission.yaml` settings, so its harness differs from the one that produced the artifact.
 
 ## System design
 
@@ -28,7 +28,7 @@ One WebSocket session per task runs five stages.
 
 ## Insight and failure analysis
 
-[Figure 3: failure_breakdown.png]
+[Figure 2: failure_breakdown.png]
 
 | Run | Harness commit | Planning share | Score | Tokens | Minutes | Outcome |
 |---|---|---:|---:|---:|---:|---|
@@ -57,20 +57,22 @@ One WebSocket session per task runs five stages.
 
 So in this run the engineering workflow did not happen. The harness detected an invalid deliverable, and it did not detect that the governing input was never read.
 
-**Guards added after the runs.** I made these four changes after the run that produced the artifacts. They are covered by offline tests and **have not been re-run live**, so their effect on scores is unknown.
+**Guards added after the runs.** I made these four changes after the run that produced the artifacts. A final code review then corrected them. All of this is covered by offline tests and **has not been re-run live**, so its effect on scores is unknown.
 
 - A verifier PASS given without opening any file is sent back once. A repeated one is recorded as unconfirmed.
 - The planner's shell refuses commands that appear to write files. This is a static filter and can be bypassed.
 - A worker that finishes without opening input files named in the instruction is sent back once. Tasks with MCP tools are exempt, and indirect reads are credited generously.
 - A fix round that changes no deliverable is sent back once, and a round that stays unchanged is noted in the final message.
 
+The review found that these guards could hurt a stronger model. A one-line reply to a reminder replaced the full summary, which some graders read. The shell filter refused ordinary inspection such as `pip list` and in-memory pandas formatting. Long unbroken text made parsing quadratic, and some indirect reads drew false reminders. The corrections keep the earlier summary, allow those inspections, bound the parsing, and credit more indirect reads.
+
 **Limits of self-checking.** The duct-friction solver used the rectangular duct's velocity with Huebscher's equivalent diameter, and its cross-check repeated the same choice, so wrong results were labeled verified. For a 10 m duct at 6 m/s, the old pressure drop was 11% low at 0.5 x 0.5 m and 28% low at 0.8 x 0.2 m. The clash check also counted boxes that only share a face as hard clashes. Both are fixed. The lesson is that a second computation helps only when its assumptions are independent.
 
-**Offline evidence.** 550 unit and integration tests pass. The checker catches all 18 injected synthetic defects and reports nothing on 8 clean controls. These measure components only.
+**Offline evidence.** 559 unit and integration tests pass. The checker catches all 18 injected synthetic defects and reports nothing on 8 clean controls. These measure components only.
 
 ## Cross-model generalizability
 
-I have no cross-model comparison. The design choices meant to transfer are these:
+I have no cross-model comparison, so I cannot provide the requested table. The design choices meant to transfer are these:
 
 - One OpenAI-compatible client serves every model. It adapts when an endpoint rejects a parameter, lowers an output cap the endpoint refuses, and falls back to text when images are rejected.
 - Reasoning effort and the compaction threshold have per-family defaults, and presets exist for Claude Opus 5.5, Gemini 4 Neon, Gemini Helium, and GLM 5.2.
@@ -80,7 +82,7 @@ The live runs show that the harness can drive a small open-weight model end to e
 
 ## Efficiency and scaling
 
-[Figure 2: score_vs_cost.png]
+[Figure 3: score_vs_cost.png]
 
 Two zero scores on one task cannot show where accuracy plateaus or how much headroom remains.
 

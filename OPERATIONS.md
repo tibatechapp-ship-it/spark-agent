@@ -11,17 +11,21 @@ State of this bundle (verified offline): `submission.yaml` passes
 `import serve` succeeds with only `requirements.txt` + stdlib;
 `scripts/serve_smoke.sh` proves the server binds, speaks the protocol,
 attempts the model call, and degrades cleanly (`RESULT: PASS (7/7 checks)`).
-What is NOT done here (no Docker / no keys in this sandbox, and by design
-must run on the owner's machine): `kit check`, the dev-set run that writes
-`artifacts/`, and the Kaggle Writeup submission.
+What is NOT done here (no paid model access): `kit check` against a
+`google-cloud` model, the full 29-task dev-set run, and the Kaggle Writeup
+submission.
 
 ## Current partial submission
 
 `artifacts/` holds one genuine task (`data-center-site-model`) produced with
 a local Granite 4.0 H Tiny model on harness commit `6cf3af8`. The guard
-changes in 0.3.14 came later and have not been re-run live. The Writeup, figures, and cover image are in
-`docs/writeup/submission/`. To submit as is, follow section 7 with the SHA of
-the commit that contains them. The steps below describe the full 29-task run.
+changes in 0.3.14 and 0.3.15 came later and have not been re-run live. The
+Writeup, figures, and cover image are in `docs/writeup/submission/`;
+`architecture.png` is one level up in `docs/writeup/`. To submit as is,
+follow section 7 with the SHA of the commit that contains them, and skip
+the figure generation. The Kaggle evaluation page and the organizers' FAQ
+allow artifacts made with a local model, partial coverage, and documented
+late edits. The steps below describe the full 29-task run.
 
 ## 0. Deadline and submission budget (read first)
 
@@ -70,9 +74,8 @@ Offline preflight (no Docker or keys needed; safe to re-run anytime):
 ```bash
 cd ~/work/spark-agent
 python -m pip install -r requirements.txt -r requirements-dev.txt   # dev-only, once
-python -m pytest tests/                # expect: 550 passed, 1 skipped, 5 subtests passed
-# skips: artifacts/ until the owner commits a real dev-set run, and the
-# PDF-renderer happy path on machines without pdftoppm/ghostscript
+python -m pytest tests/                # expect: 559 passed, 1 skipped, 5 subtests passed
+# skip: the PDF-renderer happy path on machines without pdftoppm/ghostscript
 scripts/serve_smoke.sh                 # expect: RESULT: PASS (7/7 checks)
 cd ~/work/ple
 uv run python -m kit validate ../spark-agent
@@ -116,8 +119,8 @@ uv run python -m kit check ../spark-agent --env-file local.env --cancel-test
 Stages run in order: `submission.yaml`, `model` (settings), `files`,
 `build`, `model` (connectivity), `listen`, `smoke`, `mcp`, `cancel`,
 `artifacts`. Expected on this first pass: every stage passes **except**
-`artifacts`, which warns that `artifacts/` does not exist yet — that is
-correct at this point and is fixed by step 5. A stage failure means a real
+`artifacts`, which warns about the 28 missing tasks and the files changed
+since the local run — that is expected at this point and is fixed by step 5. A stage failure means a real
 problem: see the triage table below. Logs land in
 `~/.cache/plebench/spark-agent/` (`build.log`, `serve.log`, `egress.log`,
 `relay.log`, `check.json`).
@@ -133,6 +136,8 @@ uv run python eval/run.py ../spark-agent --env-file local.env
   internet to `huggingface.co` on first run.
 - Writes `runs/spark-agent-<time>/` inside the `ple` clone (never inside
   the entry) and exports `../spark-agent/artifacts/`.
+- A subset run (`--tasks`) keeps earlier task folders, so a folder from the
+  local Granite run can survive. Check `artifacts/manifest.json` afterwards.
 - Follow progress: `tail -f runs/<run>/attempt1/harbor.log`.
 - Rerun one task: `uv run python eval/run.py ../spark-agent --env-file
   local.env --tasks <task-id>`. Re-grade only (after a judge failure):
@@ -142,7 +147,10 @@ uv run python eval/run.py ../spark-agent --env-file local.env
 
 For the current official model allowlist and local-only model comparison rules, see [`docs/MODEL_OPTIONS_AND_PLE_COMPLIANCE.md`](docs/MODEL_OPTIONS_AND_PLE_COMPLIANCE.md). `google-cloud/glm-5.2` is an eligible official choice with a ready preset at `configs/models/glm-5.2.yaml`; OpenAI/ChatGPT API models are for local comparison only and must not be declared in the submitted entry.
 
-The published benchmark runs put the competition-eligible models roughly
+Kaggle now lists 14 sponsored models, including `claude-opus-5-6` and
+`claude-sonnet-5-6`, which kit commit `40357c9` does not know yet.
+
+Earlier notes in this runbook, with no source recorded, put the models roughly
 at: `gemini-4-neon` 0.52 (best), `claude-opus-5-5` 0.47–0.49,
 `gemini-helium` 0.48 (at ~$3/task — outstanding value for local runs),
 `gemini-4-carbon` 0.47, `gemini-4-hydrogen` 0.44, `gemini-4-argon` 0.41.
@@ -150,11 +158,12 @@ The harness itself shifts a given model by up to ~±0.05 on average (more
 for some Gemini pairings).
 
 Recommended path: run the dev set on `claude-opus-5-5` (declared
-now, strongest tool-calling discipline), `gemini-4-neon`, and optionally
+now), `gemini-4-neon`, and optionally
 `glm-5.2` using its preset
 (copying each preset into `submission.yaml` in the same isolated working
-entry before that run) and compare scores. Submit the better one; keep the second scored submission as a
-repair slot. Both models reach the harness through the same env vars —
+entry before that run) and compare scores. Submit the better one. The rules
+allow one submission per team; the Writeup can be un-submitted, edited, and
+re-submitted until the deadline. Both models reach the harness through the same env vars —
 no code changes. `SPARK_REASONING_EFFORT` overrides the reasoning level
 if you ever need to (defaults: max for Claude/GLM, xhigh for
 Neon/Hydrogen/Helium, high for the rest).
@@ -185,8 +194,8 @@ passed. Use that SHA; any later commit needs the gate again.
 
 Rules the submitted commit must satisfy (the two commands above cover the
 kit checks): `artifacts/` is an unpacked directory committed in the **same
-commit** as the harness (`manifest.json` hashes every harness file — after
-any harness change, rerun step 5 and commit again); no file over 95 MiB, no
+commit** as the harness (`manifest.json` hashes every harness file; later
+changes draw a warning and must be documented in the Writeup); no file over 95 MiB, no
 symlinks, no Git LFS; at most 512 MiB / 10,000 files in `artifacts/`; no
 archive like `artifacts.zip` instead of the directory; everything committed
 (no stray working-tree changes). The Writeup must name the GitHub URL and
@@ -197,11 +206,14 @@ the 40-character SHA of that commit.
 Generate the figures and a draft from the real run results first; see
 [`docs/writeup/README.md`](docs/writeup/README.md).
 
-1. Open the Kaggle competition Writeups tab and create or edit the Writeup.
+1. Join the competition, open its Writeups tab, and click New Writeup (or
+   edit the existing one).
 2. Put the GitHub repository URL under Project Links and the commit SHA
-   from step 6 at the top of the Writeup.
-3. Cover the five Stage 1 criteria, attach the cover image and the three
-   required figures, and keep the text within 2,000 words.
+   from step 6 (or of the partial submission) at the top of the Writeup,
+   replacing `PASTE_THE_40_CHARACTER_SHA_HERE`.
+3. Cover the five Stage 1 criteria, attach the cover image in the Media
+   Gallery, replace each `[Figure N: ...]` marker with its image, and keep
+   the text within 2,000 words.
 4. Click Submit. An un-submitted draft is not judged. Re-submit after any
    later harness or `artifacts/` commit, and update the SHA.
 
@@ -227,7 +239,7 @@ from `eval/run.py`. Organizers re-score `artifacts/` with the official judge.
 | `smoke`/`mcp` task scores 0 | Inspect `~/.cache/plebench/spark-agent/serve.log` and `relay.log`; rerun `eval/run.py --tasks <id>` |
 | `cancel` (with `--cancel-test`) fails | Harness must send `done` after `cancel`; the pipeline's time-budget wrap-up handles this |
 | `artifacts` stage: not generated / not committed | Run step 5, then step 6 (`git add -A`) |
-| `artifacts` stage: harness changed after artifacts were made | Rerun step 5 with the updated harness and commit everything together |
+| `artifacts` stage: harness changed after artifacts were made | A warning only. Rerun step 5, or document the change in the Writeup |
 | Submission refuses: *no artifacts/ folder* / *an archive* / *Git LFS tracks* | Step 6 rules: unpacked directory, no LFS (`git lfs untrack` if ever used) |
 | Submission refuses: *no dev task in artifacts/ has usable artifacts* | `uv run python -m kit artifacts ../spark-agent` lists the per-task failures; rerun those tasks with `--tasks` |
 | Submission refuses: *.env ...* | The entry must not contain `.env`; remove it (a public repo with `.env` is rejected outright) |

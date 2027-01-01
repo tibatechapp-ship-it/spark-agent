@@ -287,6 +287,9 @@ def _evidence_footer(state, conflicts=()):
         elif disp == "uninspected_pass":
             verdict = ("not confirmed (the reviewer approved without opening"
                        " any file; programmatic checks found no gaps)")
+        elif last.get("fix_applied"):
+            verdict = (f"{last.get('deduped', 0)} gap(s) sent for a final fix"
+                       " round; the result was not re-checked")
         else:
             open_gaps = last.get("deduped", 0)
             verdict = (
@@ -729,7 +732,7 @@ async def _run_pipeline(
             watched = {os.path.basename(p) for p in fix["before"]}
             if os.path.basename(str(args.get("path") or "")) not in watched:
                 fix["acted"] = True
-        elif name == "bash" and guards.write_reason(args.get("command")):
+        elif name == "bash" and guards.may_write(args.get("command")):
             fix["acted"] = True
 
     async def unchanged():
@@ -745,13 +748,18 @@ async def _run_pipeline(
                     "write_file or bash, using the project inputs, then "
                     "give your summary.")
         if await unchanged():
-            return ("None of your deliverables changed during this fix round: "
+            return guards.Reminder(
+                    "None of your deliverables changed during this fix round: "
                     + ", ".join(sorted(fix["before"])[:8]) + ". Changes "
                     "described or pasted in your reply do not reach the files. "
                     "Apply each fix to the file itself with edit_file, "
                     "write_file or bash, then give your summary. If you "
-                    "checked and a reported gap is wrong, say why.")
-        return inputs.objection()
+                    "checked and a reported gap is wrong, or the fix belongs "
+                    "in the summary itself, say so. Either way, reply with "
+                    "your complete summary again: only your last reply is "
+                    "kept.")
+        # The input reminder is for the main pass, while there is time.
+        return None if state.get("fix_rounds") else inputs.objection()
 
     work_ctx.on_tool = observe
     work_ctx.finish_guard = delivery_guard
@@ -893,7 +901,9 @@ async def _run_pipeline(
             verdict_ctx.token_share = CHECK_SHARE / 2
             seen = {"opened": False}
             # With no file anywhere, the summary itself is all there is to judge.
-            reviewable = bool(paths or state["files"] or required)
+            # An MCP task's work may live only in its apps, out of reach here.
+            reviewable = bool(state["files"] or required
+                              or (paths and not mcp_map))
 
             def watch(name, args, result, seen=seen):
                 if guards.inspected(name, args, result):
@@ -1002,6 +1012,9 @@ async def _run_pipeline(
                 or summary
             )
             stale_fix = await unchanged()
+            rec.pop("unchanged_after_fix", None)
+            if not stale_fix:
+                rec["fix_applied"] = True
             if stale_fix:
                 rec["unchanged_after_fix"] = True
                 await _safe_log(session, "fix: deliverables unchanged after "
