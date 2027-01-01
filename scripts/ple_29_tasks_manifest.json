@@ -6,7 +6,7 @@
   "total_tasks": 29,
   "harness_repo": "tibatechapp-ship-it/spark-agent",
   "harness_branch": "eval/ple-candidate-v0.3.12",
-  "harness_commit": "3e25f4e7858e9cf56fd67ec4f9ed9fa7d6c69675",
+  "harness_commit": "b4447d662cdd2ef1ca2f0649d950e731cfbd18b7",
   "harness_runtime_sha256": "018a5d68656db2c95848e385ec7c82da1b637c82ed22d1049631eb13e3b6501b",
   "deadline": "2027-01-05",
   "status": "pending_owner_docker_run",
