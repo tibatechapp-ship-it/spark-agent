@@ -19,6 +19,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- **Phase-2/3 generalization** from the same 2027-01-01 review:
+  - *Coding and research discipline packs* (`spark/disciplines.py`): weighted
+    signals (English + Arabic) and 60–120-word guidance packs, so a
+    parser-with-tests task or a document-review task gets discipline-tuned
+    guidance instead of none.
+  - *Citation-existence gate* (`spark/gates.citation_gaps`): a research
+    deliverable that cites a file absent from the container earns a gap —
+    a fabricated reference fails the underlying claim.
+  - *Cross-task memory* (`spark/memory.py`, `SPARK_MEMORY_FILE`): a JSONL
+    ledger of finished runs; failed runs become compact lessons prepended
+    to the next worker's prompt (containers are ephemeral; the harness
+    host is not). Off by default; a broken ledger degrades to silence.
+  - *Verifier effort seam* (`SPARK_VERIFY_EFFORT`): run the verifier at a
+    different reasoning effort than the worker, breaking the
+    shared-blind-spot mode where the same model at the same effort
+    re-verified its own wrong value.
+  - *Shared 429 backoff* (`spark/backoff.py`, `SPARK_SHARED_BACKOFF_FILE`):
+    concurrent tasks on one host record and adopt each other's rate-limit
+    waits (advisory flock; capped; deadline cap still wins).
+  - *Local bench* (`scripts/local_bench.py`): the review methodology as a
+    repeatable offline regression harness — three tasks, hand-verified
+    ground truth, any OpenAI-compatible endpoint; `--score-only` re-scores
+    earlier runs without a model.
 - **Phase-1 verification gates** (`spark/gates.py`, wired into
   `verify.verify_deliverables(state=...)` and `pipeline`), five
   evidence-backed programmatic checks from the 2027-01-01 head-to-head

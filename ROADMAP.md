@@ -60,6 +60,14 @@ Cover the calculations the dev set actually asks for.
 
 ### W2 — Verification depth
 
+- Phase-2 generalization *(shipped on main / Unreleased)*: coding and
+  research discipline packs (weighted signals, EN+AR), the
+  citation-existence gate for research deliverables, cross-task memory
+  (`SPARK_MEMORY_FILE`), the verifier effort seam
+  (`SPARK_VERIFY_EFFORT`), shared 429 backoff
+  (`SPARK_SHARED_BACKOFF_FILE`), and the local bench
+  (`scripts/local_bench.py`) packaging the review methodology as a
+  repeatable regression harness.
 - Phase-1 gates *(shipped on main / Unreleased)*: five evidence-backed
   programmatic checks from the 2027-01-01 head-to-head review —
   standard-calc coverage, verified-value cross-check (unit- and

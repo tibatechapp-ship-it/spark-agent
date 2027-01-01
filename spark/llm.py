@@ -36,6 +36,8 @@ import re
 
 import openai
 
+from . import backoff
+
 MODEL = os.environ.get("MODEL_NAME", "")
 # Highest reasoning effort per model family: max for Claude, GLM, GPT-6 and
 # DeepSeek-V4; xhigh for the Gemini models whose gateway tops out there
@@ -462,6 +464,11 @@ class ModelClient:
                 )
                 if wait is None or not retryable:
                     raise
+                if status == 429:
+                    # Tell siblings (concurrent tasks on this host) so their
+                    # retries do not pile onto the same storm; adopt theirs.
+                    backoff.note_429()
+                    wait = max(wait, backoff.suggested_wait())
                 left = self.time_left() if self.time_left else None
                 if left is not None:
                     # Never sleep past the task deadline: wake just before it ends.

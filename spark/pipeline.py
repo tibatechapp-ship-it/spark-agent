@@ -17,6 +17,7 @@ best-effort summary of the files in the container.
 
 import hashlib
 import json
+import os
 import re
 
 import taskbridge
@@ -31,6 +32,7 @@ from . import (
     ledger,
     llm,
     mcp,
+    memory,
     prompts,
     retrieval,
     verify,
@@ -388,11 +390,33 @@ async def solve(session):
         await _safe_log(session, _exc_note("ledger: unavailable", exc))
     state = {"files": set(), "solves": []}
 
+    # A verifier at a different reasoning effort breaks the shared-blind-spot
+    # failure mode (worker and verifier from the same model at the same
+    # effort once agreed on the same wrong value). Opt-in:
+    # SPARK_VERIFY_EFFORT=high on a max-effort worker, for example.
+    verifier_client = None
+    verify_effort = os.environ.get("SPARK_VERIFY_EFFORT") or ""
+    if client is not None and verify_effort and \
+            verify_effort != getattr(client, "effort", None):
+        try:
+            verifier_client = llm.ModelClient(effort=verify_effort)
+            verifier_client.on_usage = report
+            verifier_client.on_error = note_error
+            verifier_client.time_left = session.time_left
+            await _safe_log(
+                session, f"verifier: separate effort client ({verify_effort})"
+            )
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            await _safe_log(
+                session, _exc_note("verifier: effort client unavailable", exc)
+            )
+            verifier_client = None
+
     try:
         return await _run_pipeline(
             session, client, task, paths, files_note,
             extra_tools, mcp_map, mcp_catalog, lg, clg, state,
-            until, time_for,
+            until, time_for, verifier_client,
         )
     finally:
         try:
@@ -427,6 +451,15 @@ async def solve(session):
             raise
         except Exception as exc:  # pylint: disable=broad-exception-caught
             await _safe_log(session, _exc_note("trace: skipped", exc))
+        try:
+            memory.record(
+                task_id, discipline, stages, verify_pass, len(fix_rounds),
+                [], sorted(state.get("files") or [])[:10],
+            )
+        except taskbridge.Cancelled:
+            raise
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            await _safe_log(session, _exc_note("memory: skipped", exc))
         mcp.cleanup_session(session)
         discovery.cleanup_session(session)
         vision.clear_cache()
@@ -435,7 +468,7 @@ async def solve(session):
 async def _run_pipeline(
     session, client, task, paths, files_note,
     extra_tools, mcp_map, mcp_catalog, lg, clg, state,
-    until, time_for,
+    until, time_for, verifier_client=None,
 ):
     # Plan (a failed planner degrades to planless work).
     plan = ""
@@ -502,6 +535,12 @@ async def _run_pipeline(
     work_prompt = task
     if guidance:
         work_prompt += "\n\n## Discipline guidance\n" + guidance
+    lessons = memory.lessons_block()
+    if lessons:
+        # Cross-run memory (SPARK_MEMORY_FILE): what failed last time is
+        # checked first this time. The worker verifies lessons against the
+        # current task — they are hints, not facts.
+        work_prompt += "\n\n" + lessons
     if relevant:
         work_prompt += "\n\n## Files most relevant to this task\n" + "\n".join(
             relevant
@@ -651,7 +690,8 @@ async def _run_pipeline(
                 prompts.VERIFIER.replace("{workdir}", str(session.workdir)), review
             )
             verifier_state = {"files": set(), "solves": [], "pending_images": []}
-            verdict = await run_role(session, client, verdict_ctx, VERIFIER_TOOLS,
+            verdict = await run_role(session, verifier_client or client,
+                                     verdict_ctx, VERIFIER_TOOLS,
                                      until(CHECK_SHARE / 2), state=verifier_state)
             await _safe_log(session, f"verifier: {verdict[:1000]}")
             problems = await verify.verify_deliverables(

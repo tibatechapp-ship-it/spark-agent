@@ -801,16 +801,18 @@ async def verify_deliverables(session, plan, summary, instruction="",
                         f"the task names a deliverable not found anywhere in the"
                         f" project: {missing}"
                     )
-        # Phase-1 gates (spark.gates): each returns gap strings in the same
-        # vocabulary, flowing through dedup and the bounded fix rounds.
+        # Phase-1/2 gates (spark.gates): each returns gap strings in the
+        # same vocabulary, flowing through dedup and the bounded fix rounds.
         if state is not None:
             solves = state.get("solves") or []
+            gate_text = await _gate_text(session, paths)
             problems += gates.standard_calc_gaps(instruction, solves)
-            problems += gates.verified_value_gaps(
-                await _gate_text(session, paths), solves
-            )
+            problems += gates.verified_value_gaps(gate_text, solves)
             problems += await gates.red_test_gaps(session, paths, instruction)
             problems += await gates.json_type_gaps(session, paths)
+            problems += await gates.citation_gaps(
+                session, paths, instruction, gate_text
+            )
         return gate_problems + problems
     except taskbridge.Cancelled:
         raise
