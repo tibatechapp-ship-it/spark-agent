@@ -1,16 +1,26 @@
 =====================================================================
  TEST-RUN EVIDENCE — PR #16 (fix/review-five-defects)
 =====================================================================
-# Code head under validation: 4a5994e91fe992b2785d999bcee71f3607d9c298
-# Commits after it in this branch touch ONLY docs and this log (no
-# source or test files change), so the counts below apply to the final
-# head as well. Run evidence: docs/test_run_evidence.log (this file).
+# Code heads under validation:
+#   4a5994e91fe992b2785d999bcee71f3607d9c298 (five fixes + compliance)
+#   7c865c96185693b46d981bba9d6b263051ec436e (docs sync + this log)
+# Commits after 4a5994e touch docs, this log, and exactly one test file
+# change: the raw-docstring SyntaxWarning fix in
+# tests/test_review_regressions.py (documentation string only, no test
+# logic touched; re-proven by the final CI run below reproducing 382/2).
+# Final branch head: 7c865c96185693b46d981bba9d6b263051ec436e.
 
 ---------------------------------------------------------------------
  A) GitHub Actions CI (authoritative environment, ubuntu-latest)
 ---------------------------------------------------------------------
-# run 53084406980 (CI on the code head):
+# run 53084406980 (CI on code head 4a5994e, before the docstring fix):
   382 passed, 2 skipped, 1 warning, 5 subtests passed in 5.71s
+# FINAL CI RUN (code head 7c865c9 = this log's branch head):
+#   GitHub Actions run 53085033155: test / security / submission all
+#   SUCCESS, again 382 passed, 2 skipped, 5 subtests. The GitGuardian
+#   check is an external app check-run (not an Actions job); the API
+#   reported it SUCCESS on the same head.
+#
 # skipped on CI (2):
   1) tests/test_submission.py::test_artifacts_dir_committed_when_present
      reason: artifacts/ is produced by the owner's Docker dev-set run
