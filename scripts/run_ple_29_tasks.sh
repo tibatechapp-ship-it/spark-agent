@@ -155,7 +155,7 @@ git -C "$HARNESS_DIR" fetch --prune origin "+refs/heads/$HARNESS_BRANCH:refs/rem
 git -C "$HARNESS_DIR" config core.autocrlf input
 
 # The manifest pins the exact harness commit used for reproducible evaluation.
-EXPECTED_HARNESS_COMMIT="0b8dd1348751d194e796285eb13a394a5ee3720d"
+EXPECTED_HARNESS_COMMIT="cb4eb21bf972974570aebbe711400d93b87a542e"
 REMOTE_HARNESS_COMMIT="$(git -C "$HARNESS_DIR" rev-parse "origin/$HARNESS_BRANCH")"
 if [[ "$REMOTE_HARNESS_COMMIT" != "$EXPECTED_HARNESS_COMMIT" ]]; then
   echo "ERROR: Candidate branch $HARNESS_BRANCH points to $REMOTE_HARNESS_COMMIT, not the pinned commit $EXPECTED_HARNESS_COMMIT." >&2
