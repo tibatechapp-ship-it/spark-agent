@@ -112,7 +112,7 @@ docker run --rm \
   --env "PLE_WORK_DIR=$WORK_DIR" \
   --env "PLE_ENV_FILE=/run/secrets/ple.env" \
   --env "HOME=$WORK_DIR/home" \
-  --env "HARNESS_BRANCH=${HARNESS_BRANCH:-eval/ple-candidate-v0.3.5}" \
+  --env "HARNESS_BRANCH=${HARNESS_BRANCH:-eval/ple-candidate-v0.3.9}" \
   --env "PLE_SUBMISSION_BRANCH=${PLE_SUBMISSION_BRANCH:-}" \
   --workdir "$WORK_DIR" \
   "$IMAGE" "$@"
