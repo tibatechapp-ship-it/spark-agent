@@ -13,23 +13,26 @@ State of this bundle (verified offline): `submission.yaml` passes
 attempts the model call, and degrades cleanly (`RESULT: PASS (7/7 checks)`).
 What is NOT done here (no Docker / no keys in this sandbox, and by design
 must run on the owner's machine): `kit check`, the dev-set run that writes
-`artifacts/`, and the portal submission.
+`artifacts/`, and the Kaggle Writeup submission.
 
 ## 0. Deadline and submission budget (read first)
 
-- Deadline: **2027-01-05 23:59 UTC**.
-- Each participant has **3 scored submissions in total**, one in the queue or
-  under evaluation at a time; an evaluation takes **about a day** (up to
-  ~3 days when a harness uses most of the 6-hour limit on many tasks), plus
-  queue time.
-- With 5 days left: finish the dev set and submit the first entry by
-  **2027-01-02** at the latest. That leaves one spare slot to fix a
-  `build_failed` / `smoke_failed` and resubmit. Do not spend the last slot
-  on a hunch — a submission that fails before `running` returns its slot,
-  so a failed build costs time, not a slot.
+- Deadline: **2027-01-05 23:59 UTC**. Direct submission on ple-bench.com is
+  closed; the official entry is a Kaggle Writeup plus a GitHub commit that
+  contains `artifacts/`.
+- Kaggle accepts Writeup edits until the deadline. Un-submitted drafts are
+  not judged. Keep one Writeup current rather than waiting for a perfect
+  last-day rewrite.
+- With 4 days left: finish the 29-task dev set and submit the first
+  Writeup by **2027-01-02** at the latest. That leaves time to regenerate
+  `artifacts/` after a harness fix and update the pinned commit SHA.
 - The dev-set run itself can take many hours (29 tasks; most finish sooner
   than the 6 h/task cap) and pre-builds ~17 GB of world images once. Budget
   a full day for it.
+- Stage 1 also requires a Writeup of at most 2,000 words covering the five
+  rubric criteria, plus three figures: architecture, score versus cost, and
+  a failure breakdown on the 29 public tasks. Those figures can only be
+  drawn after a real scored run.
 
 ## 1. Prerequisites
 
@@ -39,7 +42,7 @@ must run on the owner's machine): `kit check`, the dev-set run that writes
 | uv | `curl -LsSf https://astral.sh/uv/install.sh \| sh` |
 | Hugging Face | Account with access granted to [`google/physical-engineerings-last-exam`](https://huggingface.co/datasets/google/physical-engineerings-last-exam) (click "Request access" on the dataset page while signed in), plus a **read token** (`HF_TOKEN`) |
 | Google Cloud | A project with Vertex AI enabled (the local model proxy bills this project), `gcloud` CLI installed |
-| Portal | The participant's account on the competition portal (Kaggle competition *Physical-Engineering's Last Exam*) |
+| Kaggle | The participant's account on the Kaggle competition *Google - Agent Harness on Physical-Engineering's Last Exam* |
 | Entry repo | This repository, pushed to GitHub as **spark-agent** (public, or private + the competition's GitHub App installed). It must be its own repository, not a subfolder of the `ple` clone. It contains no `.env` — the `google-cloud` model needs no key, and none may ever be committed. |
 
 ## 2. One-time setup
@@ -59,8 +62,9 @@ Offline preflight (no Docker or keys needed; safe to re-run anytime):
 ```bash
 cd ~/work/spark-agent
 python -m pip install -r requirements.txt -r requirements-dev.txt   # dev-only, once
-python -m pytest tests/                # expect: 487 passed, 1 skipped, 5 subtests passed
-# (the one skip is the artifacts/ test; it activates once artifacts are committed)
+python -m pytest tests/                # expect: 494 passed, 2 skipped, 5 subtests passed
+# skips: artifacts/ until the owner commits a real dev-set run, and the
+# PDF-renderer happy path on machines without pdftoppm/ghostscript
 scripts/serve_smoke.sh                 # expect: RESULT: PASS (7/7 checks)
 cd ~/work/ple
 uv run python -m kit validate ../spark-agent
@@ -98,7 +102,7 @@ is needed.
 
 ```bash
 cd ~/work/ple
-uv run python -m kit check ../spark-agent --cancel-test
+uv run python -m kit check ../spark-agent --env-file local.env --cancel-test
 ```
 
 Stages run in order: `submission.yaml`, `model` (settings), `files`,
@@ -152,39 +156,49 @@ Neon/Hydrogen/Helium, high for the rest).
 ```bash
 cd ~/work/ple
 uv run python -m kit artifacts ../spark-agent    # must accept artifacts/
-uv run python -m kit check ../spark-agent --cancel-test
-# THIS run must end with: ready to submit
 
 cd ../spark-agent
 git add -A && git commit -m "Harness + dev artifacts"
+
+cd ../ple
+uv run python -m kit check ../spark-agent --env-file local.env --cancel-test
+# THIS run must end with: ready to submit (uncommitted files prevent it)
+
+cd ../spark-agent
 git push
 git rev-parse HEAD        # record this SHA; it is the submission
 ```
 
-Rules the portal enforces on that commit (all covered by the two commands
-above): `artifacts/` is an unpacked directory committed in the **same
+The Docker runner (`scripts/docker_eval.sh --commit`, see
+`docs/DOCKER_EVALUATION.md`) performs steps 5–6 against the pinned
+candidate and ends with the same `kit check --cancel-test` gate. It prints
+the checked commit SHA only when the kit reports ready and the cancel stage
+passed. Use that SHA; any later commit needs the gate again.
+
+Rules the submitted commit must satisfy (the two commands above cover the
+kit checks): `artifacts/` is an unpacked directory committed in the **same
 commit** as the harness (`manifest.json` hashes every harness file — after
 any harness change, rerun step 5 and commit again); no file over 95 MiB, no
 symlinks, no Git LFS; at most 512 MiB / 10,000 files in `artifacts/`; no
 archive like `artifacts.zip` instead of the directory; everything committed
-(no stray working-tree changes).
+(no stray working-tree changes). The Writeup must name the GitHub URL and
+the 40-character SHA of that commit.
 
-## 7. Submit and track
+## 7. Submit the Kaggle Writeup
 
-1. Open the portal's Submit page (`/competition/submit`).
-2. Select the repository, the branch you pushed, and confirm the commit SHA
-   from step 6.
-3. Review the checks and submit. Track: `queued` → `validating` →
-   `building` → `smoke` → `running` (dev artifacts graded, reproduction
-   check, then the hidden test set three times) → `grading` → `scored` or
-   `failed`.
-4. If it fails: read the reason and the build/smoke logs, fix, push a new
-   commit, resubmit. Exception: after a `failed` with reason `error`
-   (evaluator-side) with test runs already in, **do not resubmit** — an
-   organizer re-queues it and only the missing runs are executed.
+Generate the figures and a draft from the real run results first; see
+[`docs/writeup/README.md`](docs/writeup/README.md).
 
-Record for the participant: submission SHA, date, and the dev score the
-portal reports.
+1. Open the Kaggle competition Writeups tab and create or edit the Writeup.
+2. Put the GitHub repository URL under Project Links and the commit SHA
+   from step 6 at the top of the Writeup.
+3. Cover the five Stage 1 criteria, attach the cover image and the three
+   required figures, and keep the text within 2,000 words.
+4. Click Submit. An un-submitted draft is not judged. Re-submit after any
+   later harness or `artifacts/` commit, and update the SHA.
+
+Record for the participant: submission SHA, date, and the local dev score
+from `eval/run.py`. Organizers re-score `artifacts/` with the official judge.
 
 ## 8. Failure triage
 
@@ -206,9 +220,9 @@ portal reports.
 | `cancel` (with `--cancel-test`) fails | Harness must send `done` after `cancel`; the pipeline's time-budget wrap-up handles this |
 | `artifacts` stage: not generated / not committed | Run step 5, then step 6 (`git add -A`) |
 | `artifacts` stage: harness changed after artifacts were made | Rerun step 5 with the updated harness and commit everything together |
-| Portal refuses: *no artifacts/ folder* / *an archive* / *Git LFS tracks* | Step 6 rules: unpacked directory, no LFS (`git lfs untrack` if ever used) |
-| Portal refuses: *no dev task in artifacts/ has usable artifacts* | `uv run python -m kit artifacts ../spark-agent` lists the per-task failures; rerun those tasks with `--tasks` |
-| Portal refuses: *.env ...* | The entry must not contain `.env`; remove it (a public repo with `.env` is rejected outright) |
+| Submission refuses: *no artifacts/ folder* / *an archive* / *Git LFS tracks* | Step 6 rules: unpacked directory, no LFS (`git lfs untrack` if ever used) |
+| Submission refuses: *no dev task in artifacts/ has usable artifacts* | `uv run python -m kit artifacts ../spark-agent` lists the per-task failures; rerun those tasks with `--tasks` |
+| Submission refuses: *.env ...* | The entry must not contain `.env`; remove it (a public repo with `.env` is rejected outright) |
 | Dev task counts 0: *missing* or *refused* | Rerun that task (`--tasks <id>`); check the deliverable paths it wrote |
 | `socket closed`, `harness:AgentTimeoutError` | Harness must send `done` before `agent_timeout_sec`; the pipeline's step budgets do this — check `serve.log` for where time went |
 | Low score despite completing | Check exact deliverable paths/filenames in each task and that `done.final_message` summarizes what was produced and where |

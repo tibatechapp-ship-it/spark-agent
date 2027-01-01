@@ -6,6 +6,25 @@ criteria; nothing is "done" because it was written, only because it was
 measured. The plan is maintained alongside [CHANGELOG.md](CHANGELOG.md):
 shipped items move there, upcoming items live here.
 
+## Competition gate (deadline 2027-01-05 23:59 UTC)
+
+The Kaggle entry is not ready until these measured items exist. Offline
+M1 work (checklists, builder recipes, injected-defect catch rate, chaos
+tests, manifest-level tool-gap tabulation) is already on `main`. What
+still blocks submission:
+
+1. Run the 29 public tasks with the official kit and commit the resulting
+   `artifacts/` in the same commit as the harness. The repository root
+   already includes `serve.py` and `harness.py`.
+2. Pass `kit artifacts` and `kit check --cancel-test` on that commit.
+3. Record real per-task scores, cost, and failures. Do not invent them.
+4. Submit the Kaggle Writeup with the repository URL, the 40-character
+   commit SHA, and the three required figures.
+
+The M2 and M3 dates below fall after the competition close. They remain
+the measurement plan for calibration work, and they do not replace the
+gate above.
+
 ## Objectives
 
 The four properties the competition actually scores, in priority order:

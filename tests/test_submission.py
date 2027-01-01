@@ -243,7 +243,7 @@ def test_harness_imports_resolve():
     allowed = (
         set(sys.stdlib_module_names) | local_modules() | requirement_dists()
     )
-    harness = [REPO / "serve.py", REPO / "taskbridge.py"]
+    harness = [REPO / "serve.py", REPO / "harness.py", REPO / "taskbridge.py"]
     harness += sorted((REPO / "spark").glob("*.py"))
     harness += sorted((REPO / "scripts").glob("*.py"))
     assert harness, "no harness files found"

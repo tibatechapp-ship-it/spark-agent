@@ -62,9 +62,9 @@ Do not commit the disposable copy, its env file, or its local-only artifacts to 
 Before any official submission:
 
 1. Set `submission.yaml` to one of the currently listed `google-cloud/<id>` models only.
-2. Run `uv run python -m kit validate <entry>` and `uv run python -m kit check <entry>`.
+2. Run `uv run python -m kit validate <entry>` and `uv run python -m kit check <entry> --env-file local.env --cancel-test`.
 3. Generate fresh dev-set artifacts with that same official model configuration.
-4. Run `uv run python -m kit artifacts <entry>` and the final `kit check`.
+4. Run `uv run python -m kit artifacts <entry>` and, after committing, the final `kit check --env-file local.env --cancel-test`.
 5. Confirm no local-provider credentials, local-only model declarations, or unapproved provider tools are present in the submitted commit.
 
 Official model allowlist and local-model instructions: https://github.com/google-research/ple/blob/main/docs/models.md

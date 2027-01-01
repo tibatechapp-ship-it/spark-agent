@@ -51,7 +51,7 @@ jobs:
       # taskbridge.py (competition protocol, Apache 2.0) is excluded from
       # the scan; its 0.0.0.0 bind is what the evaluator requires.
       - name: Static security analysis (bandit)
-        run: python -m bandit -r spark/ serve.py scripts/ -q --skip B405 -ll
+        run: python -m bandit -r spark/ serve.py harness.py scripts/ -q --skip B405 -ll
 
   submission:
     runs-on: ubuntu-latest

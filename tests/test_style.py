@@ -18,7 +18,7 @@ BRACKETS_OPEN, BRACKETS_CLOSE = "([{", ")]}"
 
 def _first_party_files():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    for pattern in ("spark/*.py", "tests/*.py", "scripts/*.py", "serve.py"):
+    for pattern in ("spark/*.py", "tests/*.py", "scripts/*.py", "serve.py", "harness.py"):
         yield from sorted(glob.glob(os.path.join(root, pattern)))
 
 

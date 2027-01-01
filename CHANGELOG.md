@@ -18,7 +18,37 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- **Buildx in the evaluation tools image.** `eval/run.py` builds task
+  images with `DOCKER_BUILDKIT=1`; without the buildx plugin every such
+  task failed to build and stayed unmeasured. The runner now checks for
+  buildx up front and CI builds an image from inside the tools image.
+
+### Changed
+- **Evaluation candidate re-pinned and final gate aligned.** The runner,
+  wrapper, and manifest now pin `eval/ple-candidate-v0.3.10`, which
+  includes `harness.py`. A runtime digest in the manifest makes CI and the
+  runner fail if the pin goes stale. The runner's final gate passes
+  `--env-file` and `--cancel-test`, requires a ready verdict and a passed
+  cancel stage, and prints the checked SHA. `--commit` receives the host
+  Git identity. `OPERATIONS.md` now commits before the final check.
+- **Submission runbook aligned with the live Kaggle rules.** Direct
+  ple-bench.com submission is closed, so `OPERATIONS.md` now ends at the
+  Kaggle Writeup, the repository URL, and the 40-character commit SHA.
+  The offline suite expectation is
+  `494 passed, 2 skipped, 5 subtests passed` after the runbook and
+  checklist checks.
+  `ROADMAP.md` records the 2027-01-05 competition gate ahead of the later
+  M2/M3 dates.
+
 ### Added
+- **Writeup kit.** `docs/writeup/` holds the architecture figure and design
+  section; `scripts/writeup_report.py` builds the score-versus-cost and
+  failure figures and a draft from real `results.json` files.
+- **Root `harness.py` for the Kaggle file checklist.** The Writeup page
+  asks the commit to include `serve.py` and `harness.py`. `harness.solve`
+  is the existing pipeline solver, and `serve.py` now hands each task
+  session to that name.
 - **PR #22 (stuck-loop detector, W3 stream resume, lean MCP override):**
   repeated-identical-failure loop detector in `spark/runner.py`
   (`SPARK_LOOP_LIMIT`, default `3`) that injects a concise pivot nudge
@@ -139,6 +169,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `OPERATIONS.md`, and `docs/MODEL_COMPARISON_REPORT.md`.
 
 ### Changed
+- **Evaluation candidate re-pinned and final gate aligned.** The runner,
+  wrapper, and manifest now pin `eval/ple-candidate-v0.3.10`, which
+  includes `harness.py`. A runtime digest in the manifest makes CI and the
+  runner fail if the pin goes stale. The runner's final gate passes
+  `--env-file` and `--cancel-test`, requires a ready verdict and a passed
+  cancel stage, and prints the checked SHA. `--commit` receives the host
+  Git identity. `OPERATIONS.md` now commits before the final check.
 - Refreshed `docs/TOOL_GAP_ANALYSIS.md` against the v0.3.8 catalog (25
   solvers + 2 auxiliary tools): every one of the 29 manifest tasks now
   maps to current tool names and a direct/partial/none coverage status
@@ -154,6 +191,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (capped at 5) and a concise `Verification:` status line from `fix_rounds`.
 
 ### Changed
+- **Evaluation candidate re-pinned and final gate aligned.** The runner,
+  wrapper, and manifest now pin `eval/ple-candidate-v0.3.10`, which
+  includes `harness.py`. A runtime digest in the manifest makes CI and the
+  runner fail if the pin goes stale. The runner's final gate passes
+  `--env-file` and `--cancel-test`, requires a ready verdict and a passed
+  cancel stage, and prints the checked SHA. `--commit` receives the host
+  Git identity. `OPERATIONS.md` now commits before the final check.
 - Fixed `CHANGELOG.md` monotonic version ordering (re-slotted PR #8 under
   `0.3.5.1` between `0.3.5` and `0.3.6`, matching repository SemVer `0.3.x`).
 - Updated `README.md` AgentX section to accurately state **five** techniques,
@@ -206,6 +250,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   binary append call.
 
 ### Changed
+- **Evaluation candidate re-pinned and final gate aligned.** The runner,
+  wrapper, and manifest now pin `eval/ple-candidate-v0.3.10`, which
+  includes `harness.py`. A runtime digest in the manifest makes CI and the
+  runner fail if the pin goes stale. The runner's final gate passes
+  `--env-file` and `--cancel-test`, requires a ready verdict and a passed
+  cancel stage, and prints the checked SHA. `--commit` receives the host
+  Git identity. `OPERATIONS.md` now commits before the final check.
 - Added `agentx` to `spark/__init__.py` module docstring and synced
   version/metadata docs to `v0.3.6`.
 
@@ -231,6 +282,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   reactance term `X·sinφ` in electrical voltage-drop guidance.
 
 ### Changed
+- **Evaluation candidate re-pinned and final gate aligned.** The runner,
+  wrapper, and manifest now pin `eval/ple-candidate-v0.3.10`, which
+  includes `harness.py`. A runtime digest in the manifest makes CI and the
+  runner fail if the pin goes stale. The runner's final gate passes
+  `--env-file` and `--cancel-test`, requires a ready verdict and a passed
+  cancel stage, and prints the checked SHA. `--commit` receives the host
+  Git identity. `OPERATIONS.md` now commits before the final check.
 - **`spark/prompts.py`:** surfaced `check_aabb_clash` in `WORKER` for
   3D MEP/BIM routing and clearance checks.
 - Synced `scripts/ple_29_tasks_manifest.json`, `ROADMAP.md`,
@@ -257,6 +315,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   committed accidentally.
 
 ### Changed
+- **Evaluation candidate re-pinned and final gate aligned.** The runner,
+  wrapper, and manifest now pin `eval/ple-candidate-v0.3.10`, which
+  includes `harness.py`. A runtime digest in the manifest makes CI and the
+  runner fail if the pin goes stale. The runner's final gate passes
+  `--env-file` and `--cancel-test`, requires a ready verdict and a passed
+  cancel stage, and prints the checked SHA. `--commit` receives the host
+  Git identity. `OPERATIONS.md` now commits before the final check.
 - Annotated the three inner `.zip` forensic `except Exception` blocks in
   `spark/verify.py` with `# nosec B110` and explicit rationale.
 - Synced `ROADMAP.md` baseline and `docs/MODEL_COMPARISON_REPORT.md`
@@ -285,6 +350,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (`PVF = n`, `CRF = 1/n`).
 
 ### Changed
+- **Evaluation candidate re-pinned and final gate aligned.** The runner,
+  wrapper, and manifest now pin `eval/ple-candidate-v0.3.10`, which
+  includes `harness.py`. A runtime digest in the manifest makes CI and the
+  runner fail if the pin goes stale. The runner's final gate passes
+  `--env-file` and `--cancel-test`, requires a ready verdict and a passed
+  cancel stage, and prints the checked SHA. `--commit` receives the host
+  Git identity. `OPERATIONS.md` now commits before the final check.
 - `spark/tools.py`: updated `solve_engineering` description to advertise
   all 25 solvers instead of the original 16.
 - `spark/engineering.py`: added non-fatal unit-sanity warnings in
@@ -333,6 +405,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   sabotage detection, invalid inputs, PDF crop zoom, and XLSX recalc.
 
 ### Changed
+- **Evaluation candidate re-pinned and final gate aligned.** The runner,
+  wrapper, and manifest now pin `eval/ple-candidate-v0.3.10`, which
+  includes `harness.py`. A runtime digest in the manifest makes CI and the
+  runner fail if the pin goes stale. The runner's final gate passes
+  `--env-file` and `--cancel-test`, requires a ready verdict and a passed
+  cancel stage, and prints the checked SHA. `--commit` receives the host
+  Git identity. `OPERATIONS.md` now commits before the final check.
 - Worker prompt: first-page executive summary required (decision, numeric
   table, risks, exclusions); solver catalog list updated; `check_units`
   noted to cover SI and imperial.
@@ -351,6 +430,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   justified best-effort swallow, so no failure degrades invisibly.
 
 ### Changed
+- **Evaluation candidate re-pinned and final gate aligned.** The runner,
+  wrapper, and manifest now pin `eval/ple-candidate-v0.3.10`, which
+  includes `harness.py`. A runtime digest in the manifest makes CI and the
+  runner fail if the pin goes stale. The runner's final gate passes
+  `--env-file` and `--cancel-test`, requires a ready verdict and a passed
+  cancel stage, and prints the checked SHA. `--commit` receives the host
+  Git identity. `OPERATIONS.md` now commits before the final check.
 - `spark/agent.py` split into four focused modules with no behavior
   change: `budget` (time budget), `tools` (tool schemas and dispatch),
   `runner` (the model tool-calling loop, logging, compaction), and
@@ -435,6 +521,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (`scripts/run_ple_29_tasks.sh`) with regrade and checks-only modes.
 
 ### Changed
+- **Evaluation candidate re-pinned and final gate aligned.** The runner,
+  wrapper, and manifest now pin `eval/ple-candidate-v0.3.10`, which
+  includes `harness.py`. A runtime digest in the manifest makes CI and the
+  runner fail if the pin goes stale. The runner's final gate passes
+  `--env-file` and `--cancel-test`, requires a ready verdict and a passed
+  cancel stage, and prints the checked SHA. `--commit` receives the host
+  Git identity. `OPERATIONS.md` now commits before the final check.
 
 - Transport per-read timeout restored to 1800 s: a max-effort turn can
   think silently for a quarter hour before its first byte, and 900 s
@@ -465,6 +558,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   first-party Python.
 
 ### Changed
+- **Evaluation candidate re-pinned and final gate aligned.** The runner,
+  wrapper, and manifest now pin `eval/ple-candidate-v0.3.10`, which
+  includes `harness.py`. A runtime digest in the manifest makes CI and the
+  runner fail if the pin goes stale. The runner's final gate passes
+  `--env-file` and `--cancel-test`, requires a ready verdict and a passed
+  cancel stage, and prints the checked SHA. `--commit` receives the host
+  Git identity. `OPERATIONS.md` now commits before the final check.
 
 - All first-party Python normalized to PEP 8 four-space indentation,
   verified AST-identical before writing (4114 lines across 31 files);
