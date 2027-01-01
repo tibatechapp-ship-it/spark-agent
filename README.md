@@ -170,6 +170,7 @@ and makes no network calls beyond the model endpoint it is given.
 - [INSTALL.md](INSTALL.md) — local install, run, and offline smoke
 - [CONTRIBUTING.md](CONTRIBUTING.md) — development setup and conventions
 - [OPERATIONS.md](OPERATIONS.md) — running the dev set and submitting
+- [docs/writeup/README.md](docs/writeup/README.md) — Writeup figures and draft generator
 - [ROADMAP.md](ROADMAP.md) — development plan: objectives, workstreams, milestones, risks
 - [CHANGELOG.md](CHANGELOG.md)
 - [SECURITY.md](SECURITY.md)

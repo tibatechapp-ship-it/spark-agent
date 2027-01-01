@@ -62,7 +62,7 @@ Offline preflight (no Docker or keys needed; safe to re-run anytime):
 ```bash
 cd ~/work/spark-agent
 python -m pip install -r requirements.txt -r requirements-dev.txt   # dev-only, once
-python -m pytest tests/                # expect: 491 passed, 2 skipped, 5 subtests passed
+python -m pytest tests/                # expect: 493 passed, 2 skipped, 5 subtests passed
 # skips: artifacts/ until the owner commits a real dev-set run, and the
 # PDF-renderer happy path on machines without pdftoppm/ghostscript
 scripts/serve_smoke.sh                 # expect: RESULT: PASS (7/7 checks)
@@ -185,6 +185,9 @@ archive like `artifacts.zip` instead of the directory; everything committed
 the 40-character SHA of that commit.
 
 ## 7. Submit the Kaggle Writeup
+
+Generate the figures and a draft from the real run results first; see
+[`docs/writeup/README.md`](docs/writeup/README.md).
 
 1. Open the Kaggle competition Writeups tab and create or edit the Writeup.
 2. Put the GitHub repository URL under Project Links and the commit SHA

@@ -30,12 +30,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ple-bench.com submission is closed, so `OPERATIONS.md` now ends at the
   Kaggle Writeup, the repository URL, and the 40-character commit SHA.
   The offline suite expectation is
-  `491 passed, 2 skipped, 5 subtests passed` after the runbook and
+  `493 passed, 2 skipped, 5 subtests passed` after the runbook and
   checklist checks.
   `ROADMAP.md` records the 2027-01-05 competition gate ahead of the later
   M2/M3 dates.
 
 ### Added
+- **Writeup kit.** `docs/writeup/` holds the architecture figure and design
+  section; `scripts/writeup_report.py` builds the score-versus-cost and
+  failure figures and a draft from real `results.json` files.
 - **Root `harness.py` for the Kaggle file checklist.** The Writeup page
   asks the commit to include `serve.py` and `harness.py`. `harness.solve`
   is the existing pipeline solver, and `serve.py` now hands each task
