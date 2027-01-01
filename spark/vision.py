@@ -15,16 +15,24 @@ Closes the #1 gap between text-only harnesses and top PLE competitors:
   automatically falls back from if an endpoint rejects multimodal input.
 """
 
+import asyncio
 import base64
 import json
 import os
 import re
 import shlex
 
+import taskbridge
+
+from .pngcrop import crop_png
+
 IMAGE_EXT = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
              ".webp": "image/webp", ".gif": "image/gif"}
 MAX_IMAGE_BYTES = 2 * 1024 * 1024  # 2 MiB raw image cap per inspection
 MAX_CACHE_ITEMS = 24
+# Gateways downscale larger images anyway, and reject them in bulk requests.
+MAX_IMAGE_SIDE = 2000
+MAX_IMAGES_PER_TURN = 4
 DEFAULT_DPI = 150
 MIN_DPI = 72
 MAX_DPI = 300
@@ -332,7 +340,7 @@ async def inspect_visual(session, path, page=1, dpi=DEFAULT_DPI, force_refresh=F
         return _CACHE[cache_key]
 
     if ext != ".pdf":
-        result = await _inspect_image(session, raw_path, ext)
+        result = await _inspect_image(session, raw_path, ext, crop=norm_crop)
     else:
         result = await _inspect_pdf(session, raw_path, pg, r_dpi, crop=norm_crop)
 
@@ -343,24 +351,143 @@ async def inspect_visual(session, path, page=1, dpi=DEFAULT_DPI, force_refresh=F
     return result
 
 
-async def _inspect_image(session, raw_path, ext):
-    """Reads a container image file over the 10 MB read_file protocol path."""
+_IMAGE_SCRIPT = """
+import json, os, tempfile
+cfg = json.loads(%r)
+out = {'ok': False}
+try:
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS = 120000000
+    with Image.open(cfg['path']) as src:
+        src.load()
+        im = src.convert('RGBA')
+    w, h = im.size
+    out['source'] = [w, h]
+    if cfg['crop']:
+        x0, y0, x1, y1 = cfg['crop']
+        l, t = min(w - 1, int(x0 * w)), min(h - 1, int(y0 * h))
+        im = im.crop((l, t, max(l + 1, int(x1 * w)), max(t + 1, int(y1 * h))))
+    bg = Image.new('RGB', im.size, 'white')
+    bg.paste(im, mask=im.getchannel('A'))
+    im = bg
+    side = cfg['max_side']
+    tmp = tempfile.mkdtemp(prefix='spark_vis_')
+    out['tmp_dir'] = tmp
+    path = os.path.join(tmp, 'view.png')
+    while True:
+        view = im.copy()
+        view.thumbnail((side, side), Image.LANCZOS)
+        view.save(path)
+        mime = 'image/png'
+        if os.path.getsize(path) > cfg['max_bytes']:
+            path = os.path.join(tmp, 'view.jpg')
+            view.save(path, quality=85)
+            mime = 'image/jpeg'
+        if os.path.getsize(path) <= cfg['max_bytes'] or side <= 600:
+            break
+        side = int(side * 0.75)
+    out.update({'ok': True, 'render_path': path, 'mime': mime})
+except Exception as exc:
+    out['error'] = f'{type(exc).__name__}: {exc}'
+print(json.dumps(out))
+"""
+
+
+async def _transform_in_container(session, raw_path, crop):
+    """Crops and downscales with the container's Pillow, if it has one."""
+    cfg = json.dumps({"path": raw_path, "crop": list(crop) if crop else None,
+                      "max_side": MAX_IMAGE_SIDE, "max_bytes": MAX_IMAGE_BYTES})
+    payload = {}
+    try:
+        res = await session.exec("python3 - <<'PY'\n" + _IMAGE_SCRIPT % cfg + "PY")
+        payload = _parse_exec_json(res) or {}
+        if not payload.get("ok"):
+            return None
+        data = await session.read_file(payload["render_path"])
+        mime = payload.get("mime", "image/png")
+        if len(data) > MAX_IMAGE_BYTES or not _check_magic(data, mime):
+            return None
+        return data, mime
+    except taskbridge.Cancelled:
+        raise
+    except Exception:  # pylint: disable=broad-exception-caught
+        return None
+    finally:
+        tmp_dir = payload.get("tmp_dir") or ""
+        if os.path.basename(tmp_dir).startswith("spark_vis_"):
+            try:
+                await session.exec(f"rm -rf {_safe_qpath(tmp_dir)}")
+            except Exception:  # pylint: disable=broad-exception-caught  # nosec B110
+                pass
+
+
+async def _inspect_image(session, raw_path, ext, crop=None):
+    """Reads a container image, cropping and downscaling it when needed."""
+    mime = IMAGE_EXT[ext]
     try:
         raw_bytes = await session.read_file(raw_path)
+    except taskbridge.Cancelled:
+        raise
     except Exception as exc:  # pylint: disable=broad-exception-caught
-        return _fail(raw_path, f"{type(exc).__name__}: {exc}")
+        # The file may exceed the 10 MB read cap but still shrink in place.
+        shrunk = await _transform_in_container(session, raw_path, crop)
+        if shrunk is None:
+            return _fail(raw_path, f"{type(exc).__name__}: {exc}")
+        return _image_result(raw_path, shrunk, crop, None)
     if not raw_bytes:
         return _fail(raw_path, "file is empty")
-    if len(raw_bytes) > MAX_IMAGE_BYTES:
-        return _fail(
-            raw_path,
-            f"image size {len(raw_bytes):,} exceeds the "
-            f"{MAX_IMAGE_BYTES:,}-byte inspection cap",
-        )
-    mime = IMAGE_EXT[ext]
+    too_big = len(raw_bytes) > MAX_IMAGE_BYTES
     if not _check_magic(raw_bytes, mime):
+        if too_big:
+            return _too_big(raw_path, raw_bytes)
         return _fail(raw_path, f"magic bytes do not match {mime}")
-    return _build_result(raw_path, None, 0, mime, raw_bytes, "", None)
+    w, h = _image_dimensions(raw_bytes, mime)
+    large = bool(w and h and max(w, h) > MAX_IMAGE_SIDE)
+    if not (crop or too_big or large):
+        return _build_result(raw_path, None, 0, mime, raw_bytes, "", None)
+
+    view = await _transform_in_container(session, raw_path, crop)
+    if view is None and mime == "image/png" and (crop or too_big):
+        side = min(MAX_IMAGE_SIDE, max(w or 0, h or 0) or MAX_IMAGE_SIDE)
+        try:
+            for _ in range(4):
+                data = await asyncio.to_thread(crop_png, raw_bytes, crop, side)
+                if len(data) <= MAX_IMAGE_BYTES:
+                    view = (data, mime)
+                    break
+                side = max(1, side // 2)
+        except ValueError:
+            view = None
+    if view is not None:
+        return _image_result(raw_path, view, crop, (w, h) if w else None)
+    if too_big:
+        return _too_big(raw_path, raw_bytes)
+    built = _build_result(raw_path, None, 0, mime, raw_bytes, "", None)
+    if crop:
+        built["summary"] += " [crop skipped: no image library; full image shown]"
+    return built
+
+
+def _too_big(raw_path, raw_bytes):
+    return _fail(
+        raw_path,
+        f"image size {len(raw_bytes):,} exceeds the "
+        f"{MAX_IMAGE_BYTES:,}-byte inspection cap",
+    )
+
+
+def _image_result(raw_path, view, crop, source):
+    data, mime = view
+    built = _build_result(raw_path, None, 0, mime, data, "", None)
+    if crop:
+        built["crop"] = list(crop)
+        built["summary"] += f" [crop={list(crop)}]"
+    elif source:
+        built["summary"] += (
+            f" [downscaled from {source[0]}x{source[1]}px; pass crop to read"
+            " small text at full resolution]"
+        )
+    return built
 
 
 async def _inspect_pdf(session, raw_path, page, dpi, crop=None):

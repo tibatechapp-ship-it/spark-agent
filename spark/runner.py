@@ -361,6 +361,7 @@ async def run_role(session, client, ctx, tools, until, final=False,
             parts = [{"type": "text", "text": f"Attached visual inspection image(s): {labels}. Inspect dimensions, callouts, schedules, and clashes directly."}]
             parts.extend(p["block"] for p in pending)
             ctx.add({"role": "user", "content": parts})
+            ctx.limit_images()
         if heartbeat is not None and not wrap_up:
             try:
                 note = heartbeat()

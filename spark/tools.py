@@ -479,15 +479,19 @@ async def run_tool(session, fn, mcp_map=None, ledger=None, state=None,
             )
             if res.get("ok") and res.get("image_block") and state is not None:
                 imgs = state.setdefault("pending_images", [])
-                if len(imgs) < 2:
+                if len(imgs) < vision.MAX_IMAGES_PER_TURN:
+                    label = f"{res.get('path')} (p.{res.get('page', 1)})"
+                    if res.get("crop"):
+                        label += f" crop={res['crop']}"
                     imgs.append({
-                        "label": f"{res.get('path')} (p.{res.get('page', 1)})",
+                        "label": label,
                         "block": res["image_block"],
                     })
                 else:
                     return (
                         res.get("summary", "inspect_visual ok")
-                        + " [note: image not attached because 2 images are"
+                        + f" [note: image not attached because"
+                        f" {vision.MAX_IMAGES_PER_TURN} images are"
                         " already queued for this turn; call again separately]"
                     )
             return res.get("summary", "inspect_visual failed")

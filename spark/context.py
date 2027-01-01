@@ -96,6 +96,36 @@ class Context:
         """Appends a raw message dict (assistant turn or user nudge)."""
         self.messages.append(message)
 
+    def limit_images(self, keep=8, limit=16):
+        """Drops the oldest images once more than ``limit`` are in context.
+
+        Trimming in batches keeps the prompt prefix stable between trims.
+        """
+        def is_image(part):
+            return isinstance(part, dict) and part.get("type") in ("image_url", "input_image")
+
+        total = sum(is_image(p) for m in self.messages
+                    if isinstance(m.get("content"), list) for p in m["content"])
+        if total <= limit:
+            return 0
+        drop = remaining = total - keep
+        note = {"type": "text", "text": "[older image removed; inspect it again if needed]"}
+        for idx, message in enumerate(self.messages):
+            content = message.get("content")
+            if remaining <= 0:
+                break
+            if not isinstance(content, list):
+                continue
+            parts = []
+            for part in content:
+                if remaining > 0 and is_image(part):
+                    parts.append(dict(note))
+                    remaining -= 1
+                else:
+                    parts.append(part)
+            self.messages[idx] = {**message, "content": parts}
+        return drop
+
     def add_tool(self, call_id, content):
         """Appends a tool result for the given tool-call id."""
         self.messages.append(

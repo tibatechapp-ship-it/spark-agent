@@ -626,7 +626,9 @@ async def _run_pipeline(
     # budget is spent and no deliverable is on disk, tell the model to write
     # a first complete version of everything NOW — a run that ends with no
     # file scores zero, an imperfect early one scores.
-    promised = verify.extract_paths(task + "\n" + plan, session.workdir or "")
+    base = session.workdir or ""
+    promised = verify.instruction_paths(task, base) or verify.extract_paths(
+        plan, verify.instruction_root(task, base))
 
     def make_heartbeat():
         marks = {"half": False, "quarter": False}

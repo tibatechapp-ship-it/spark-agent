@@ -162,6 +162,7 @@ and makes no network calls beyond the model endpoint it is given.
 | `spark/engineering.py` | Deterministic engineering solvers (25 tools + AABB clash check + sim metrics) |
 | `spark/engverify.py` | Independent mathematical checks for engineering solvers |
 | `spark/units.py` | Unit conversion and dimensional helpers |
+| `spark/pngcrop.py` | Standard-library PNG cropping and downscaling |
 | `spark/vision.py` | PDF drawing rendering and multimodal image inspection |
 | `tests/` | Unit, integration, and end-to-end protocol tests |
 

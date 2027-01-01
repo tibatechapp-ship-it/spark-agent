@@ -92,6 +92,98 @@ _DELIVERABLE_VERB = re.compile(
 )
 
 
+_COMMAND_RE = re.compile(
+    r"^(?:python[\d.]*|bash|sh|node|cat|ls|cd|unzip|zip|run|make|\./\S+)\s", re.I
+)
+_OOXML_PART = re.compile(r"(?:^|/)(?:word|xl|ppt|docProps|_rels)/[\w/.-]+\.xml$", re.I)
+_OPTIONAL_RE = re.compile(
+    r"\(optional[^)]*\)|\byou may (?:write|add|include|provide)\b"
+    r"|\boptional(?:ly)?\s+(?:side\s+)?(?:file|output|deliverable)\b", re.I
+)
+_ROOT_RE = re.compile(r"you are working in\s+[`\"']?(/[\w./-]+)", re.I)
+_HEADING_RE = re.compile(r"^(#{2,4})\s+(.+)$", re.M)
+_OUTPUT_HEADING = re.compile(
+    r"^(?:expected\s+|required\s+|final\s+)?(?:outputs?|deliverables?|submissions?"
+    r"|what to (?:deliver|submit|produce))\b", re.I
+)
+
+
+def _is_command(span):
+    """Whether a quoted span is a shell command line, not a spaced file name."""
+    return bool(_COMMAND_RE.match(span)) or len(_PATH_RE.findall(span)) > 1
+
+
+def _drop_optional(text):
+    """Removes list items and paragraphs that describe optional files."""
+    blocks = re.split(r"\n\s*\n|\n(?=\s*(?:\d+[.)]|[-*])\s)", text)
+    kept = []
+    for block in blocks:
+        match = _OPTIONAL_RE.search(block[:160])
+        # Text before the marker in the same block stays required.
+        kept.append(block[:match.start()] if match else block)
+    return "\n\n".join(kept)
+
+
+def instruction_root(instruction, workdir=""):
+    """The directory relative paths in an instruction are based on."""
+    match = _ROOT_RE.search(instruction or "")
+    if not match:
+        return workdir
+    root = match.group(1).rstrip("/.")
+    base = (workdir or "").rstrip("/")
+    return root if not base or root == base or root.startswith(base + "/") else workdir
+
+
+def instruction_paths(instruction, workdir=""):
+    """Deliverable paths a task instruction asks for.
+
+    Unlike :func:`extract_paths`, this reads the instruction's structure:
+    relative paths resolve against the declared project root, optional
+    files and Office-internal XML parts are ignored, and an explicit
+    output section wins over files merely mentioned elsewhere.
+    """
+    text = instruction if isinstance(instruction, str) else ""
+    root = instruction_root(text, workdir)
+    text = _drop_optional(text)
+
+    def clean(chunk):
+        return [p for p in extract_paths(chunk, root) if not _OOXML_PART.search(p)]
+
+    heads = list(_HEADING_RE.finditer(text))
+    scoped = []
+    for i, head in enumerate(heads):
+        if not _OUTPUT_HEADING.match(head.group(2).strip("* ")):
+            continue
+        end = len(text)
+        for nxt in heads[i + 1:]:
+            if len(nxt.group(1)) <= len(head.group(1)):
+                end = nxt.start()
+                break
+        scoped += [p for p in clean(text[head.end():end]) if p not in scoped]
+    if scoped:
+        # Keep an absolute target stated before the first heading.
+        lead = [p for p in clean(text[:heads[0].start()]) if p not in scoped]
+        return lead + scoped
+    return clean(text)
+
+
+async def _zip_members(session, paths):
+    """Base names of the files packed inside delivered zip archives."""
+    members = set()
+    for path in paths:
+        if not path.lower().endswith(".zip"):
+            continue
+        try:
+            data = await session.read_file(path)
+            with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                members.update(os.path.basename(n) for n in archive.namelist())
+        except taskbridge.Cancelled:
+            raise
+        except Exception:  # pylint: disable=broad-exception-caught
+            continue
+    return members
+
+
 def extract_paths(plan_text, workdir=""):
     """Pulls candidate deliverable paths out of a plan or instruction text.
 
@@ -117,7 +209,7 @@ def extract_paths(plan_text, workdir=""):
     quoted_spans = []
     raw_matches = []
     for qm in _QUOTED_PATH_RE.finditer(text):
-        if " " in qm.group(1):
+        if " " in qm.group(1) and not _is_command(qm.group(1)):
             quoted_spans.append((qm.start(), qm.end()))
             raw_matches.append((qm.start(), qm.end(), qm.group(1)))
     for match in _PATH_RE.finditer(text):
@@ -778,9 +870,11 @@ async def verify_deliverables(session, plan, summary, instruction="",
     try:
         workdir = getattr(session, "workdir", "") or ""
         text = "\n".join(part for part in (plan, summary) if isinstance(part, str))
-        paths = extract_paths(text, workdir)
-        if not paths and isinstance(instruction, str):
-            paths = extract_paths(instruction, workdir)
+        named = instruction_paths(instruction, workdir)
+        root = instruction_root(instruction if isinstance(instruction, str) else "", workdir)
+        paths = extract_paths(text, root)
+        if not paths:
+            paths = list(named)
         if not paths:
             extra_gates = []
             if state is not None:
@@ -800,6 +894,14 @@ async def verify_deliverables(session, plan, summary, instruction="",
                 f"verify error: could not list the deliverables"
                 f" ({type(exc).__name__}: {exc})"
             ]
+        archives = [p for p in paths if status.get(p, ("",))[0] == "ok"]
+        if not any(p.lower().endswith(".zip") for p in archives):
+            archives += [p for p in named if p.lower().endswith(".zip") and p not in paths]
+        members = await _zip_members(session, archives)
+        if members:
+            # Files packed inside a delivered archive are present.
+            paths = [p for p in paths if status.get(p, ("",))[0] != "missing"
+                     or os.path.basename(p) not in members]
         problems = _problems(status, paths)
         # Only paths the listing positively placed on disk count as existing;
         # "unknown" is no evidence, never a pass (trust evidence, not silence).
@@ -819,8 +921,8 @@ async def verify_deliverables(session, plan, summary, instruction="",
         if isinstance(instruction, str) and instruction:
             promised = set(paths)
             extra = [
-                p for p in extract_paths(instruction, workdir)
-                if p not in promised
+                p for p in named
+                if p not in promised and os.path.basename(p) not in members
             ]
             if extra:
                 for missing in await _missing_anywhere(session, extra):

@@ -7,6 +7,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [0.3.9] - 2027-01-01
 
 ### Fixed
+- **Crop and downscale raster drawings.** `inspect_visual` silently ignored
+  `crop` on PNG/JPEG images. It now crops and downscales them (2000 px
+  cap) with the container's Pillow or a built-in PNG decoder, attaches up
+  to 4 images per turn, and bounds how many stay in context.
+- **False deliverable gaps on real task layouts.** Instruction paths now
+  resolve against the declared project root, prefer the output section,
+  skip optional files and shell commands, and count files packed inside a
+  delivered zip. The candidate pin moves to `eval/ple-candidate-v0.3.11`.
 - **Solver input guards revived from the closed PR #4** (they were reviewed
   and verified there but went down with it): `steel_tension_lrfd` rejects
   `An > Ag` and `U > 1`; `npv_euac`, `terzaghi_bearing`, `aabb_clash_check`
@@ -36,7 +44,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ple-bench.com submission is closed, so `OPERATIONS.md` now ends at the
   Kaggle Writeup, the repository URL, and the 40-character commit SHA.
   The offline suite expectation is
-  `494 passed, 2 skipped, 5 subtests passed` after the runbook and
+  `501 passed, 2 skipped, 5 subtests passed` after the runbook and
   checklist checks.
   `ROADMAP.md` records the 2027-01-05 competition gate ahead of the later
   M2/M3 dates.
