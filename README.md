@@ -116,6 +116,7 @@ Environment variables (all optional):
 | `SPARK_STRICT_GATES` | off | `1` makes heuristic gates force fix rounds and restores the diagnostic footer |
 | `SPARK_NO_ROLLBACK` | off | `1` stops restoring deliverables that a fix round broke |
 | `SPARK_NO_RESTART` | off | `1` disables the single fresh-conversation restart after a worker failure |
+| `SPARK_NO_SCAFFOLD` | off | `1` stops writing a last-resort file at instruction-named deliverable paths a run leaves empty |
 | `SPARK_NO_PLAN`, `SPARK_NO_VERIFY`, `SPARK_NO_GUIDANCE` | off | ablation switches that skip one component |
 | `SPARK_VERIFY_EFFORT` | worker's | run the verifier at a different reasoning effort (e.g. `high` under a `max` worker) to break shared blind spots |
 | `SPARK_MEMORY_FILE` | off | JSONL ledger of finished runs; lessons from failed runs are prepended to the next worker's prompt |
@@ -163,6 +164,7 @@ and makes no network calls beyond the model endpoint it is given.
 | `spark/pngcrop.py` | Standard-library PNG cropping and downscaling |
 | `spark/documents.py` | PDF and Office text extraction, including comments, tracked changes, and hidden sheets |
 | `spark/checkpoint.py` | Restores deliverables broken during a fix round |
+| `spark/scaffold.py` | Writes an honest, format-valid file at a promised deliverable path a run leaves empty |
 | `spark/vision.py` | PDF drawing rendering and multimodal image inspection |
 | `tests/` | Unit, integration, and end-to-end protocol tests |
 

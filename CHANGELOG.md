@@ -4,6 +4,28 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.19] - 2027-01-02
+
+Last-resort deliverables. Candidate pin: `eval/ple-candidate-v0.3.19`.
+Tested offline only; `artifacts/` still comes from the 0.3.13 run and must be
+regenerated on this candidate before submission. Suite: `619 passed,
+5 subtests passed`.
+
+### Added
+- Last-resort deliverables: when a run ends with an instruction-named
+  deliverable path missing or empty, the harness writes a minimal valid file
+  of the right format there (Markdown, text, JSON, CSV/TSV, DOCX, XLSX, PDF)
+  that states the deliverable was not completed, lists the files the run did
+  produce, and holds no results; the final message names those paths. A file
+  with content is never replaced (`spark/scaffold.py`; `SPARK_NO_SCAFFOLD=1`
+  disables it).
+- The generated Office and PDF files are opened with real readers in the
+  suite: openpyxl, python-docx, and pypdf are now development dependencies.
+
+### Changed
+- The evaluation candidate is re-pinned to `eval/ple-candidate-v0.3.19`
+  (runner, wrapper, manifest, runbook).
+
 ## [0.3.18] - 2027-01-01
 
 Stage-by-stage review fixes and resilience work. Candidate pin:
