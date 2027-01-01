@@ -72,7 +72,7 @@ Fixes from a full code review. Candidate pin: `eval/ple-candidate-v0.3.13`.
   ple-bench.com submission is closed, so `OPERATIONS.md` now ends at the
   Kaggle Writeup, the repository URL, and the 40-character commit SHA.
   The offline suite expectation is
-  `536 passed, 2 skipped, 5 subtests passed` after the runbook and
+  `537 passed, 1 skipped, 5 subtests passed` after the runbook and
   checklist checks.
   `ROADMAP.md` records the 2027-01-05 competition gate ahead of the later
   M2/M3 dates.

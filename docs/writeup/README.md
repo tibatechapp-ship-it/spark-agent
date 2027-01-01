@@ -1,7 +1,8 @@
 # Kaggle Writeup kit
 
-This folder holds the parts of the Writeup that do not depend on scores.
-No dev-set results exist in this repository yet.
+The prepared submission is in [`submission/WRITEUP.md`](submission/WRITEUP.md),
+with its figures, cover image, and the raw local run results. It covers one
+dev task run with a small local model. The generator below is for a fuller run.
 
 ![SPARK architecture](architecture.png)
 
