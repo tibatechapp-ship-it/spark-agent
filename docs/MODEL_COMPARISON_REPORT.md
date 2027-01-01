@@ -44,7 +44,7 @@ Ready-to-use presets live under `configs/models/` (root `submission.yaml` remain
 
 ## Repository Readiness Snapshot
 
-- Verified offline suite: **382 passed, 2 skipped, 5 subtests passed** on CI (v0.3.9); a local run with a PDF renderer gives **383 passed, 1 skipped**.
+- Verified offline suite: **425 passed** on CI after PR #18 (`d778f49`), plus audit-fix regressions in `tests/test_spark_v2_audit_fixes.py` (exact count tracked by CI).
 - Deterministic engineering catalog: **25 solvers + `aabb_clash_check` + `sim_error_metrics`** (`docs/TOOL_GAP_ANALYSIS.md`).
 - Visual & deliverable verification: PDF region `crop` zoom up to `300 DPI` (`read_file` 10 MB path), standalone Office ZIP/CRC/XLSX/DOCX forensics, optional headless LibreOffice formula recalculation, and hard-constraint gate (`G=0/G=1`).
 - Actual measured dev score: **`0/29` (awaiting owner Docker run)**.

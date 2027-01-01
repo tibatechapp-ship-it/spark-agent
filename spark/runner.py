@@ -26,14 +26,21 @@ DEBUG = os.environ.get("SPARK_DEBUG", "") not in ("", "0", "false", "no")
 # proactively (old results truncated, then the oldest exchanges
 # summarized) instead of waiting for a context-overflow 400 to shred it.
 # The Gemini 4 family shares a 1M-token window, so it compacts later.
+# Unified with spark.context.COMPACT_AT_TOKENS so proactive and reactive
+# compaction never disagree about the model's window threshold.
 _BIG_WINDOW = any(
     m in llm.MODEL.lower() for m in ("gemini-4", "helium", "argon",
                                      "carbon", "neon", "hydrogen")
 )
 COMPACT_TOKENS = int(os.environ.get(
     "SPARK_COMPACT_AT_TOKENS",
-    os.environ.get("SPARK_COMPACT_TOKENS", "400000" if _BIG_WINDOW else "100000"),
+    os.environ.get("SPARK_COMPACT_TOKENS", "400000" if _BIG_WINDOW else "150000"),
 ))
+PARALLEL_SAFE_TOOLS = frozenset({
+    "read_file", "inspect_visual", "solve_engineering",
+    "check_units", "list_engineering_tools", "sim_error_metrics",
+    "check_aabb_clash", "record_fact", "check_constraint",
+})
 COMPACT_MIN_MESSAGES = 24  # a shorter conversation is never summarized
 COMPACT_KEEP_RECENT = 12  # newest messages always kept verbatim
 
@@ -205,7 +212,8 @@ async def run_role(session, client, ctx, tools, until, final=False,
             try:
                 async def _ctx_log(msg):
                     await _safe_log(session, msg)
-                await ctx.compact(client=client, force=False, log=_ctx_log)
+                if await ctx.compact(client=client, force=False, log=_ctx_log):
+                    compacted_at = ctx.estimate_prompt_tokens()
             except taskbridge.Cancelled:
                 raise
             except Exception as exc:  # pylint: disable=broad-exception-caught
@@ -254,15 +262,30 @@ async def run_role(session, client, ctx, tools, until, final=False,
             continue
         nudges, head = 0, ""
         ctx.add(turn)
-        for call in turn["tool_calls"]:
+        calls = turn["tool_calls"]
+        for call in calls:
             fn = call["function"]
             await _safe_log(
                 session, f"{fn['name']} {str(fn['arguments'] or '')[:200]}"
             )
-            content = await run_tool(
-                session, fn, mcp_map, ledger, state, mcp_catalog,
-                constraint_ledger=constraint_ledger,
-            )
+        if len(calls) > 1 and all(
+            c["function"]["name"] in PARALLEL_SAFE_TOOLS for c in calls
+        ):
+            results = await asyncio.gather(*[
+                run_tool(
+                    session, c["function"], mcp_map, ledger, state, mcp_catalog,
+                    constraint_ledger=constraint_ledger,
+                )
+                for c in calls
+            ])
+        else:
+            results = []
+            for call in calls:
+                results.append(await run_tool(
+                    session, call["function"], mcp_map, ledger, state, mcp_catalog,
+                    constraint_ledger=constraint_ledger,
+                ))
+        for call, content in zip(calls, results):
             ctx.add_tool(call["id"], content)
         if left is not None:
             ctx.messages[-1]["content"] += (

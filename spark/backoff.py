@@ -54,16 +54,19 @@ def _write_stamp(path, stamp):
         parent = os.path.dirname(path)
         if parent:
             os.makedirs(parent, exist_ok=True)
-        if not os.path.exists(path):
-            with open(path, "w", encoding="utf-8"):
-                pass
-        with open(path, "r+", encoding="utf-8") as fh:
+        fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o644)
+        with os.fdopen(fd, "r+", encoding="utf-8") as fh:
             fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
             try:
                 fh.seek(0)
-                fh.truncate(_MAX_FILE_BYTES - 64)
+                raw = fh.read(_MAX_FILE_BYTES)
+                try:
+                    prev = float((json.loads(raw) if raw.strip() else {}).get("last_429", 0.0))
+                except (ValueError, TypeError, AttributeError):
+                    prev = 0.0
+                newest = max(prev, float(stamp))
                 fh.seek(0)
-                json.dump({"last_429": stamp}, fh)
+                json.dump({"last_429": newest}, fh)
                 fh.truncate()
             finally:
                 fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
