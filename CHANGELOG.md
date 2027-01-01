@@ -4,9 +4,9 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.3.12] - 2027-01-01
+## [0.3.13] - 2027-01-01
 
-Fixes from a full code review. Candidate pin: `eval/ple-candidate-v0.3.12`.
+Fixes from a full code review. Candidate pin: `eval/ple-candidate-v0.3.13`.
 
 ### Added
 - Cumulative per-task token budget (`SPARK_TOKEN_BUDGET`, default 90M)
@@ -24,7 +24,9 @@ Fixes from a full code review. Candidate pin: `eval/ple-candidate-v0.3.12`.
 - Image rejection on any status, smaller output limits, and more context
   overflow messages are handled.
 - An untouched starter file at the deliverable path no longer silences the
-  delivery reminder.
+  delivery reminder. A worker that stops without writing a deliverable in
+  an output folder is sent back, and a plan that is only a leaked tool
+  call is discarded.
 - Fewer false gaps from input files, machine-read data, stale solves, and
   incidental keywords; a repeated standard-calculation gap is sent once.
 - Touching boxes are not clashes; duct friction uses the equivalent-duct
@@ -70,7 +72,7 @@ Fixes from a full code review. Candidate pin: `eval/ple-candidate-v0.3.12`.
   ple-bench.com submission is closed, so `OPERATIONS.md` now ends at the
   Kaggle Writeup, the repository URL, and the 40-character commit SHA.
   The offline suite expectation is
-  `534 passed, 2 skipped, 5 subtests passed` after the runbook and
+  `536 passed, 2 skipped, 5 subtests passed` after the runbook and
   checklist checks.
   `ROADMAP.md` records the 2027-01-05 competition gate ahead of the later
   M2/M3 dates.

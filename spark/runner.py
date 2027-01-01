@@ -336,6 +336,21 @@ async def run_role(session, client, ctx, tools, until, final=False,
             turn.pop("tool_calls", None)  # calls made at the wrap-up are not run
             if reply.text:
                 ctx.add(turn)  # a fix round continues from this answer
+            guard = getattr(ctx, "finish_guard", None)
+            if (guard is not None and not wrap_up and not cut and reply.text
+                    and ctx.guard_left > 0):
+                try:
+                    objection = await guard(text)
+                except taskbridge.Cancelled:
+                    raise
+                except Exception:  # pylint: disable=broad-exception-caught
+                    objection = None
+                if objection:
+                    ctx.guard_left -= 1
+                    await _safe_log(session, f"guard: {objection[:120]}")
+                    ctx.add({"role": "user", "content": objection})
+                    nudges, head = 0, ""
+                    continue
             if wrap_up or (reply.text and not cut) or nudges == context.MAX_NUDGES:
                 if text:
                     ctx.completed = text

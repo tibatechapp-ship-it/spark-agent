@@ -589,7 +589,8 @@ async def json_type_gaps(session, paths):
 # ---------------------------------------------------------------------------
 # Gate 5: final-message hygiene
 # ---------------------------------------------------------------------------
-_TOOLCALL_LEAD_RX = re.compile(r'^\s*\{\s*"(?:tool_calls|name|tool|function)"')
+_TOOLCALL_LEAD_RX = re.compile(
+    r'^\s*(?:\{\s*"(?:tool_calls|name|tool|function)"|<tool_call>|<function_calls>)')
 _PSEUDO_TOOLCALL_RX = re.compile(r'"tool_calls"\s*:')
 
 

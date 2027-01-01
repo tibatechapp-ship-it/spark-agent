@@ -272,3 +272,50 @@ def test_dev_time_cap_only_shortens():
     assert session.time_left() is None
     budget.cap_clock(session, 100)
     assert 0 < session.time_left() <= 100
+
+
+def test_finish_guard_sends_worker_back_twice():
+    async def guard(_):
+        return "write the file"
+
+    ctx = context.Context("sys", "task")
+    ctx.finish_guard = guard
+    model = Model(say("a"), say("b"), say("c"))
+    assert asyncio.run(runner.run_role(Session(), model, ctx, [], 0)) == "c"
+
+
+def test_guard_clears_once_file_changes(monkeypatch, tmp_path):
+    import subprocess
+    (tmp_path / "output").mkdir()
+    target = tmp_path / "output" / "solution.py"
+    target.write_text("# starter\n")
+    task = "## Expected output\nSubmit `output/solution.py`."
+
+    class Shell(Session):
+        async def exec(self, command, timeout_sec=120):
+            done = subprocess.run(["bash", "-c", command], cwd=self.workdir,
+                                  capture_output=True, text=True)
+            return {"exit_code": done.returncode, "output": done.stdout}
+
+    seen = []
+
+    async def role(sess, client, ctx, tools, until, final=False, **k):
+        if final:
+            seen.append(ctx.messages[1]["content"])
+            seen.append(await ctx.finish_guard("x"))
+            target.write_text("print('built')\n")
+            seen.append(await ctx.finish_guard("x"))
+            return "done"
+        return "PASS" if seen else '<tool_call>{"name": "bash", "arguments": {}}</tool_call>'
+
+    async def checks(*a, **k):
+        return []
+
+    monkeypatch.setattr(pipeline, "run_role", role)
+    monkeypatch.setattr(pipeline.verify, "verify_deliverables", checks)
+    state = {"files": set(), "solves": [], "last_gaps": []}
+    asyncio.run(pipeline._run_pipeline(
+        Shell(str(tmp_path)), Model(), task, ["output/solution.py"], "", [], {},
+        [], None, None, state, lambda s: 0, lambda w: True))
+    assert "## Plan" not in seen[0]
+    assert "solution.py" in seen[1] and seen[2] is None

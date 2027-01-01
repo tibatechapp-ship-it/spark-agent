@@ -60,13 +60,16 @@ async def _fingerprints(session, paths):
     try:
         result = await session.exec(
             f"for f in {quoted}; do [ -f \"$f\" ] && "
-            "printf 'fp\\t%s\\t%s\\n' \"$(cksum < \"$f\")\" \"$f\"; done; true")
+            "printf 'fp\\t%s\\t%s\\n' \"$(cksum < \"$f\")\" \"$f\"; done; echo fp-end")
     except taskbridge.Cancelled:
         raise
     except Exception:  # pylint: disable=broad-exception-caught
         return None
     found = {}
-    for line in str(result.get("output", "")).splitlines():
+    lines = str(result.get("output", "")).splitlines()
+    if "fp-end" not in lines:
+        return None
+    for line in lines:
         parts = line.split("\t", 2)
         if len(parts) == 3 and parts[0] == "fp":
             found[parts[2]] = parts[1]
@@ -555,6 +558,9 @@ async def _run_pipeline(
         except Exception as exc:  # pylint: disable=broad-exception-caught
             plan = ""
             await _safe_log(session, _exc_note("plan: failed", exc))
+    if plan and not gates.final_message_usable(plan):
+        await _safe_log(session, "plan: discarded a leaked tool call")
+        plan = ""
     if plan:
         state["planned"] = True
     await _safe_log(session, f"plan: {plan[:1000] or '(none)'}")
@@ -679,6 +685,33 @@ async def _run_pipeline(
             "starter file supplied by the task: " + ", ".join(sorted(seeded))
             + ". Replace or extend it with your own work; an unchanged "
             "starter file counts as no delivery.")
+
+    # Only unambiguous output locations justify holding the worker back.
+    required = [p for p in declared if not mcp_map and re.search(
+        r"(^|/)(outputs?|submissions?|deliverables?)/", p, re.I)]
+
+    async def undelivered():
+        if not required:
+            return False
+        now = await _fingerprints(session, required)
+        if now is None:
+            return False
+        if not now and state["files"]:
+            return False  # written somewhere our path guess missed
+        return not any(seeded.get(p) != fp and not fp.endswith(" 0")
+                       for p, fp in now.items())
+
+    async def delivery_guard(_text):
+        if await undelivered():
+            return ("You have not written the required deliverable yet: "
+                    + ", ".join(required) + ". Describing it in your reply "
+                    "earns nothing. Create or update that file now with "
+                    "write_file or bash, using the project inputs, then "
+                    "give your summary.")
+        return None
+
+    if required:
+        work_ctx.finish_guard = delivery_guard
 
     def make_heartbeat():
         marks = {"half": False, "quarter": False}
@@ -835,6 +868,11 @@ async def _run_pipeline(
                 session, plan, summary or session.final_message,
                 instruction=task, constraint_ledger=clg, state=state,
             )
+            if await undelivered():
+                problems = [f"not delivered: {p} is missing or still the "
+                            "untouched starter file" for p in required] + [
+                                g for g in problems
+                                if not g.startswith("missing")]
             empty_verifier = not verdict.strip()
             verifier_gaps = []
             if empty_verifier:
@@ -870,6 +908,7 @@ async def _run_pipeline(
                 ),
             })
             work_ctx.token_share = 0.0
+            work_ctx.guard_left = 1
             summary = (
                 await run_role(session, client, work_ctx, TOOLS + extra_tools,
                                WRAP_UP_SEC, final=True, mcp_map=mcp_map,

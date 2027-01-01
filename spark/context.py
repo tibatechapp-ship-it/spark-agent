@@ -108,6 +108,8 @@ class Context:
         self.token_share = 0.0  # share of the token budget left at wrap-up
         self.completed = ""  # last answer given without tool calls
         self._retry_summary_at = 0
+        self.finish_guard = None  # async () -> text that sends the role back
+        self.guard_left = 2
 
     def add(self, message):
         """Appends a raw message dict (assistant turn or user nudge)."""
