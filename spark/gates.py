@@ -1,0 +1,467 @@
+"""Phase-1 verification gates from the 2027-01-01 benchmark review.
+
+Five evidence-backed checks, each closing a defect observed in a real
+head-to-head run (2027-01-01; see ``tests/test_phase1_gates.py``):
+
+- **Standard-calculation gate** (:func:`standard_calc_gaps`) — a task that
+  asks for a calculation the catalog covers (``spark.engineering.TOOLS``)
+  and wants one of its outputs must show a *verified*
+  ``solve_engineering`` run for that family. A raw python computation
+  slipped a meter-per-millimeter unit error past a same-model verifier
+  once; a verified solve cannot (its independent checks are unit-aware).
+- **Verified-value cross-check** (:func:`verified_value_gaps`) — numbers a
+  deliverable prints next to a solved quantity are compared, unit-aware
+  via :mod:`spark.units` and filtered by dimension, against the verified
+  outputs. Only a *conflicting* value fires; bare numbers (no unit), the
+  limit/span neighbors, and foreign-dimension quantities never fire.
+- **Red-test gate** (:func:`red_test_gaps`) — a task that demands tests
+  (or whose deliverables include test modules) must leave the container
+  with a green ``python3 -m unittest`` run. Shipping a 5-of-6-failing
+  suite once cost the whole deliverable.
+- **JSON type gate** (:func:`json_type_gaps`) — unit-suffixed keys in JSON
+  deliverables (``midspan_deflection_mm``) must hold JSON numbers (and
+  ``*_ok`` keys booleans), never numeric strings.
+- **Final-message hygiene** (:func:`final_message_usable`) — the grader
+  reads ``final_message``; a leaked tool-call JSON blob or an all-code-fence
+  body is rejected so the evidence footer takes over.
+
+Every check returns problem strings in the verifier's gap vocabulary so
+they flow through dedup and the bounded fix rounds like any other gap,
+and every check is tuned against false alarms: absence of evidence (no
+number printed, no output asked for, no test demanded, no unit-suffixed
+JSON key) is never a failure. All gates switch off together with
+``SPARK_PHASE1_GATES=0``.
+"""
+
+import json
+import os
+import re
+
+import taskbridge
+
+from . import engineering, units
+
+
+def _enabled():
+    """Whether the phase-1 gates run (default on; ``SPARK_PHASE1_GATES=0`` off)."""
+    return os.environ.get("SPARK_PHASE1_GATES", "1") not in ("", "0", "false", "no")
+
+
+def _norm_text(text):
+    """Lowercases and strips Arabic diacritics/tatweel for signal matching."""
+    text = (text or "").lower()
+    return re.sub(r"[\u064B-\u0652\u0640]", "", text)
+
+
+# ---------------------------------------------------------------------------
+# Gate 1: standard-calculation gate
+# ---------------------------------------------------------------------------
+# Solver family -> (fire signals, required-output signals or None). A family
+# fires only when a fire signal names the calculation AND (when output
+# signals are defined) the instruction actually asks for one of the
+# family's outputs — asking for the service *current* is not a demand for
+# three_phase_power's power outputs, so sizing tasks never false-fire.
+# Signals are lowercase substrings over diacritic-stripped text; Arabic
+# spellings fold hamza forms via the norm text. Deliberately narrow: only
+# phrases that name the calculation itself or its headline output.
+_FAMILY_SIGNALS = (
+    ("beam_udl", ("simply supported", "uniformly distributed",
+                  "محمل بسيط", "الحمل الموزع"),
+     ("reaction", "bending moment", "midspan", "deflection", "ترخيم",
+      "عزم", "رد الفعل")),
+    ("cantilever_udl", ("cantilever",), ("deflection", "moment", "ترخيم")),
+    ("beam_point", ("point load", "concentrated load"),
+     ("deflection", "moment", "reaction")),
+    ("column_buckling", ("buckling", "euler load", "critical load"), None),
+    ("steel_tension_lrfd", ("lrfd", "tension member"), None),
+    ("hydrostatic_wall", ("hydrostatic", "retaining wall"), None),
+    ("manning_channel", ("manning", "open channel"), ("flow", "discharge")),
+    ("concrete_takeoff", ("concrete takeoff", "concrete quantity",
+                          "كمية الخرسانة"), None),
+    ("rankine_earth_pressure", ("rankine", "earth pressure"), None),
+    ("weir_discharge", ("weir",), ("discharge", "flow", "تصرف")),
+    ("terzaghi_bearing", ("bearing capacity", "terzaghi"), None),
+    ("consolidation_settlement", ("consolidation",), ("settlement", "ترسيب")),
+    ("diaphragm_force", ("diaphragm force", "asce 7"), None),
+    ("cable_ampacity", ("ampacity",), None),
+    ("short_circuit_current", ("short circuit", "short-circuit", "قصار"),
+     ("current", "تيار")),
+    ("feeder_losses", ("feeder loss",), ("loss", "فقد")),
+    ("three_phase_power", ("three-phase", "three phase"),
+     ("apparent power", "active power", "reactive", "kva", "power factor",
+      "design load", "قدرة")),
+    ("voltage_drop", ("voltage drop", "هبوط الجهد"), None),
+    ("pump_power", ("pump power", "pump", "مضخة"),
+     ("power", "قدرة", "motor")),
+    ("pipe_headloss", ("head loss", "friction loss", "فقد الاحتكاك"), None),
+    ("lmtd_heat_exchanger", ("lmtd", "heat exchanger", "مبادل حراري"), None),
+    ("duct_friction_loss", ("duct friction", "duct pressure"), None),
+    ("orifice_flow", ("orifice",), ("discharge", "flow", "تصرف")),
+    ("npv_euac", ("npv", "euac", "lifecycle cost", "present worth"), None),
+    ("fds_mesh_ratio", ("fds", "mesh ratio", "grid study"), None),
+)
+
+
+def standard_calc_gaps(instruction, solves):
+    """Families the instruction asks for that lack a verified solve run.
+
+    Args:
+      instruction: The task instruction text.
+      solves: The run state's ``solves`` list (one record per
+        ``solve_engineering`` call, carrying ``problem`` and ``status``).
+
+    Returns:
+      Gap strings, one per uncovered family; empty when every family the
+      instruction names (and wants outputs of) shows a verified solve, or
+      when no family fires. ``SPARK_PHASE1_GATES=0`` disables the gate.
+    """
+    if not _enabled():
+        return []
+    text = _norm_text(instruction)
+    if not text:
+        return []
+    verified = {s.get("problem") for s in (solves or [])
+                if s.get("status") == "verified"}
+    gaps = []
+    for family, fire, want in _FAMILY_SIGNALS:
+        if family in verified:
+            continue
+        if not any(sig in text for sig in fire):
+            continue
+        if want and not any(sig in text for sig in want):
+            continue  # the calculation is named but its output is not asked for
+        gaps.append(
+            f"standard-calc: the task asks for a {family} calculation but no"
+            " verified solve_engineering run for it was recorded; call"
+            " solve_engineering for it (it unit-checks and independently"
+            " verifies) instead of, or alongside, raw python"
+        )
+    return gaps
+
+
+# ---------------------------------------------------------------------------
+# Gate 2: verified-value cross-check
+# ---------------------------------------------------------------------------
+# Per solver family: the headline output keys worth cross-checking and how
+# deliverable prose names them. Only headline quantities are checked —
+# every extra quantity is another false-gap surface, and a fix round is
+# economics, not charity.
+_PROBLEM_QUANTITIES = {
+    "beam_udl": ("delta_max", "M_max", "R_A", "R_B"),
+    "cantilever_udl": ("delta_free", "M_fixed"),
+    "beam_point": ("delta_load", "M_max"),
+    "column_buckling": ("P_cr",),
+    "manning_channel": ("Q",),
+    "weir_discharge": ("Q",),
+    "orifice_flow": ("Q",),
+    "pipe_headloss": ("h_f",),
+    "duct_friction_loss": ("dP",),
+    "voltage_drop": ("dV",),
+    "pump_power": ("P_shaft", "P_hydraulic"),
+    "three_phase_power": ("P",),
+    "hydrostatic_wall": ("F_total",),
+}
+
+_QUANTITY_LABELS = {
+    "delta_max": re.compile(r"deflection|ترخيم|انحراف|δ", re.I),
+    "delta_free": re.compile(r"deflection|ترخيم|انحراف|δ", re.I),
+    "delta_load": re.compile(r"deflection|ترخيم|انحراف|δ", re.I),
+    "M_max": re.compile(r"(?:bending\s+)?moment|عزم الانحناء|عزم", re.I),
+    "M_fixed": re.compile(r"(?:fixed|bending)\s+moment|عزم", re.I),
+    "R_A": re.compile(r"reaction|رد(?:ّ)? الفعل", re.I),
+    "R_B": re.compile(r"reaction|رد(?:ّ)? الفعل", re.I),
+    "P_cr": re.compile(r"buckling|critical load|انبعاج|حمل الانبعاج", re.I),
+    "Q": re.compile(r"flow(?: rate)?|discharge|تصرف|التصرف", re.I),
+    "h_f": re.compile(r"head loss|friction loss|فقد", re.I),
+    "dP": re.compile(r"pressure (?:drop|loss)|فقد الضغط", re.I),
+    "dV": re.compile(r"voltage drop|هبوط", re.I),
+    "P_shaft": re.compile(r"(?:shaft|motor) power|قدرة", re.I),
+    "P_hydraulic": re.compile(r"(?:hydraulic|fluid) power|قدرة", re.I),
+    "P": re.compile(r"(?:active|real) power|القدرة", re.I),
+    "F_total": re.compile(r"(?:hydrostatic|lateral) (?:force|pressure)|القوة", re.I),
+}
+
+# A number with a unit written next to it: "20.6 mm", "54 kN·m", "95 %".
+# Bare numbers are deliberately NOT candidates: a quantity printed without
+# a unit is the content gap check's business, and capturing every nearby
+# bare number (spans, factors) would manufacture contradictions.
+_NUMBER_UNIT_RX = re.compile(
+    r"(-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?\d+(?:[.,]\d+)?)\s*"
+    r"(kN·m|kNm|N·m|N\*m|kN/m|MN|kN|N\b|MPa|GPa|kPa|Pa\b|mm|cm|km|m\b"
+    r"|kW|MW|W\b|kVA|kVAR|kV|V\b|kA|A\b|kWh|kg|t\b|m3|m³|m2|m²|L\b"
+    r"|s\b|min\b|h\b|%|deg|°C)",
+    re.I,
+)
+# A number that names a *different* quantity of the same dimension (the
+# limit, the span, the allowable value) is the memo's neighbor, not the
+# solved value: never treat it as a contradiction.
+_NEIGHBOR_RX = re.compile(
+    r"\b(?:limit|allowable|permitted|span|depth|width|height|thickness"
+    r"|حد|المسموح|الامتداد|العمق|العرض|السماكة)\b",
+    re.I,
+)
+
+
+def _candidates_near(text, label_rx, window=120):
+    """Collects ``(value, unit)`` tokens near label matches in `text`.
+
+    Unit-bearing tokens only, and a token sitting next to a limit/span/
+    neighbor keyword (before or after it) is dropped: "the 24 mm limit"
+    names the limit, not the solved deflection. A comma is a thousands
+    separator only in strict groups of three ("1,234 mm" is 1234); a
+    single comma is a decimal point ("12,5 mm" is 12.5, not 125).
+    """
+    out = []
+    for m in label_rx.finditer(text):
+        lo, hi = max(0, m.start() - window), min(len(text), m.end() + window)
+        for nm in _NUMBER_UNIT_RX.finditer(text[lo:hi]):
+            before = text[max(0, lo + nm.start() - 40):lo + nm.start()]
+            after = text[lo + nm.end():lo + nm.end() + 12]
+            if _NEIGHBOR_RX.search(before) or _NEIGHBOR_RX.search(after):
+                continue
+            raw = nm.group(1)
+            if re.fullmatch(r"-?\d{1,3}(?:,\d{3})+(?:\.\d+)?", raw):
+                raw = raw.replace(",", "")  # thousands grouping
+            else:
+                raw = raw.replace(",", ".")  # decimal comma
+            try:
+                val = float(raw)
+            except ValueError:
+                continue
+            out.append((val, (nm.group(2) or "").strip()))
+    return out
+
+
+def _same_dim_values(cands, dim):
+    """Reduces candidates to same-dimension ``(si, value, unit)`` triples.
+
+    Args:
+      cands: ``(value, unit)`` tokens near a quantity label.
+      dim: The verified output's dimension tuple.
+
+    Returns:
+      Triples for candidates whose dimension matches `dim`; candidates
+      with unknown units or foreign dimensions carry no evidence either
+      way and are dropped, so they can never silence a real conflict.
+    """
+    out = []
+    for v, u in cands:
+        try:
+            si, got = units.to_si(v, units.clean_unit(u))
+        except units.UnitError:
+            continue
+        if units.dim_ok(got, dim):
+            out.append((si, v, u))
+    return out
+
+
+def _close(a, b, tol=0.02):
+    """Relative closeness within `tol` (3-significant-figure rounding fits)."""
+    if b == 0:
+        return abs(a) < 1e-12
+    return abs(a - b) / abs(b) <= tol
+
+
+def verified_value_gaps(deliverable_text, solves):
+    """Deliverable numbers that contradict verified solve outputs.
+
+    Args:
+      deliverable_text: Concatenated text of the text-format deliverables.
+      solves: The run state's ``solves`` list; only records with
+        ``status == "verified"`` and numeric outputs are trusted.
+
+    Returns:
+      Gap strings, at most one per verified solve; empty when every
+      printed number next to a solved quantity matches unit-adjusted, or
+      when no solved quantity is printed at all.
+    """
+    if not _enabled():
+        return []
+    verified = [s for s in (solves or []) if s.get("status") == "verified"]
+    if not verified or not deliverable_text:
+        return []
+    text = deliverable_text[:400000]
+    gaps = []
+    for solve in verified[:12]:
+        problem = solve.get("problem")
+        outputs = solve.get("outputs") or {}
+        for key in _PROBLEM_QUANTITIES.get(problem, ()):
+            value = outputs.get(key)
+            if not isinstance(value, (int, float)) or isinstance(value, bool):
+                continue
+            spec = (engineering.TOOLS.get(problem) or {}).get("outputs") or {}
+            dim = spec.get(key)
+            if dim is None:
+                continue
+            cands = _candidates_near(text, _QUANTITY_LABELS[key])
+            if not cands:
+                continue  # the deliverable never prints this quantity
+            relevant = _same_dim_values(cands, dim)
+            if not relevant:
+                continue  # only other quantities printed: never a fire
+            if any(_close(si, float(value)) for si, _v, _u in relevant):
+                continue  # a same-dimension value agrees with the solve
+            _si, v, u = relevant[0]
+            gaps.append(
+                "verified-value: the deliverables state"
+                f" {v:.6g} {u or '(unitless)'} for {key} but the verified"
+                f" computation gives {float(value):.6g} (SI); fix the value or"
+                " its unit to match the verified result"
+            )
+            break  # one gap per solve is enough for a fix round
+    return gaps
+
+
+# ---------------------------------------------------------------------------
+# Gate 3: red-test gate
+# ---------------------------------------------------------------------------
+_TEST_FILE_RX = re.compile(r"(?:^|/)(?:test_[^/]*|[^/]*_test)\.py$", re.I)
+_TEST_DEMAND_RX = re.compile(
+    r"\btests?\b|\bunittest\b|\bpytest\b|اختبار|اختبارات", re.I,
+)
+
+
+async def red_test_gaps(session, paths, instruction):
+    """Tasks that demand tests must leave a green unittest run behind.
+
+    Args:
+      session: Active ``taskbridge.Session`` (exec for the test run).
+      paths: Deliverable paths found on disk.
+      instruction: The task instruction text.
+
+    Returns:
+      Gap strings; empty when the suite passes (or when nothing in the
+      task or the deliverables asks for tests — never a false gap).
+    """
+    if not _enabled():
+        return []
+    test_files = [p for p in (paths or []) if _TEST_FILE_RX.search(p)]
+    if not test_files:
+        return []  # no test module delivered: missing-file checks own that
+    if not (instruction and _TEST_DEMAND_RX.search(instruction)):
+        return []  # tests shipped but not demanded: not this gate's business
+    try:
+        res = await session.exec(
+            # pipefail keeps the suite's exit code; a plain pipe would
+            # report tail's 0 and silently pass a red suite.
+            "set -o pipefail; python3 -m unittest discover -s . -t . 2>&1"
+            " | tail -5",
+            timeout_sec=60,
+        )
+        out = (res.get("output") or "") if isinstance(res, dict) else ""
+        code = res.get("exit_code", 1) if isinstance(res, dict) else 1
+    except taskbridge.Cancelled:
+        raise
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        return [f"red-tests: could not run the test suite"
+                f" ({type(exc).__name__}: {exc})"]
+    if code == 0:
+        return []
+    tail = " | ".join(ln.strip() for ln in out.strip().splitlines()[-3:]
+                      if ln.strip())
+    return [
+        "red-tests: the delivered test suite does not pass (exit "
+        f"{code}){': ' + tail[:220] if tail else ''}; fix the module or the"
+        " tests before delivery"
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Gate 4: JSON type gate
+# ---------------------------------------------------------------------------
+_UNIT_KEY_RX = re.compile(
+    r"_(mm|cm|km|m|kN|MN|N|kNm|kN_m|MPa|GPa|kPa|Pa|kW|MW|W|kVA|kV|V|kA|A"
+    r"|kWh|Wh|kg|g|t|m3|m2|L|s|min|h|degC|degF|deg|percent|pct|ohm)"
+    r"(?:_[A-Za-z0-9]+)?$",
+    re.I,
+)
+_BOOL_KEY_RX = re.compile(r"_(ok|passed|pass|valid|satisfied|compliant)$", re.I)
+
+
+def _json_key_gaps(path, data):
+    """Renders type gaps for one parsed JSON deliverable (dict body)."""
+    gaps = []
+    for key, value in data.items():
+        if _UNIT_KEY_RX.search(key) and isinstance(value, str):
+            stripped = value.strip()
+            try:
+                float(stripped.replace(",", "."))
+            except ValueError:
+                continue  # not numeric at all: not this gate's business
+            gaps.append(
+                f"json-types: {path} key \"{key}\" holds the string"
+                f" \"{value}\"; unit-suffixed keys must carry JSON numbers"
+                " (graders parse them numerically)"
+            )
+        elif _BOOL_KEY_RX.search(key) and isinstance(value, str) and \
+                value.strip().lower() in ("true", "false"):
+            gaps.append(
+                f"json-types: {path} key \"{key}\" holds the string"
+                f" \"{value}\"; use a JSON boolean (true/false)"
+            )
+    return gaps
+
+
+async def json_type_gaps(session, paths):
+    """Unit-suffixed JSON keys must hold numbers (and ``*_ok`` keys booleans).
+
+    Args:
+      session: Active ``taskbridge.Session`` (read_file).
+      paths: Deliverable paths found on disk.
+
+    Returns:
+      Gap strings; empty when every unit-suffixed key carries a proper
+      JSON number and every ``*_ok``-style key a boolean. Non-JSON
+      deliverables, unparseable files, and unreadable paths are silently
+      skipped (the format checks own those failures).
+    """
+    if not _enabled():
+        return []
+    gaps = []
+    for path in (paths or []):
+        if not path.lower().endswith(".json"):
+            continue
+        try:
+            raw = await session.read_file(path)
+            data = json.loads(raw[:200000].decode("utf-8", "replace"))
+        except taskbridge.Cancelled:
+            raise
+        except Exception:  # pylint: disable=broad-exception-caught  # nosec B112
+            # an unreadable or non-JSON deliverable is the format checks'
+            # business; the type gate stays silent rather than false-fire
+            continue
+        if isinstance(data, dict):
+            gaps += _json_key_gaps(path, data)
+    return gaps
+
+
+# ---------------------------------------------------------------------------
+# Gate 5: final-message hygiene
+# ---------------------------------------------------------------------------
+_TOOLCALL_LEAD_RX = re.compile(r'^\s*\{\s*"(?:tool_calls|name|tool|function)"')
+_PSEUDO_TOOLCALL_RX = re.compile(r'"tool_calls"\s*:')
+
+
+def final_message_usable(text):
+    """Whether `text` can stand as the grader-facing final message.
+
+    Args:
+      text: The candidate final message.
+
+    Returns:
+      True for ordinary prose. False for an empty body, a leaked
+      tool-call JSON blob (the model answered with tool calls at the
+      wrap-up and the transport surfaced them as text), or a body made
+      only of fenced code blocks carrying a tool-call payload with no
+      prose around it — all three observed once as a grader-facing
+      summary; the evidence footer is the better message in each case.
+    """
+    s = (text or "").strip()
+    if not s:
+        return False
+    if _TOOLCALL_LEAD_RX.match(s):
+        return False
+    outside = re.sub(r"```[\s\S]*?```", "", s).strip()
+    if not outside and _PSEUDO_TOOLCALL_RX.search(s):
+        return False
+    return True

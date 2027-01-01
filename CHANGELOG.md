@@ -18,6 +18,31 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- **Phase-1 verification gates** (`spark/gates.py`, wired into
+  `verify.verify_deliverables(state=...)` and `pipeline`), five
+  evidence-backed programmatic checks from the 2027-01-01 head-to-head
+  benchmark review, each closing a defect observed in a real run and
+  tested against its clean control (`tests/test_phase1_gates.py`):
+  - *standard-calc*: a task asking for a catalog-covered calculation
+    (and its output) must show a verified `solve_engineering` run — a
+    raw-python run once slipped a meter-per-millimeter unit error past a
+    same-model verifier;
+  - *verified-value*: deliverable numbers next to a solved quantity are
+    compared unit- and dimension-aware against the verified outputs
+    (neighbor quantities such as the limit or the span are excluded);
+  - *red-tests*: a task demanding tests must leave a green
+    `python3 -m unittest` run behind (pipefail keeps the real exit code);
+  - *json-types*: unit-suffixed JSON keys must carry numbers and
+    `*_ok` keys booleans, never numeric strings;
+  - *final-message hygiene*: a leaked tool-call JSON blob or an
+    all-code-fence body no longer reaches the grader as the closing
+    summary (the evidence footer takes over).
+  All five switch off together with `SPARK_PHASE1_GATES=0`. The worker
+  prompt states the standard-calculation gate as a hard rule (call the
+  solver, or say in one line why the case fits no catalog solver). Suite
+  now 405 passed.
+
 ### Fixed
 - **Deliverable path extraction no longer truncates longer extensions**
   (`spark/verify.py`): `_PATH_RE` now lists `xlsm/xlsb/docm/pptm/jsonl`
