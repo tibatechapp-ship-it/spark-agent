@@ -32,10 +32,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (`spark/runner.py`): the summary now replaces `messages[2:cutoff]` and
   `messages[:2]` (system prompt + first user instruction) always survive
   verbatim, matching `spark/context.py`'s compaction contract.
-- **`npv_euac` no longer crashes on valid-but-extreme inputs**
-  (`spark/engineering.py`): a tiny rate whose `(1+r)**n` rounds to `1.0`
-  falls back to the `1/n` CRF limit instead of dividing by zero, and a
-  discount factor beyond float range raises a clean `EngineeringError`.
+- **`npv_euac` is numerically stable on valid-but-extreme inputs**
+  (`spark/engineering.py`): `pvf` and `crf` are computed through
+  `expm1(n*log1p(r))` / `exp(n*log1p(r))`, so a tiny rate keeps
+  `pvf -> n` and `crf -> 1/n` (an interim fix had collapsed `pvf` to
+  0.0 by dividing `(1 - 1/disc)` by `r`), and a discount factor beyond
+  the float range raises a clean `EngineeringError`.
 - **Arithmetic errors can no longer abort a work step**
   (`spark/tools.py`): `run_tool`'s `solve_engineering` filter now also
   catches `ArithmeticError`, so `ZeroDivisionError`/`OverflowError` slip
@@ -49,7 +51,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   states Apache-2.0 (it still carried the pre-0.3.0 "proprietary"
   preamble), the package version is stamped `0.3.9` in `pyproject.toml`
   and `spark/__init__.py`, and the offline suite count is synced to
-  381 passed (1 skipped, 5 subtests) across OPERATIONS, ROADMAP, and
+  383 passed (1 skipped, 5 subtests) across OPERATIONS, ROADMAP, and
   MODEL_COMPARISON_REPORT. Regression tests:
   `tests/test_review_regressions.py`.
 
