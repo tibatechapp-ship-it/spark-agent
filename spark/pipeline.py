@@ -27,6 +27,7 @@ from . import (
     context,
     disciplines,
     discovery,
+    gates,
     ledger,
     llm,
     mcp,
@@ -655,7 +656,7 @@ async def _run_pipeline(
             await _safe_log(session, f"verifier: {verdict[:1000]}")
             problems = await verify.verify_deliverables(
                 session, plan, summary or session.final_message,
-                instruction=task, constraint_ledger=clg,
+                instruction=task, constraint_ledger=clg, state=state,
             )
             empty_verifier = not verdict.strip()
             verifier_gaps = []
@@ -726,6 +727,15 @@ async def _run_pipeline(
     conflicts = lg.conflicts() if lg is not None else ()
     footer = _evidence_footer(state, conflicts=conflicts)
     base = summary or session.final_message
+    if base and not gates.final_message_usable(base):
+        # A leaked tool-call blob or an all-code body would be read by the
+        # rubric judge as the engineer's closing words; the evidence footer
+        # and the file listing say more, and say it truthfully.
+        await _safe_log(
+            session, "final-message: unusable body (tool-call leak or"
+            " all-code); evidence footer takes over"
+        )
+        base = ""
     if not base and state and (state["files"] or state["solves"]):
         base = ("The run ended before the engineer wrote a closing summary;"
                 " the work produced the following.")

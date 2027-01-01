@@ -50,8 +50,12 @@ steel tension, hydrostatic wall, channel flow, concrete mix, heat \
 exchanger LMTD, three-phase power, voltage drop, feeder losses, pump, \
 pipe friction, duct friction, orifice, lifecycle NPV/EUAC, Rankine earth pressure, weir discharge, FDS mesh ratio, Terzaghi bearing \
 capacity, consolidation settlement, seismic diaphragm force, cable \
-ampacity sizing, short-circuit current), prefer the solve_engineering \
-tool: it checks units and verifies the result by an independent method. check_units converts between units with dimensional \
+ampacity sizing, short-circuit current), call the solve_engineering \
+tool — this is a hard gate, not a preference: the verification stage \
+flags any covered calculation that has no verified solve_engineering \
+run and spends a fix round on it. Only when the task's case genuinely \
+fits no catalog solver, say so in one line, then compute it with \
+python3. check_units converts between units with dimensional \
 checking (SI and imperial); list_engineering_tools shows the catalog.
 - For paired simulation runs (CFD/FDS grid studies, measured vs \
 predicted), call sim_error_metrics with observed_json and predicted_json \

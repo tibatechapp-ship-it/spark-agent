@@ -36,6 +36,8 @@ import xml.etree.ElementTree as ET
 
 import taskbridge
 
+from . import gates
+
 # Formats graders extract directly, per the protocol's final-message notes.
 PLAIN_FORMATS = (
     ".txt", ".md", ".csv", ".json", ".yaml", ".yml", ".py", ".html", ".xml"
@@ -693,8 +695,36 @@ async def _missing_anywhere(session, paths, cap=20):
     ]
 
 
+async def _gate_text(session, paths, cap=6):
+    """Reads up to `cap` text deliverables for the phase-1 value gate.
+
+  Args:
+    session: Active ``taskbridge.Session``.
+    paths: Deliverable paths (only plain-text formats are read).
+    cap: Maximum number of files read.
+
+  Returns:
+    The concatenated deliverable text ("" on any read failure); a
+    cancellation still propagates.
+  """
+    parts = []
+    for path in paths:
+        if len(parts) >= cap:
+            break
+        if not path.lower().endswith(tuple(PLAIN_FORMATS)):
+            continue
+        try:
+            data = await session.read_file(path)
+            parts.append(data[:150000].decode("utf-8", "replace"))
+        except taskbridge.Cancelled:
+            raise
+        except Exception:  # pylint: disable=broad-exception-caught
+            continue
+    return "\n".join(parts)
+
+
 async def verify_deliverables(session, plan, summary, instruction="",
-                              *, constraint_ledger=None):
+                              *, constraint_ledger=None, state=None):
     """Runs every programmatic check on the deliverables.
 
   Extracts the paths the plan and summary promised, checks each for
@@ -713,6 +743,9 @@ async def verify_deliverables(session, plan, summary, instruction="",
     summary: The worker's final summary text.
     instruction: The task instruction text (the authoritative source of
       the required deliverable paths).
+    state: Optional run-state dict whose ``solves`` records feed the
+      phase-1 gates (standard-calculation coverage and verified-value
+      cross-check); ``None`` keeps those gates off.
 
   Returns:
     A list of problem strings; empty means every promised deliverable was
@@ -768,6 +801,16 @@ async def verify_deliverables(session, plan, summary, instruction="",
                         f"the task names a deliverable not found anywhere in the"
                         f" project: {missing}"
                     )
+        # Phase-1 gates (spark.gates): each returns gap strings in the same
+        # vocabulary, flowing through dedup and the bounded fix rounds.
+        if state is not None:
+            solves = state.get("solves") or []
+            problems += gates.standard_calc_gaps(instruction, solves)
+            problems += gates.verified_value_gaps(
+                await _gate_text(session, paths), solves
+            )
+            problems += await gates.red_test_gaps(session, paths, instruction)
+            problems += await gates.json_type_gaps(session, paths)
         return gate_problems + problems
     except taskbridge.Cancelled:
         raise

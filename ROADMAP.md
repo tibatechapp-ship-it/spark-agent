@@ -60,6 +60,13 @@ Cover the calculations the dev set actually asks for.
 
 ### W2 — Verification depth
 
+- Phase-1 gates *(shipped on main / Unreleased)*: five evidence-backed
+  programmatic checks from the 2027-01-01 head-to-head review —
+  standard-calc coverage, verified-value cross-check (unit- and
+  dimension-aware), red-test delivery, JSON key typing, final-message
+  hygiene — wired into `verify_deliverables(state=...)`, each tested
+  against its clean control, jointly switchable via
+  `SPARK_PHASE1_GATES=0` (`spark/gates.py`).
 - Instruction-driven checklists *(shipped in v0.3.0)*: parses the task
   instruction itself (not just plan and summary) for required paths,
   parts, and constraints; feeds the checklist to both the verifier role

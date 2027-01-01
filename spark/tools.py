@@ -378,6 +378,12 @@ async def run_tool(session, fn, mcp_map=None, ledger=None, state=None,
                         "problem": problem,
                         "status": "verified" if ok else "needs_review",
                         "checks_passed": sum(1 for c in checks if c["passed"]),
+                        # Numeric outputs kept for the phase-1 verified-value
+                        # gate (spark.gates.verified_value_gaps); capped and
+                        # filtered so clash/mesh reports never bloat state.
+                        "outputs": {k: v for k, v in list(out.items())[:12]
+                                    if isinstance(v, (int, float))
+                                    and not isinstance(v, bool)},
                     })
                 return context.clip(json.dumps({
                     "status": "verified" if ok else "needs_review",
