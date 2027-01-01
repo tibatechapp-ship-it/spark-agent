@@ -45,6 +45,8 @@ def _fake_client(monkeypatch, outcomes, *, stream_resume):
         calls.append(kwargs)
         return outcomes.pop(0)
 
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("OPENAI_BASE_URL", "http://127.0.0.1:9/v1")
     client = llm.ModelClient(
         model="gemini-helium",
         effort="low",
