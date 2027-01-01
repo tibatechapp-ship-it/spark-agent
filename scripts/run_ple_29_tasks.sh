@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Turnkey runner to generate, verify, and package all 29 official PLE dev-set artifacts
-# for tibatechapp-ship-it/spark-agent (candidate: eval/ple-candidate-v0.3.17).
+# for tibatechapp-ship-it/spark-agent (candidate: eval/ple-candidate-v0.3.18).
 #
 # Executed inside Dockerfile.eval. On the host, use scripts/docker_eval.sh.
 # Host requirements: Linux x86_64, Docker Engine 28+, >=6 CPUs, >=16.25 GiB
@@ -24,7 +24,7 @@ WORK_DIR="${PLE_WORK_DIR:-$HOME/ple-workspace}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLE_REPO_URL="https://github.com/google-research/ple.git"
 HARNESS_REPO_URL="https://github.com/tibatechapp-ship-it/spark-agent.git"
-HARNESS_BRANCH="${HARNESS_BRANCH:-eval/ple-candidate-v0.3.17}"
+HARNESS_BRANCH="${HARNESS_BRANCH:-eval/ple-candidate-v0.3.18}"
 PLE_DIR="$WORK_DIR/ple"
 HARNESS_DIR="$WORK_DIR/spark-agent"
 ENV_FILE="${PLE_ENV_FILE:-$PLE_DIR/local.env}"

@@ -92,7 +92,8 @@ MIN_OUTPUT_TOKENS = 1024
 # How endpoints word a 400 saying the conversation no longer fits the context
 # window: Claude, OpenAI and vLLM, Gemini, xAI.
 CONTEXT_FULL = re.compile(
-    r"context.?(length|window|size)|prompt is too long|maximum prompt length"
+    r"context.?(length|window|size|limit)|maximum context|too many tokens"
+    r"|prompt is too long|maximum prompt length"
     r"|exceed[^.]{0,40}(token|context)",
     re.I,
 )
@@ -638,7 +639,7 @@ class ModelClient:
                     continue
                 if (is_api and (status in (400, 413, 422) or (
                         status is None and not isinstance(exc, openai.APIConnectionError)))
-                        and CONTEXT_FULL.search(str(exc))):
+                        and (CONTEXT_FULL.search(str(exc)) or status == 413)):
                     raise ContextFullError(str(exc)) from exc
                 if (is_api and status in (400, 422)
                     and remedies_left > 0 and self._maybe_remedy_400(str(exc))):

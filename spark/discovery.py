@@ -18,7 +18,7 @@ import shlex
 # Text-like extensions previewed with read_file; others are listed only.
 TEXT_EXT = {
     ".txt", ".md", ".csv", ".json", ".yaml", ".yml", ".py", ".html", ".xml",
-    ".log", ".ini", ".cfg", ".toml", ".eml", ".rst", ".js", ".ts", ".sql",
+    ".tsv", ".jsonl", ".log", ".ini", ".cfg", ".toml", ".eml", ".rst", ".js", ".ts", ".sql",
 }
 SKIP_DIRS = {"node_modules", ".git", "__pycache__"}
 
@@ -215,6 +215,12 @@ async def preview(session, path, limit=4000):
     except Exception as exc:  # pylint: disable=broad-exception-caught
         return f"[could not read {path}: {type(exc).__name__}]"
     return content[:limit] + ("\n[...preview cut...]" if len(content) > limit else "")
+
+
+def is_placeholder(text):
+    """Whether `text` is one of this module's no-content notes."""
+    return str(text).startswith(("[binary or unlisted file:",
+                                 "[could not read ", "[could not extract "))
 
 
 async def probe_tools(session):

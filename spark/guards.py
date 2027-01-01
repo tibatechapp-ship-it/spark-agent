@@ -506,6 +506,8 @@ def inspected(name, args, result):
     text = str(result or "")
     if name == "read_file":
         return not text.startswith(("error:", "[binary file "))
+    if name == "read_document":
+        return not text.startswith("error:")
     if name == "inspect_visual":
         return not text.startswith(("error:", "inspect_visual failed",
                                     "inspect_visual error"))
@@ -692,7 +694,7 @@ class InputTracker:
 
     def observe(self, name, args):
         """Credits the inputs one worker tool call refers to."""
-        if name in ("read_file", "inspect_visual", "edit_file"):
+        if name in ("read_file", "read_document", "inspect_visual", "edit_file"):
             # A failed attempt counts too: nagging cannot fix a bad file.
             self._credit(str(args.get("path") or ""))
             script = os.path.basename(str(args.get("path") or ""))

@@ -4,6 +4,32 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.18] - 2027-01-01
+
+Stage-by-stage review fixes and resilience work. Candidate pin:
+`eval/ple-candidate-v0.3.18`. Tested offline only; `artifacts/` still comes
+from the 0.3.13 run. Suite: `605 passed, 1 skipped, 5 subtests passed`.
+
+### Added
+- `read_document` extracts PDF and Office text, including comments, tracked
+  changes, hidden sheets, formulas, and notes.
+- Deliverables that a fix round deletes, empties, or breaks are restored.
+- One fresh-conversation restart when the worker fails.
+- Expected deliverables and recorded state survive compaction.
+- Guidance on feasibility-first search, checking saved files, and registers.
+- `medium-effort` and `one-fix` ablation variants.
+
+### Fixed
+- A trailing PASS no longer hides an earlier prose defect.
+- Cancellation during planning returns the best available result.
+- Retrieval indexes bracketed and unsampled files and handles trailing
+  punctuation and compound names.
+- Vision failures are not cached, and writes clear the cache.
+- Compaction and bash calls stay within the stage budget.
+- Temperature, heat, and per-kelvin units; more unit spellings.
+- More heuristic findings are advisory; HTTP 413 counts as context overflow.
+- Diagrams and docs now match the actual stage order and fix-round behavior.
+
 ## [0.3.17] - 2027-01-01
 
 Fixes from a full audit. Candidate pin: `eval/ple-candidate-v0.3.17`.

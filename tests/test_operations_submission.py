@@ -10,7 +10,7 @@ def test_operations_targets_kaggle_writeup_not_closed_portal():
     assert "2027-01-05 23:59 UTC" in text
     assert "Kaggle Writeup" in text
     assert "/competition/submit" not in text
-    assert "581 passed, 1 skipped, 5 subtests passed" in text
+    assert "605 passed, 1 skipped, 5 subtests passed" in text
     assert "487 passed, 1 skipped" not in text
 
 

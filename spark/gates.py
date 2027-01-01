@@ -37,6 +37,7 @@ import json
 import math
 import os
 import re
+import shlex
 
 import taskbridge
 
@@ -501,6 +502,23 @@ async def red_test_gaps(session, paths, instruction):
     except Exception as exc:  # pylint: disable=broad-exception-caught
         return [f"red-tests: could not run the test suite"
                 f" ({type(exc).__name__}: {exc})"]
+    if code == 5 and advisory():
+        # unittest found nothing: plain pytest functions or a folder that
+        # is not a package. Let pytest look before calling the suite red.
+        try:
+            res = await session.exec(
+                "set -o pipefail; python3 -c 'import pytest' 2>/dev/null"
+                " || exit 99; python3 -m pytest -q -p no:cacheprovider "
+                + " ".join(shlex.quote(p) for p in test_files[:10])
+                + " 2>&1 | tail -5", timeout_sec=60)
+            code = res.get("exit_code", 1)
+            out = res.get("output") or ""
+        except taskbridge.Cancelled:
+            raise
+        except Exception:  # pylint: disable=broad-exception-caught
+            return []
+        if code in (5, 99):
+            return []
     if code == 0:
         return []
     tail = " | ".join(ln.strip() for ln in out.strip().splitlines()[-3:]
@@ -607,7 +625,10 @@ async def json_type_gaps(session, paths):
 # Gate 5: final-message hygiene
 # ---------------------------------------------------------------------------
 _TOOLCALL_LEAD_RX = re.compile(
-    r'^\s*(?:\{\s*"(?:tool_calls|name|tool|function)"|<tool_call>|<function_calls>)')
+    r'^\s*(?:\{\s*"tool_calls"|<tool_call>|<function_calls>)')
+_NAMED_LEAD_RX = re.compile(r'^\s*\{\s*"(?:name|tool|function)"')
+_CALL_ARGS_RX = re.compile(
+    r'"(?:arguments|parameters|parameters_json|args|tool_input|input)"\s*:')
 _PSEUDO_TOOLCALL_RX = re.compile(r'"tool_calls"\s*:')
 
 
@@ -630,6 +651,8 @@ def final_message_usable(text):
         return False
     if _TOOLCALL_LEAD_RX.match(s):
         return False
+    if _NAMED_LEAD_RX.match(s) and _CALL_ARGS_RX.search(s):
+        return False  # a bare {"name": ...} object can be a real answer
     outside = re.sub(r"```[\s\S]*?```", "", s).strip()
     if not outside and _PSEUDO_TOOLCALL_RX.search(s):
         return False
@@ -653,6 +676,8 @@ _RESEARCH_FLAG_RX = re.compile(
     re.I,
 )
 _MAX_CITATION_GAPS = 5
+_CITE_TAIL_RX = re.compile(
+    r"\b[\w\u064B-\u0652\u0670\u0640][\w\u064B-\u0652\u0670\u0640.\-]*\.\w+$")
 
 
 async def citation_gaps(session, paths, instruction, text, known_members=()):
@@ -714,12 +739,15 @@ async def citation_gaps(session, paths, instruction, text, known_members=()):
     if not known:
         return []
     gaps = []
+    # "Site Plan (rev B).pdf" is cited whole; only its last word matched.
+    tails = {m.group(0) for n in known
+             for m in [_CITE_TAIL_RX.search(n)] if m and m.start() > 0}
     deliverable_names = {os.path.basename(p).lower()
                          for p in [*(paths or []), *(known_members or ())]}
     for name in cited:
         if len(gaps) >= _MAX_CITATION_GAPS:
             break
-        if name in known or name in deliverable_names:
+        if name in known or name in deliverable_names or name in tails:
             continue
         gaps.append(
             f"citation: \"{name}\" is cited in the deliverables but no such"

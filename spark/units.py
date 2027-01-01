@@ -87,11 +87,26 @@ BASE = {
     "BTU": (1055.05585262, (2, 1, -2, 0)),
     "kBTU": (1055055.85262, (2, 1, -2, 0)),
     "MMBTU": (1055055852.62, (2, 1, -2, 0)),
+    "yd": (0.9144, (1, 0, 0, 0)), "mi": (1609.344, (1, 0, 0, 0)),
+    "ha": (1e4, (2, 0, 0, 0)), "acre": (4046.8564224, (2, 0, 0, 0)),
+    "ms": (1e-3, (0, 0, 1, 0)), "day": (86400.0, (0, 0, 1, 0)),
+    "hr": (3600.0, (0, 0, 1, 0)), "sec": (1.0, (0, 0, 1, 0)),
+    "mg": (1e-6, (0, 1, 0, 0)), "lbs": (0.45359237, (0, 1, 0, 0)),
+    "tonne": (1e3, (0, 1, 0, 0)), "ml": (1e-6, (3, 0, 0, 0)),
+    "mbar": (100.0, (-1, 1, -2, 0)), "hPa": (100.0, (-1, 1, -2, 0)),
+    "plf": (4.4482216152605 / 0.3048, (0, 1, -2, 0)),
+    "klf": (4448.2216152605 / 0.3048, (0, 1, -2, 0)),
+    "pcf": (4.4482216152605 / 0.3048 ** 3, (-2, 1, -2, 0)),
+    "kcf": (4448.2216152605 / 0.3048 ** 3, (-2, 1, -2, 0)),
+    "kohm": (1e3, (2, 1, -3, -2)), "mohm": (1e-3, (2, 1, -3, -2)),
+    "Mohm": (1e6, (2, 1, -3, -2)), "GWh": (3.6e12, (2, 1, -2, 0)),
+    "MVAR": (1e6, (2, 1, -3, 0)), "mHz": (1e-3, (0, 0, -1, 0)),
+    "MHz": (1e6, (0, 0, -1, 0)), "GHz": (1e9, (0, 0, -1, 0)),
     "deg": (math.pi / 180.0, ZERO),
     "rad": (1.0, ZERO),
 }
 # Exclude case-sensitive milli/mega prefixes from case-insensitive fallback.
-_CASE_SENSITIVE_PREFIX = {"mN", "MN", "mPa", "MPa", "mW", "MW", "mJ", "MJ", "mA", "MA", "mV", "MV", "mHz", "MHz"}
+_CASE_SENSITIVE_PREFIX = {"mN", "MN", "mPa", "MPa", "mW", "MW", "mJ", "MJ", "mA", "MA", "mV", "MV", "mHz", "MHz", "mohm", "Mohm", "MVAR", "ms"}
 _CI = {
     k.casefold(): v for k, v in BASE.items()
     if k not in _CASE_SENSITIVE_PREFIX
@@ -214,4 +229,72 @@ def clean_unit(u):
              .replace("**", "^").replace("·", "*").replace(" ", "")
              .replace("kN-m", "kN*m").replace("N-m", "N*m")
              .replace("kNm", "kN*m").replace("m3", "m^3")
-             .replace("m2", "m^2").replace("m4", "m^4"))
+             .replace("m2", "m^2").replace("m4", "m^4")
+             .replace("⋅", "*").replace("×", "*").replace("−", "-")
+             .replace("⁻¹", "^-1").replace("⁻²", "^-2")
+             ) if not _LOOSE.search(u) else clean_unit(_tidy(u))
+
+
+_LOOSE = re.compile(r"(?:ft|in)\d|(?:kip|k|ft|lb|lbf|in)-(?:ft|in|lb|lbf|kip)s?\b"
+                    r"|\b(?:sq|cu)\.?\s*(?:ft|in|m)\b")
+
+
+def _tidy(u):
+    """Rewrites imperial spellings such as ft2, kip-ft and sq ft."""
+    u = re.sub(r"\bsq\.?\s*(ft|in|m)\b", r"\1^2", u)
+    u = re.sub(r"\bcu\.?\s*(ft|in|m)\b", r"\1^3", u)
+    u = re.sub(r"(ft|in)(\d)", r"\1^\2", u)
+    u = re.sub(r"\bk-(ft|in)\b", r"kip*\1", u)
+    u = re.sub(r"\b(kip|ft|lb|lbf|in)-(ft|in|lb|lbf|kip)s?\b", r"\1*\2", u)
+    return re.sub(r"(?<=[*/])lb\b|(?<=\*)lb\b|^lb(?=\*)", "lbf", u)
+
+
+# Absolute temperature scales: kelvin = (value + offset) * scale.
+_TEMP = {"k": (0.0, 1.0), "c": (273.15, 1.0), "f": (459.67, 5.0 / 9.0),
+         "r": (0.0, 5.0 / 9.0)}
+_TEMP_NAMES = {
+    "k": "k", "kelvin": "k", "degk": "k",
+    "c": "c", "degc": "c", "celsius": "c", "degreesc": "c", "℃": "c",
+    "f": "f", "degf": "f", "fahrenheit": "f", "degreesf": "f", "℉": "f",
+    "degr": "r", "rankine": "r",
+}
+
+
+def _temp_scale(unit):
+    key = re.sub(r"[\s°º˚_.]", "", str(unit or "")).lower()
+    return _TEMP.get(_TEMP_NAMES.get(key, ""))
+
+
+def convert_temperature(value, from_unit, to_unit):
+    """Converts an absolute temperature, or None if neither unit is one."""
+    src, dst = _temp_scale(from_unit), _temp_scale(to_unit)
+    if src is None and dst is None:
+        return None
+    if src is None or dst is None:
+        raise UnitError(f"cannot convert {from_unit!r} to {to_unit!r}")
+    kelvin = (float(value) + src[0]) * src[1]
+    if kelvin < -1e-9:
+        raise UnitError("temperature is below absolute zero")
+    return kelvin / dst[1] - dst[0]
+
+
+def per_kelvin(unit):
+    """Factor and reduced dimension of a per-degree unit such as J/kg/K.
+
+    Returns None when the unit has no temperature term.
+    """
+    text = str(unit).strip().replace("(", "").replace(")", "")
+    text = re.sub(r"[·⋅×.\s-]+", "*", text)
+    head, *tails = text.split("/")
+    kept, per = [], None
+    for tail in tails:
+        for tok in tail.split("*"):
+            scale = _temp_scale(tok)
+            if scale is not None and per is None:
+                per = scale[1]
+            elif tok:
+                kept.append(tok)
+    if per is None:
+        return None
+    factor, dim = parse_unit(clean_unit(head + ("/" + "*".join(kept) if kept else "")))
+    return factor / per, dim

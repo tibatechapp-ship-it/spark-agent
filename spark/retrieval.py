@@ -39,7 +39,26 @@ def _normalize_text(text):
 
 
 def _tokens(text):
-    return [t for t in _TOKEN.findall(_normalize_text(text)) if len(t) > 1]
+    out = []
+    for raw in _TOKEN.findall(_normalize_text(text)):
+        tok = raw.rstrip("._")  # "gearbox." ends a sentence
+        if len(tok) > 1:
+            out.append(tok)
+        if "." in tok or "_" in tok:
+            out += [p for p in re.split(r"[._]+", tok) if len(p) > 1 and p != tok]
+    return out
+
+
+_STOP = frozenset(
+    "the and for with from that this these those are was were will shall must "
+    "should can your you all any each into onto per use using based following "
+    "provided file files task please have has not but its their them then "
+    "than which what when where how also only such".split())
+
+
+def name_words(path):
+    """Searchable words of a file path, without its extension."""
+    return re.sub(r"[_\-/.]+", " ", re.sub(r"\.[A-Za-z0-9]{1,5}$", "", path))
 
 
 def split_sheet_sections(text):
@@ -134,6 +153,7 @@ class ProjectIndex:
       A list of ``(score, path)`` tuples, best first, ties broken by path.
     """
         terms = set(_tokens(query))
+        terms = (terms - _STOP) or terms
         if not terms or not self._docs:
             return []
         scores = {}
