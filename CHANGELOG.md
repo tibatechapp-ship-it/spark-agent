@@ -18,6 +18,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+- **Submission runbook aligned with the live Kaggle rules.** Direct
+  ple-bench.com submission is closed, so `OPERATIONS.md` now ends at the
+  Kaggle Writeup, the repository URL, and the 40-character commit SHA.
+  The offline suite expectation is
+  `488 passed, 2 skipped, 5 subtests passed` after the runbook checks.
+  `ROADMAP.md` records the 2027-01-05 competition gate ahead of the later
+  M2/M3 dates.
+
 ### Added
 - **PR #22 (stuck-loop detector, W3 stream resume, lean MCP override):**
   repeated-identical-failure loop detector in `spark/runner.py`

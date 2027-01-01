@@ -82,5 +82,5 @@ python -m pytest tests/
 `tests/test_smoke.py` and the other suite files need no network or keys;
 `tests/test_submission.py` checks `submission.yaml` against the kit's rules,
 the dependency closure, requirement pins, and repository hygiene. For the
-full submission workflow (kit check, dev set, artifacts, portal), see
+full submission workflow (kit check, dev set, artifacts, Kaggle Writeup), see
 `OPERATIONS.md`.
