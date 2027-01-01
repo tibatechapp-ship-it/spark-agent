@@ -62,7 +62,7 @@ Offline preflight (no Docker or keys needed; safe to re-run anytime):
 ```bash
 cd ~/work/spark-agent
 python -m pip install -r requirements.txt -r requirements-dev.txt   # dev-only, once
-python -m pytest tests/                # expect: 488 passed, 2 skipped, 5 subtests passed
+python -m pytest tests/                # expect: 489 passed, 2 skipped, 5 subtests passed
 # skips: artifacts/ until the owner commits a real dev-set run, and the
 # PDF-renderer happy path on machines without pdftoppm/ghostscript
 scripts/serve_smoke.sh                 # expect: RESULT: PASS (7/7 checks)

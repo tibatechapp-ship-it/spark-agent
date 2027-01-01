@@ -172,7 +172,7 @@ class TestComplianceAndPackaging(unittest.TestCase):
             p.name for p in REPO.iterdir() if (p / "__init__.py").is_file()
         }
         allowed = set(sys.stdlib_module_names) | locals_set | dists
-        targets = [REPO / "serve.py", REPO / "taskbridge.py"]
+        targets = [REPO / "serve.py", REPO / "harness.py", REPO / "taskbridge.py"]
         targets += sorted((REPO / "spark").glob("*.py"))
         targets += sorted((REPO / "scripts").glob("*.py"))
         missing = []

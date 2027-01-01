@@ -139,6 +139,7 @@ and makes no network calls beyond the model endpoint it is given.
 |---|---|
 | `submission.yaml` | Entry declaration for the competition |
 | `serve.py` | WebSocket endpoint |
+| `harness.py` | Per-task solver (`solve`) named by the Kaggle file checklist |
 | `taskbridge.py` | Competition protocol (vendored from the PLE repo, Apache 2.0) |
 | `requirements.txt` | The only third-party imports: `openai`, `websockets`, `==`-pinned |
 | `scripts/serve_smoke.sh` | Offline serve smoke: builds the venv, drives one task, no Docker or key |

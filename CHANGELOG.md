@@ -23,11 +23,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ple-bench.com submission is closed, so `OPERATIONS.md` now ends at the
   Kaggle Writeup, the repository URL, and the 40-character commit SHA.
   The offline suite expectation is
-  `488 passed, 2 skipped, 5 subtests passed` after the runbook checks.
+  `489 passed, 2 skipped, 5 subtests passed` after the runbook and
+  checklist checks.
   `ROADMAP.md` records the 2027-01-05 competition gate ahead of the later
   M2/M3 dates.
 
 ### Added
+- **Root `harness.py` for the Kaggle file checklist.** The Writeup page
+  asks the commit to include `serve.py` and `harness.py`. `harness.solve`
+  is the existing pipeline solver, and `serve.py` now hands each task
+  session to that name.
 - **PR #22 (stuck-loop detector, W3 stream resume, lean MCP override):**
   repeated-identical-failure loop detector in `spark/runner.py`
   (`SPARK_LOOP_LIMIT`, default `3`) that injects a concise pivot nudge

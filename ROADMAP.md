@@ -14,7 +14,8 @@ tests, manifest-level tool-gap tabulation) is already on `main`. What
 still blocks submission:
 
 1. Run the 29 public tasks with the official kit and commit the resulting
-   `artifacts/` in the same commit as the harness.
+   `artifacts/` in the same commit as the harness. The repository root
+   already includes `serve.py` and `harness.py`.
 2. Pass `kit check` and `kit artifacts` on that commit.
 3. Record real per-task scores, cost, and failures. Do not invent them.
 4. Submit the Kaggle Writeup with the repository URL, the 40-character
