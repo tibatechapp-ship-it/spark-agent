@@ -44,7 +44,7 @@ Ready-to-use presets live under `configs/models/` (root `submission.yaml` remain
 
 ## Repository Readiness Snapshot
 
-- Verified offline suite: CI green on `main` (`74cc4e7`, PR #20); v2 parallel pre-pass & W4 sheet-aware retrieval regressions added in `tests/test_pr21_v2_architecture.py` (exact count tracked by CI).
+- Verified offline suite: CI green on `main` (`b4d29f7`, PR #21); PR #22 adds stuck-loop detection, opt-in W3 stream resume, and `SPARK_MCP_DIRECT_LIMIT` regressions in `tests/test_pr22_loop_and_stream_resume.py` (exact count tracked by CI).
 - Deterministic engineering catalog: **25 solvers + `aabb_clash_check` + `sim_error_metrics`** (`docs/TOOL_GAP_ANALYSIS.md`).
 - Visual & deliverable verification: PDF region `crop` zoom up to `300 DPI` (`read_file` 10 MB path), standalone Office ZIP/CRC/XLSX/DOCX forensics, optional headless LibreOffice formula recalculation, and hard-constraint gate (`G=0/G=1`).
 - Actual measured dev score: **`0/29` (awaiting owner Docker run)**.

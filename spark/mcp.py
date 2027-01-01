@@ -12,6 +12,7 @@ Upgrades over v1:
 """
 
 import json
+import os
 import re
 
 import taskbridge
@@ -21,7 +22,18 @@ from .agentx.resilience import CircuitBreaker
 _TIMEOUT_SEC = 120
 _MAX_DESC = 900
 _MAX_SCHEMA = 6000
-DIRECT_LIMIT = 30
+def _resolve_direct_limit():
+    raw = os.environ.get("SPARK_MCP_DIRECT_LIMIT", "")
+    if not raw:
+        return 30
+    try:
+        value = int(raw)
+    except ValueError:
+        return 30
+    return value if value >= 0 else 30
+
+
+DIRECT_LIMIT = _resolve_direct_limit()
 
 # Per-session isolated state: session_key -> {"clients": {}, "alias": {}, "mangled": set()}
 _SESSIONS = {}
@@ -169,8 +181,10 @@ def _wanted(instruction):
     return wanted
 
 
-def select(tools, instruction, k=DIRECT_LIMIT):
+def select(tools, instruction, k=None):
     """Picks the ``k`` tools most relevant to ``instruction``."""
+    if k is None:
+        k = DIRECT_LIMIT
     if k <= 0:
         return []
     wanted = _wanted(instruction)
