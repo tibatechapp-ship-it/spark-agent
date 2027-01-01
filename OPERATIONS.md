@@ -58,9 +58,9 @@ Offline preflight (no Docker or keys needed; safe to re-run anytime):
 
 ```bash
 cd ~/work/spark-agent
-python -m pip install pytest pytest-asyncio pyyaml          # dev-only, once
-python -m pytest tests/                # expect: 382 passed, 2 skipped, 5 subtests passed on CI; with a
-# PDF renderer (poppler) locally: 383 passed, 1 skipped
+python -m pip install -r requirements.txt -r requirements-dev.txt   # dev-only, once
+python -m pytest tests/                # expect: 487 passed, 1 skipped, 5 subtests passed
+# (the one skip is the artifacts/ test; it activates once artifacts are committed)
 scripts/serve_smoke.sh                 # expect: RESULT: PASS (7/7 checks)
 cd ~/work/ple
 uv run python -m kit validate ../spark-agent
