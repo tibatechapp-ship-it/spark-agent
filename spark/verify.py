@@ -70,16 +70,24 @@ _PATH_RE = re.compile(
 # project *provides*, not one the task asks for. Promising it as a
 # deliverable would send the worker a false "missing:" gap and burn one
 # of the bounded fix rounds on a file that was never required.
+_QUOTED_PATH_RE = re.compile(
+    r'["`]([\w ./-]+\.(?:md|txt|csv|json|jsonl|ya?ml|py|xlsx?|xlsm|xlsb|docx?'
+    r'|docm|pptx?|pptm|pdf|ifc|dxf|dwg|xml|html|eml|zip))(?!\w)["`]',
+    re.IGNORECASE,
+)
 _INPUT_MARKER = re.compile(
     r"\b(?:read(?:s| from| the)?|given|provided|attached|input|source"
-    r"|reference|such as|for example)\b|e\.g\.",
+    r"|reference|such as|for example)\b|e\.g\."
+    r"|(?:اقرا|اقرأ|المعطى|معطى|مرفق|المرفق|مصدر|المصدر|مرجع|المرجع|مثال)",
     re.I,
 )
 # Deliverable verbs cancel an input marker in the same window: in
 # "read the data and write report.md" the path is promised, not provided.
 _DELIVERABLE_VERB = re.compile(
-    r"\b(?:write|writes|create|save|deliver|produce|generate|fill|edit"
-    r"|output|submit|export|revise|update|dump)\b",
+    r"\b(?:write|writes|create|save|deliver|deliverable|produce|generate|fill|edit"
+    r"|output|submit|export|revise|update|dump)\b"
+    r"|(?:اكتب|أنشئ|انشئ|احفظ|سلّم|سلم|أنتج|انتج|ولّد|ولد|أصدر|اصدر"
+    r"|صدّر|صدر|حدّث|حدث|عدّل|عدل)",
     re.I,
 )
 
@@ -106,8 +114,19 @@ def extract_paths(plan_text, workdir=""):
     """
     mentions = []  # (resolved path, dropped as input-context) in order
     text = plan_text if isinstance(plan_text, str) else ""
+    quoted_spans = []
+    raw_matches = []
+    for qm in _QUOTED_PATH_RE.finditer(text):
+        if " " in qm.group(1):
+            quoted_spans.append((qm.start(), qm.end()))
+            raw_matches.append((qm.start(), qm.end(), qm.group(1)))
     for match in _PATH_RE.finditer(text):
-        found = match.group(0).rstrip(".")
+        if any(qs <= match.start() and match.end() <= qe for qs, qe in quoted_spans):
+            continue
+        raw_matches.append((match.start(), match.end(), match.group(0)))
+    raw_matches.sort(key=lambda item: item[0])
+    for m_start, _m_end, raw_found in raw_matches:
+        found = raw_found.rstrip(".")
         if not found or "//" in found:  # empty or a URL host, not a path
             continue
         if found.startswith("/"):
@@ -123,7 +142,10 @@ def extract_paths(plan_text, workdir=""):
             full = f"{base}/{path}" if base else f"/{path}"
         else:
             full = path
-        before = text[max(0, match.start() - 60):match.start()]
+        before_raw = text[max(0, m_start - 60):m_start]
+        # Mask matched filenames so "input" inside "input.csv" never flags
+        # the following deliverable as an input-context mention.
+        before = _PATH_RE.sub(" ", before_raw)
         markers = list(_INPUT_MARKER.finditer(before))
         verbs = list(_DELIVERABLE_VERB.finditer(before))
         dropped = bool(markers) and (
@@ -446,9 +468,9 @@ async def recalc_xlsx_errors(session, path):
     Always propagates ``taskbridge.Cancelled``.
     """
     script = (
-        "python3 - <<'PY'\n"
+        f"SPARK_XLSX_PATH={_shq(path)} python3 - <<'PY'\n"
         "import json, os, shutil, subprocess, tempfile\n"
-        f"src = os.path.abspath({path!r})\n"
+        "src = os.path.abspath(os.environ['SPARK_XLSX_PATH'])\n"
         "lo = shutil.which('libreoffice') or shutil.which('soffice')\n"
         "if not lo:\n"
         "    print(json.dumps({'available': False}))\n"
@@ -760,7 +782,12 @@ async def verify_deliverables(session, plan, summary, instruction="",
         if not paths and isinstance(instruction, str):
             paths = extract_paths(instruction, workdir)
         if not paths:
-            return gate_problems + [
+            extra_gates = []
+            if state is not None:
+                extra_gates += gates.standard_calc_gaps(
+                    instruction, state.get("solves") or []
+                )
+            return gate_problems + extra_gates + [
                 "note: no deliverable path recognized in the plan or summary;"
                 " check the task's requested files exist"
             ]
@@ -769,7 +796,7 @@ async def verify_deliverables(session, plan, summary, instruction="",
         except taskbridge.Cancelled:
             raise
         except Exception as exc:  # pylint: disable=broad-exception-caught
-            return [
+            return gate_problems + [
                 f"verify error: could not list the deliverables"
                 f" ({type(exc).__name__}: {exc})"
             ]
@@ -817,7 +844,7 @@ async def verify_deliverables(session, plan, summary, instruction="",
     except taskbridge.Cancelled:
         raise
     except Exception as exc:  # pylint: disable=broad-exception-caught
-        return [f"verify error: {type(exc).__name__}: {exc}"]
+        return gate_problems + [f"verify error: {type(exc).__name__}: {exc}"]
 
 
 def hard_gate_problems(constraint_ledger):

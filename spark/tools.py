@@ -10,6 +10,7 @@ engineering calls are normalized to SI and dimension-checked by
 
 import asyncio
 import inspect
+import math
 import json
 import os
 
@@ -359,7 +360,15 @@ async def run_tool(session, fn, mcp_map=None, ledger=None, state=None,
                             f"missing parameter {pname} for {problem}; expected:"
                             f" {', '.join(spec['params'])}"
                         )
-                    si[pname] = _param_si(pname, params[pname], dim)
+                    raw_p = params[pname]
+                    val_si = _param_si(pname, raw_p, dim)
+                    has_unit = (
+                        (isinstance(raw_p, dict) and bool(raw_p.get("unit")))
+                        or (isinstance(raw_p, (list, tuple)) and len(raw_p) > 1 and bool(raw_p[1]))
+                    )
+                    if pname.endswith("_deg") and has_unit:
+                        val_si = math.degrees(val_si)
+                    si[pname] = val_si
                 out = spec["fn"](**si)
                 checks, ok = engverify.verify(problem, si, out)
                 display = {}
@@ -425,6 +434,13 @@ async def run_tool(session, fn, mcp_map=None, ledger=None, state=None,
             workdir = getattr(session, "workdir", "") or ""
             if os.path.isabs(raw_path):
                 full = os.path.normpath(raw_path)
+                if workdir:
+                    base = os.path.normpath(workdir)
+                    if full != base and not full.startswith(base + os.sep):
+                        return (
+                            f"error: absolute path {raw_path!r} escapes workdir {base!r};"
+                            " pass a path inside the project directory"
+                        )
             elif workdir:
                 base = os.path.normpath(workdir)
                 full = os.path.normpath(os.path.join(base, raw_path))
@@ -468,6 +484,12 @@ async def run_tool(session, fn, mcp_map=None, ledger=None, state=None,
                         "label": f"{res.get('path')} (p.{res.get('page', 1)})",
                         "block": res["image_block"],
                     })
+                else:
+                    return (
+                        res.get("summary", "inspect_visual ok")
+                        + " [note: image not attached because 2 images are"
+                        " already queued for this turn; call again separately]"
+                    )
             return res.get("summary", "inspect_visual failed")
         if name == "check_aabb_clash":
             raw_boxes = args.get("boxes_json", "[]")
@@ -511,7 +533,9 @@ async def run_tool(session, fn, mcp_map=None, ledger=None, state=None,
             if not hits:
                 return "no matching MCP tools found"
             return context.clip(json.dumps([
-                {"server": s, "tool": t.get("name"), "name": t.get("name"),
+                {"server": s,
+                 "tool": t.get("_spark_original") or t.get("name"),
+                 "name": t.get("_spark_original") or t.get("name"),
                  "description": str(t.get("description") or "")[:200]}
                 for s, t in hits
             ], ensure_ascii=False))

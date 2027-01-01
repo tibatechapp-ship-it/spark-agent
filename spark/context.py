@@ -13,6 +13,7 @@ Owns the message list and every transformation applied to it:
   (``marked``); other providers cache prefixes automatically.
 """
 
+import asyncio
 import json
 import os
 
@@ -100,8 +101,21 @@ class Context:
         return self.messages[-1:] == [message]
 
     def estimate_prompt_tokens(self):
-        """Conservative ~4 chars/token estimate across the full conversation."""
-        return sum(_message_chars(m) for m in self.messages) // 4
+        """UTF-8-aware token estimate (~4 ASCII chars/tok, ~2 non-ASCII chars/tok)."""
+        total = 0
+        for m in self.messages:
+            chars = _message_chars(m)
+            content = m.get("content")
+            non_ascii = 0
+            if isinstance(content, str):
+                non_ascii = sum(1 for ch in content if ord(ch) > 127)
+            elif isinstance(content, list):
+                for part in content:
+                    if isinstance(part, dict) and part.get("type") not in ("image_url", "input_image"):
+                        txt = str(part.get("text") or "")
+                        non_ascii += sum(1 for ch in txt if ord(ch) > 127)
+            total += chars + non_ascii  # non-ASCII/Arabic counts ~2x ASCII weight
+        return total // 4
 
     def unread(self):
         """Returns tool result messages appended after the last assistant turn."""
@@ -222,10 +236,13 @@ class Context:
                 cut -= 1
             if cut >= 10:
                 try:
-                    notes = await client.chat(
-                        self.messages[:cut] + [{"role": "user", "content": SUMMARY_PROMPT}],
-                        tools=None,
-                        max_tokens=4000,
+                    notes = await asyncio.wait_for(
+                        client.chat(
+                            self.messages[:cut] + [{"role": "user", "content": SUMMARY_PROMPT}],
+                            tools=None,
+                            max_tokens=4000,
+                        ),
+                        180,
                     )
                     summary_text = (notes.text or "").strip()
                     if summary_text:

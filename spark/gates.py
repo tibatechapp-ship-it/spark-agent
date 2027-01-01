@@ -34,6 +34,7 @@ JSON key) is never a failure. All gates switch off together with
 """
 
 import json
+import math
 import os
 import re
 
@@ -68,7 +69,7 @@ _FAMILY_SIGNALS = (
                   "محمل بسيط", "الحمل الموزع"),
      ("reaction", "bending moment", "midspan", "deflection", "ترخيم",
       "عزم", "رد الفعل")),
-    ("cantilever_udl", ("cantilever",), ("deflection", "moment", "ترخيم")),
+    ("cantilever_udl", ("cantilever beam", "كمرة كابولية", "كابولي"), ("deflection", "moment", "ترخيم", "عزم")),
     ("beam_point", ("point load", "concentrated load"),
      ("deflection", "moment", "reaction")),
     ("column_buckling", ("buckling", "euler load", "critical load"), None),
@@ -80,18 +81,18 @@ _FAMILY_SIGNALS = (
     ("rankine_earth_pressure", ("rankine", "earth pressure"), None),
     ("weir_discharge", ("weir",), ("discharge", "flow", "تصرف")),
     ("terzaghi_bearing", ("bearing capacity", "terzaghi"), None),
-    ("consolidation_settlement", ("consolidation", "هبوط التماسك", "تماسك"), ("settlement", "هبوط", "ترسيب")),
+    ("consolidation_settlement", ("consolidation", "هبوط التماسك", "التماسك"), ("settlement", "هبوط", "ترسيب")),
     ("diaphragm_force", ("diaphragm force", "asce 7"), None),
     ("cable_ampacity", ("ampacity",), None),
-    ("short_circuit_current", ("short circuit", "short-circuit", "قصر الدائرة", "تيار قصر", "تيار القصر", "قصر"),
+    ("short_circuit_current", ("short circuit", "short-circuit", "قصر الدائرة", "تيار قصر", "تيار القصر"),
      ("current", "تيار")),
     ("feeder_losses", ("feeder loss",), ("loss", "فقد")),
     ("three_phase_power", ("three-phase", "three phase"),
      ("apparent power", "active power", "reactive", "kva", "power factor",
       "design load", "قدرة")),
     ("voltage_drop", ("voltage drop", "هبوط الجهد"), None),
-    ("pump_power", ("pump power", "pump", "مضخة"),
-     ("power", "قدرة", "motor")),
+    ("pump_power", ("pump power", "pump sizing", "shaft power", "hydraulic power", "قدرة المضخة", "مضخة"),
+     ("power", "قدرة")),
     ("pipe_headloss", ("head loss", "friction loss", "فقد الاحتكاك"), None),
     ("lmtd_heat_exchanger", ("lmtd", "heat exchanger", "مبادل حراري"), None),
     ("duct_friction_loss", ("duct friction", "duct pressure"), None),
@@ -164,7 +165,6 @@ _PROBLEM_QUANTITIES = {
     "feeder_losses": ("P_loss", "P_delivered"),
     "npv_euac": ("npv_cost", "euac"),
     "rankine_earth_pressure": ("P_a", "P_p"),
-    "weir_discharge": ("Q",),
     "fds_mesh_ratio": ("ratio",),
     "terzaghi_bearing": ("q_ult", "q_net", "FS"),
     "consolidation_settlement": ("S",),
@@ -408,9 +408,9 @@ async def red_test_gaps(session, paths, instruction):
 # Gate 4: JSON type gate
 # ---------------------------------------------------------------------------
 _UNIT_KEY_RX = re.compile(
-    r"_(mm|cm|km|m|kN|MN|N|kNm|kN_m|MPa|GPa|kPa|Pa|kW|MW|W|kVA|kV|V|kA|A"
-    r"|kWh|Wh|kg|g|t|m3|m2|L|s|min|h|degC|degF|deg|percent|pct|ohm)"
-    r"(?:_[A-Za-z0-9]+)?$",
+    r"_(mm|cm|km|m|kN|MN|N|kNm|kN_m|MPa|GPa|kPa|Pa|kW|MW|GW|W|kVA|kV|V|kA|A"
+    r"|kWh|MWh|Wh|kg|g|t|m3|m2|L|s|min|h|degC|degF|deg|percent|pct|ohm)"
+    r"(?:_(?:endA|endB|max|min|total|req|reqd|allow|limit|calc|design|actual|net|gross|init|final))?$",
     re.I,
 )
 _BOOL_KEY_RX = re.compile(r"_(ok|passed|pass|valid|satisfied|compliant)$", re.I)
@@ -427,17 +427,28 @@ def _json_key_gaps(path, data, prefix=""):
         return gaps
     for key, value in data.items():
         full_key = f"{prefix}.{key}" if prefix else key
-        if _UNIT_KEY_RX.search(key) and isinstance(value, str):
+        if _UNIT_KEY_RX.search(key) and isinstance(value, bool):
+            gaps.append(
+                f"json-types: {path} key \"{full_key}\" holds a boolean"
+                f" ({value}); unit-suffixed keys must carry JSON numbers"
+            )
+        elif _UNIT_KEY_RX.search(key) and isinstance(value, str):
             stripped = value.strip()
             try:
-                float(stripped.replace(",", "."))
+                parsed_num = float(stripped.replace(",", "."))
             except ValueError:
                 continue  # not numeric at all: not this gate's business
-            gaps.append(
-                f"json-types: {path} key \"{full_key}\" holds the string"
-                f" \"{value}\"; unit-suffixed keys must carry JSON numbers"
-                " (graders parse them numerically)"
-            )
+            if not math.isfinite(parsed_num):
+                gaps.append(
+                    f"json-types: {path} key \"{full_key}\" holds non-finite"
+                    f" string \"{value}\"; use a finite JSON number"
+                )
+            else:
+                gaps.append(
+                    f"json-types: {path} key \"{full_key}\" holds the string"
+                    f" \"{value}\"; unit-suffixed keys must carry JSON numbers"
+                    " (graders parse them numerically)"
+                )
         elif _BOOL_KEY_RX.search(key) and isinstance(value, str) and \
                 value.strip().lower() in ("true", "false"):
             gaps.append(
@@ -470,7 +481,9 @@ async def json_type_gaps(session, paths):
             continue
         try:
             raw = await session.read_file(path)
-            data = json.loads(raw[:200000].decode("utf-8", "replace"))
+            if len(raw) > 2_000_000:
+                continue
+            data = json.loads(raw.decode("utf-8", "replace"))
         except taskbridge.Cancelled:
             raise
         except Exception:  # pylint: disable=broad-exception-caught  # nosec B112
@@ -520,7 +533,7 @@ def final_message_usable(text):
 _CITE_FILE_RX = re.compile(
     # No spaces in the name: a space-allowing class swallows prose ("30 MPa
     # per spec.md" would match "0 MPa per spec.md" as a "file").
-    r"\b[\w][\w.\-]*\.(?:txt|csv|md|json|pdf|xlsx?|xlsm|docx?|pptx?|eml"
+    r"\b[\w\u064B-\u0652\u0670\u0640][\w\u064B-\u0652\u0670\u0640.\-]*\.(?:txt|csv|md|json|pdf|xlsx?|xlsm|docx?|pptx?|eml"
     r"|ifc|dxf|xml|html|zip)\b",
     re.I,
 )
@@ -575,13 +588,14 @@ async def citation_gaps(session, paths, instruction, text):
         return []
     try:
         res = await session.exec(
-            "find . -type f -not -path './.git/*' 2>/dev/null | head -200",
+            "find . -type f -not -path './.git/*' 2>/dev/null | head -5000",
             timeout_sec=30,
         )
         out = (res.get("output") or "") if isinstance(res, dict) else ""
-        known = {ln.strip().lstrip("./").lower() for ln in out.splitlines()
-                 if ln.strip()}
-        known = {os.path.basename(p) for p in known}
+        lines = [ln.strip().lstrip("./").lower() for ln in out.splitlines() if ln.strip()]
+        if len(lines) >= 5000:
+            return []  # truncated listing: stay silent rather than false-fire
+        known = {os.path.basename(p) for p in lines}
     except taskbridge.Cancelled:
         raise
     except Exception as exc:  # pylint: disable=broad-exception-caught
