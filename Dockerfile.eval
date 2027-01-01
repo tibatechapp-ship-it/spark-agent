@@ -25,6 +25,7 @@ ENV PATH="/root/.local/bin:${PATH}" \
 WORKDIR /opt/spark-agent
 COPY scripts/run_ple_29_tasks.sh /opt/spark-agent/scripts/run_ple_29_tasks.sh
 COPY scripts/ple/download_ple_tasks.py /opt/spark-agent/scripts/ple/download_ple_tasks.py
+COPY scripts/ple/harness_digest.py /opt/spark-agent/scripts/ple/harness_digest.py
 COPY scripts/ple_29_tasks_manifest.json /opt/spark-agent/scripts/ple_29_tasks_manifest.json
 RUN chmod 0755 /opt/spark-agent/scripts/run_ple_29_tasks.sh
 

@@ -100,6 +100,17 @@ WORK_DIR="$(cd "$WORK_DIR" && pwd)"
 ENV_FILE="$(cd "$(dirname "$ENV_FILE")" && pwd)/$(basename "$ENV_FILE")"
 chmod 700 "$WORK_DIR"
 
+# Forward the host Git identity so --commit works inside the container.
+GIT_IDENTITY_ARGS=()
+GIT_NAME="${GIT_AUTHOR_NAME:-$(git -C "$ROOT" config user.name || true)}"
+GIT_EMAIL="${GIT_AUTHOR_EMAIL:-$(git -C "$ROOT" config user.email || true)}"
+if [[ -n "$GIT_NAME" && -n "$GIT_EMAIL" ]]; then
+  GIT_IDENTITY_ARGS=(
+    --env "GIT_AUTHOR_NAME=$GIT_NAME" --env "GIT_AUTHOR_EMAIL=$GIT_EMAIL"
+    --env "GIT_COMMITTER_NAME=$GIT_NAME" --env "GIT_COMMITTER_EMAIL=$GIT_EMAIL"
+  )
+fi
+
 echo "==> Building SPARK PLE evaluation tools image: $IMAGE"
 docker build -f "$ROOT/Dockerfile.eval" -t "$IMAGE" "$ROOT"
 
@@ -112,7 +123,8 @@ docker run --rm \
   --env "PLE_WORK_DIR=$WORK_DIR" \
   --env "PLE_ENV_FILE=/run/secrets/ple.env" \
   --env "HOME=$WORK_DIR/home" \
-  --env "HARNESS_BRANCH=${HARNESS_BRANCH:-eval/ple-candidate-v0.3.9}" \
+  --env "HARNESS_BRANCH=${HARNESS_BRANCH:-eval/ple-candidate-v0.3.10}" \
   --env "PLE_SUBMISSION_BRANCH=${PLE_SUBMISSION_BRANCH:-}" \
+  "${GIT_IDENTITY_ARGS[@]}" \
   --workdir "$WORK_DIR" \
   "$IMAGE" "$@"

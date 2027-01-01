@@ -33,15 +33,26 @@ From the repository root:
 ```bash
 PLE_ENV_FILE="$HOME/ple-local.env" bash scripts/docker_eval.sh --preflight-only
 PLE_ENV_FILE="$HOME/ple-local.env" bash scripts/docker_eval.sh --checks-only
-PLE_ENV_FILE="$HOME/ple-local.env" bash scripts/docker_eval.sh
+PLE_ENV_FILE="$HOME/ple-local.env" bash scripts/docker_eval.sh --commit
 ```
 
-The preflight command verifies Docker prerequisites, immutable source pins, Hugging Face access, and all 29 downloaded task folders without making model calls; it requires only `HF_TOKEN`, not model-proxy credentials. The second command runs the 12 programmatic-check tasks (partial artifacts only). The final command runs the full 29-task public development set, validates and grades the resulting artifacts, and executes the official submission check. The run is resumable
+The preflight command verifies Docker prerequisites, immutable source pins, Hugging Face access, and all 29 downloaded task folders without making model calls; it requires only `HF_TOKEN`, not model-proxy credentials. The second command runs the 12 programmatic-check tasks (partial artifacts only). The final command runs the full 29-task public development set, validates and grades the resulting artifacts, commits the artifacts on a separate submission branch, and executes `kit check --env-file ... --cancel-test` on that commit. `--commit` uses the host Git identity (`user.name`, `user.email`) and fails before any task if it is missing. The runner reports `DONE` and prints the checked SHA only when the kit's `check.json` has `ready: true` and a passed `cancel` stage. Without `--commit`, the run stops at that gate with the artifacts left uncommitted in the workspace. The run is resumable
 under `$HOME/ple-workspace`; keep that directory between runs.
 
-The runner checks out the exact PLE evaluator commit and the immutable `eval/ple-candidate-v0.3.9` harness snapshot recorded in `scripts/ple_29_tasks_manifest.json`; it verifies both SHA values before starting any task. It also downloads all task folders from the exact Hugging Face `tasks_revision` in that manifest, verifies each task's expected regular-file count and total byte size, and passes the verified folders to every run, regrade, and artifact replay through `--tasks-dir`. This catches incomplete or expanded downloads before model evaluation and keeps the code and dataset under test stable while the runner branch continues to evolve. It refuses to overwrite tracked local changes or a non-empty non-Git PLE workspace.
+The runner checks out the exact PLE evaluator commit and the immutable `eval/ple-candidate-v0.3.10` harness snapshot recorded in `scripts/ple_29_tasks_manifest.json`; it verifies both SHA values before starting any task. It also downloads all task folders from the exact Hugging Face `tasks_revision` in that manifest, verifies each task's expected regular-file count and total byte size, and passes the verified folders to every run, regrade, and artifact replay through `--tasks-dir`. This catches incomplete or expanded downloads before model evaluation and keeps the code and dataset under test stable while the runner branch continues to evolve. It refuses to overwrite tracked local changes or a non-empty non-Git PLE workspace.
 Override it explicitly with `HARNESS_BRANCH` only when updating the
 manifest pin and runner together in a reviewed change.
+
+The manifest also records `harness_runtime_sha256`, computed by
+`scripts/ple/harness_digest.py` over the runtime files (`serve.py`,
+`harness.py`, `taskbridge.py`, `submission.yaml`, `requirements.txt`,
+`LICENSE`, `spark/`, `configs/`). CI fails when the repository drifts from
+that digest, and the runner fails when the candidate does. To re-pin, cut a
+new immutable `eval/` branch and update the branch, commit, and digest in
+the manifest, runner, wrapper, and tests together.
+
+The Kaggle commit is the submission branch tip printed by the runner: the
+candidate plus `artifacts/` (and any `--model-preset` change).
 
 ## Security boundary
 
@@ -55,5 +66,5 @@ Never mount personal directories or unrelated secrets into the runner.
 
 Building this image does not mean the PLE tasks have run. A successful run
 must produce the official `artifacts/` directory and pass artifact grading
-and `kit check`. Record the exact harness commit, PLE task revision, model
+and `kit check --cancel-test`. Record the exact harness commit, PLE task revision, model
 configuration, task-level outcomes, and artifact hashes with each evaluation.

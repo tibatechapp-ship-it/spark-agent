@@ -38,10 +38,10 @@ def test_harness_pin_matches_manifest():
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
     runner = RUNNER.read_text(encoding="utf-8")
     assert _pin(runner, "EXPECTED_HARNESS_COMMIT") == manifest["harness_commit"]
-    assert manifest["harness_branch"] == "eval/ple-candidate-v0.3.9"
-    assert 'HARNESS_BRANCH="${HARNESS_BRANCH:-eval/ple-candidate-v0.3.9}"' in runner
+    assert manifest["harness_branch"] == "eval/ple-candidate-v0.3.10"
+    assert 'HARNESS_BRANCH="${HARNESS_BRANCH:-eval/ple-candidate-v0.3.10}"' in runner
     wrapper = (ROOT / "scripts" / "docker_eval.sh").read_text(encoding="utf-8")
-    assert 'HARNESS_BRANCH=${HARNESS_BRANCH:-eval/ple-candidate-v0.3.9}' in wrapper
+    assert 'HARNESS_BRANCH=${HARNESS_BRANCH:-eval/ple-candidate-v0.3.10}' in wrapper
 
 
 def test_ple_evaluator_pin_matches_manifest():
@@ -112,3 +112,49 @@ def test_preflight_does_not_require_model_proxy_credentials():
     assert 'if [[ "$arg" == "--preflight-only" ]]' in wrapper
     assert "REQUIRED_KEYS=(HF_TOKEN)" in wrapper
     assert "REQUIRED_KEYS+=(MODEL_PROXY_URL MODEL_PROXY_KEY)" in wrapper
+
+
+def test_pinned_candidate_matches_repository_runtime():
+    import sys
+    sys.path.insert(0, str(ROOT))
+    from scripts.ple.harness_digest import harness_digest
+
+    manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    assert manifest["harness_runtime_sha256"] == harness_digest(ROOT), (
+        "Harness runtime code changed after the evaluation candidate was "
+        "pinned. Cut a new candidate and update the pin "
+        "(docs/DOCKER_EVALUATION.md)."
+    )
+    runner = RUNNER.read_text(encoding="utf-8")
+    assert '"$SCRIPT_DIR/ple/harness_digest.py" "$HARNESS_DIR"' in runner
+    dockerfile = (ROOT / "Dockerfile.eval").read_text(encoding="utf-8")
+    assert "scripts/ple/harness_digest.py" in dockerfile
+
+
+def test_final_gate_matches_operations_runbook(tmp_path):
+    import subprocess
+    import sys
+
+    runner = RUNNER.read_text(encoding="utf-8")
+    operations = (ROOT / "OPERATIONS.md").read_text(encoding="utf-8")
+    assert 'kit check "$HARNESS_DIR" --env-file "$ENV_FILE" --cancel-test' in runner
+    final = operations[operations.index("## 6."):operations.index("## 7.")]
+    assert "kit check ../spark-agent --env-file local.env --cancel-test" in final
+    assert final.index("git commit") < final.index("python -m kit check")
+
+    gate = runner.split("<<'PYEOF'\n", 1)[1].split("\nPYEOF", 1)[0]
+    report = tmp_path / "check.json"
+
+    def passes(payload):
+        report.write_text(json.dumps(payload), encoding="utf-8")
+        return subprocess.run([sys.executable, "-c", gate, str(report)],
+                              capture_output=True).returncode == 0
+
+    ok = [{"name": "cancel", "status": "pass"}]
+    assert passes({"ready": True, "stages": ok})
+    assert not passes({"ready": False, "unready": "uncommitted", "stages": ok})
+    assert not passes({"ready": True, "stages": []})
+    assert not passes({"ready": True, "stages": [{"name": "cancel", "status": "skip"}]})
+    report.unlink()
+    assert subprocess.run([sys.executable, "-c", gate, str(report)],
+                          capture_output=True).returncode != 0

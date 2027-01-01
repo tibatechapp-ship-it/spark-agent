@@ -62,7 +62,7 @@ Offline preflight (no Docker or keys needed; safe to re-run anytime):
 ```bash
 cd ~/work/spark-agent
 python -m pip install -r requirements.txt -r requirements-dev.txt   # dev-only, once
-python -m pytest tests/                # expect: 489 passed, 2 skipped, 5 subtests passed
+python -m pytest tests/                # expect: 491 passed, 2 skipped, 5 subtests passed
 # skips: artifacts/ until the owner commits a real dev-set run, and the
 # PDF-renderer happy path on machines without pdftoppm/ghostscript
 scripts/serve_smoke.sh                 # expect: RESULT: PASS (7/7 checks)
@@ -102,7 +102,7 @@ is needed.
 
 ```bash
 cd ~/work/ple
-uv run python -m kit check ../spark-agent --cancel-test
+uv run python -m kit check ../spark-agent --env-file local.env --cancel-test
 ```
 
 Stages run in order: `submission.yaml`, `model` (settings), `files`,
@@ -156,14 +156,24 @@ Neon/Hydrogen/Helium, high for the rest).
 ```bash
 cd ~/work/ple
 uv run python -m kit artifacts ../spark-agent    # must accept artifacts/
-uv run python -m kit check ../spark-agent --cancel-test
-# THIS run must end with: ready to submit
 
 cd ../spark-agent
 git add -A && git commit -m "Harness + dev artifacts"
+
+cd ../ple
+uv run python -m kit check ../spark-agent --env-file local.env --cancel-test
+# THIS run must end with: ready to submit (uncommitted files prevent it)
+
+cd ../spark-agent
 git push
 git rev-parse HEAD        # record this SHA; it is the submission
 ```
+
+The Docker runner (`scripts/docker_eval.sh --commit`, see
+`docs/DOCKER_EVALUATION.md`) performs steps 5–6 against the pinned
+candidate and ends with the same `kit check --cancel-test` gate. It prints
+the checked commit SHA only when the kit reports ready and the cancel stage
+passed. Use that SHA; any later commit needs the gate again.
 
 Rules the submitted commit must satisfy (the two commands above cover the
 kit checks): `artifacts/` is an unpacked directory committed in the **same

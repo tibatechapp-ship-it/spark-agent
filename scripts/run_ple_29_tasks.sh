@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Turnkey runner to generate, verify, and package all 29 official PLE dev-set artifacts
-# for tibatechapp-ship-it/spark-agent (candidate: eval/ple-candidate-v0.3.9).
+# for tibatechapp-ship-it/spark-agent (candidate: eval/ple-candidate-v0.3.10).
 #
 # Executed inside Dockerfile.eval. On the host, use scripts/docker_eval.sh.
 # Host requirements: Linux x86_64, Docker Engine 28+, >=6 CPUs, >=16.25 GiB
@@ -24,7 +24,7 @@ WORK_DIR="${PLE_WORK_DIR:-$HOME/ple-workspace}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLE_REPO_URL="https://github.com/google-research/ple.git"
 HARNESS_REPO_URL="https://github.com/tibatechapp-ship-it/spark-agent.git"
-HARNESS_BRANCH="${HARNESS_BRANCH:-eval/ple-candidate-v0.3.9}"
+HARNESS_BRANCH="${HARNESS_BRANCH:-eval/ple-candidate-v0.3.10}"
 PLE_DIR="$WORK_DIR/ple"
 HARNESS_DIR="$WORK_DIR/spark-agent"
 ENV_FILE="${PLE_ENV_FILE:-$PLE_DIR/local.env}"
@@ -164,6 +164,25 @@ if [[ "$ACTUAL_HARNESS_COMMIT" != "$EXPECTED_HARNESS_COMMIT" ]]; then
   exit 1
 fi
 
+# Refuse to evaluate a candidate whose runtime code differs from the digest
+# recorded beside this runner (CI checks the same digest against the repo).
+EXPECTED_RUNTIME_DIGEST="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["harness_runtime_sha256"])' "$SCRIPT_DIR/ple_29_tasks_manifest.json")"
+ACTUAL_RUNTIME_DIGEST="$(python3 "$SCRIPT_DIR/ple/harness_digest.py" "$HARNESS_DIR")"
+if [[ "$ACTUAL_RUNTIME_DIGEST" != "$EXPECTED_RUNTIME_DIGEST" ]]; then
+  echo "ERROR: Candidate runtime digest $ACTUAL_RUNTIME_DIGEST does not match the manifest ($EXPECTED_RUNTIME_DIGEST)." >&2
+  echo "Cut a new candidate and update the manifest and runner pin together." >&2
+  exit 1
+fi
+echo "==> Evaluating candidate $HARNESS_BRANCH at $ACTUAL_HARNESS_COMMIT"
+
+# Fail before a multi-hour run if --commit has no Git identity.
+if [[ "$AUTO_COMMIT" -eq 1 ]]; then
+  if ! git -C "$HARNESS_DIR" var GIT_AUTHOR_IDENT >/dev/null 2>&1 || ! git -C "$HARNESS_DIR" var GIT_COMMITTER_IDENT >/dev/null 2>&1; then
+    echo "ERROR: --commit needs a Git identity. Set user.name and user.email (git config --global) on the host." >&2
+    exit 1
+  fi
+fi
+
 # Keep the immutable candidate branch untouched. Generated artifacts and
 # optional model-preset changes belong on a separate submission branch.
 SUBMISSION_BRANCH="${PLE_SUBMISSION_BRANCH:-submission/ple-dev-set-$(date -u +%Y%m%d-%H%M%S)}"
@@ -263,9 +282,34 @@ if [[ "$AUTO_COMMIT" -eq 1 ]]; then
   fi
 fi
 
-# 8. Final official submission gate
+# 8. Final official submission gate (same command as OPERATIONS.md step 6)
 echo "==> Running final official submission check (expect: 'ready to submit') ..."
-(cd "$PLE_DIR" && uv run python -m kit check "$HARNESS_DIR")
+ENTRY_NAME="$(sed -n 's/^name:[[:space:]]*\([a-z0-9-]*\).*/\1/p' "$HARNESS_DIR/submission.yaml")"
+KIT_REPORT="$HOME/.cache/plebench/${ENTRY_NAME:?submission.yaml has no name}/check.json"
+rm -f "$KIT_REPORT"
+(cd "$PLE_DIR" && uv run python -m kit check "$HARNESS_DIR" --env-file "$ENV_FILE" --cancel-test)
 
+# kit check exits 0 even when the entry is unready (for example uncommitted
+# artifacts), so require an explicit ready verdict and a passed cancel stage.
+if ! python3 - "$KIT_REPORT" <<'PYEOF'
+import json, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as fh:
+        report = json.load(fh)
+except (OSError, ValueError) as exc:
+    sys.exit(f"ERROR: Cannot read kit report {sys.argv[1]}: {exc}")
+stages = {s.get("name"): s.get("status") for s in report.get("stages", [])}
+if stages.get("cancel") != "pass":
+    sys.exit(f"ERROR: cancel stage did not pass (status: {stages.get('cancel', 'missing')}).")
+if report.get("ready") is not True:
+    sys.exit(f"ERROR: kit check did not report ready (reason: {report.get('unready') or 'unknown'}).")
+PYEOF
+then
+  echo "NOT READY: fix the reason above. If artifacts are uncommitted, commit them in $HARNESS_DIR on '$SUBMISSION_BRANCH' and rerun with PLE_SUBMISSION_BRANCH='$SUBMISSION_BRANCH' and --artifacts-only (or use --commit)." >&2
+  exit 1
+fi
+
+FINAL_COMMIT="$(git -C "$HARNESS_DIR" rev-parse HEAD)"
 echo ""
-echo "DONE: Review output above for 'ready to submit' and push submission branch '$SUBMISSION_BRANCH' when verified."
+echo "DONE: ready to submit. Candidate $ACTUAL_HARNESS_COMMIT; checked commit $FINAL_COMMIT."
+echo "When verified, push submission branch '$SUBMISSION_BRANCH' and use $FINAL_COMMIT in the Kaggle Writeup."
