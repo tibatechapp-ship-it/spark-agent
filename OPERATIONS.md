@@ -19,7 +19,7 @@ submission.
 
 `artifacts/` holds one genuine task (`data-center-site-model`) produced with
 a local Granite 4.0 H Tiny model on harness commit `6cf3af8`. The guard
-changes in 0.3.14 to 0.3.19 came later and have not been re-run live. The
+changes in 0.3.14 to 0.3.20 came later and have not been re-run live. The
 Writeup, figures, and cover image are in `docs/writeup/submission/`;
 `architecture.png` is one level up in `docs/writeup/`. To submit as is,
 follow section 7 with the SHA of the commit that contains them, and skip
@@ -74,7 +74,7 @@ Offline preflight (no Docker or keys needed; safe to re-run anytime):
 ```bash
 cd ~/work/spark-agent
 python -m pip install -r requirements.txt -r requirements-dev.txt   # dev-only, once
-python -m pytest tests/                # expect: 619 passed, 1 skipped, 5 subtests passed
+python -m pytest tests/                # expect: 622 passed, 1 skipped, 5 subtests passed
 # skip: the PDF-renderer happy path on machines without pdftoppm/ghostscript
 scripts/serve_smoke.sh                 # expect: RESULT: PASS (7/7 checks)
 cd ~/work/ple
@@ -149,13 +149,6 @@ For the current official model allowlist and local-only model comparison rules, 
 
 Kaggle now lists 14 sponsored models, including `claude-opus-5-6` and
 `claude-sonnet-5-6`, which kit commit `40357c9` does not know yet.
-
-Earlier notes in this runbook, with no source recorded, put the models roughly
-at: `gemini-4-neon` 0.52 (best), `claude-opus-5-5` 0.47–0.49,
-`gemini-helium` 0.48 (at ~$3/task — outstanding value for local runs),
-`gemini-4-carbon` 0.47, `gemini-4-hydrogen` 0.44, `gemini-4-argon` 0.41.
-The harness itself shifts a given model by up to ~±0.05 on average (more
-for some Gemini pairings).
 
 Recommended path: run the dev set on `claude-opus-5-5` (declared
 now), `gemini-4-neon`, and optionally

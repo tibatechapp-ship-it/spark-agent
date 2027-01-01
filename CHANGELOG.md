@@ -4,6 +4,22 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.20] - 2027-01-01
+
+Candidate pin: `eval/ple-candidate-v0.3.20`. Tested offline only.
+Suite: `622 passed, 1 skipped, 5 subtests passed`.
+
+### Fixed
+- Unit detection in deliverable text runs in linear time on long numeric
+  sequences.
+- Office files nested in a ZIP deliverable share the archive size cap.
+
+### Security
+- Credentials are redacted from logged exception messages.
+
+### Removed
+- Unsourced reference scores and cost estimates from the model docs.
+
 ## [0.3.19] - 2027-01-01
 
 Fixes taken from an external review. Candidate pin:
