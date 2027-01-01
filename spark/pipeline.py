@@ -354,7 +354,6 @@ async def solve(session):
                 # The catalog is bigger than what keyword selection exposed: give
                 # the model a way to reach every other tool by description, so an
                 # app action is never unreachable.
-                mcp_catalog = pairs
                 extra_tools += [
                     _tool(
                         "mcp_find",
@@ -492,11 +491,6 @@ async def _run_pipeline(
     # projects carry their engineering content in those, not in plain text.
     relevant = []
     try:
-        indexable = tuple(discovery.TEXT_EXT) + tuple(discovery.EXTRACT_EXT)
-        candidates = [
-            p for p in paths
-            if p.lower().endswith(indexable)
-        ]
         text_paths = [
             p for p in paths
             if p.lower().endswith(tuple(discovery.TEXT_EXT))
@@ -693,6 +687,14 @@ async def _run_pipeline(
             verdict = await run_role(session, verifier_client or client,
                                      verdict_ctx, VERIFIER_TOOLS,
                                      until(CHECK_SHARE / 2), state=verifier_state)
+            seen_solves = {(s.get("problem"), json.dumps(s.get("outputs") or {}, sort_keys=True))
+                           for s in state.get("solves") or []}
+            for vs in verifier_state.get("solves") or []:
+                if vs.get("status") == "verified":
+                    sig = (vs.get("problem"), json.dumps(vs.get("outputs") or {}, sort_keys=True))
+                    if sig not in seen_solves:
+                        state["solves"].append(vs)
+                        seen_solves.add(sig)
             await _safe_log(session, f"verifier: {verdict[:1000]}")
             problems = await verify.verify_deliverables(
                 session, plan, summary or session.final_message,

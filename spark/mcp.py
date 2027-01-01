@@ -26,6 +26,9 @@ DIRECT_LIMIT = 30
 # Per-session isolated state: session_key -> {"clients": {}, "alias": {}, "mangled": set()}
 _SESSIONS = {}
 
+_AR_DIACRITICS = re.compile(r"[\u064B-\u0652\u0670\u0640]")
+_AR_FOLD = str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا", "ى": "ي", "ة": "ه"})
+
 _STOP = frozenset(
     "a an and are as at be been being but by for from had has have he her"
     " hers him his if in into is it its of on or our ours she so than that"
@@ -144,7 +147,8 @@ async def list_tools(session):
 
 
 def _tokens(text):
-    return set(re.findall(r"[a-z0-9]+", str(text).lower()))
+    norm = _AR_DIACRITICS.sub("", str(text).lower()).translate(_AR_FOLD)
+    return set(re.findall(r"[a-z0-9\u0621-\u064A]+", norm))
 
 
 def _name_tokens(name):

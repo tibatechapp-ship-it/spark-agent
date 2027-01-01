@@ -12,6 +12,7 @@ Adapted from a contributed unit engine; every formula here is covered by
 tests in ``tests/test_units.py`` with hand-checked values.
 """
 
+import math
 import re
 
 
@@ -35,7 +36,7 @@ BASE = {
     "Pa": (1.0, (-1, 1, -2, 0)), "kPa": (1e3, (-1, 1, -2, 0)),
     "MPa": (1e6, (-1, 1, -2, 0)), "GPa": (1e9, (-1, 1, -2, 0)),
     "W": (1.0, (2, 1, -3, 0)), "kW": (1e3, (2, 1, -3, 0)),
-    "MW": (1e6, (2, 1, -3, 0)),
+    "MW": (1e6, (2, 1, -3, 0)), "GW": (1e9, (2, 1, -3, 0)),
     "J": (1.0, (2, 1, -2, 0)), "kJ": (1e3, (2, 1, -2, 0)),
     "A": (1.0, (0, 0, 0, 1)),
     "V": (1.0, (2, 1, -3, -1)), "kV": (1e3, (2, 1, -3, -1)),
@@ -69,6 +70,11 @@ BASE = {
     "lb": (0.45359237, (0, 1, 0, 0)),
     "lbf": (4.4482216152605, (1, 1, -2, 0)),
     "kip": (4448.2216152605, (1, 1, -2, 0)),
+    "kips": (4448.2216152605, (1, 1, -2, 0)),
+    "kNm": (1e3, (2, 1, -2, 0)),
+    "Nm": (1.0, (2, 1, -2, 0)),
+    "m2": (1.0, (2, 0, 0, 0)),
+    "m3": (1.0, (3, 0, 0, 0)),
     "psi": (6894.757293168, (-1, 1, -2, 0)),
     "ksi": (6894757.293168, (-1, 1, -2, 0)),
     "psf": (47.88025898, (-1, 1, -2, 0)),
@@ -81,7 +87,7 @@ BASE = {
     "BTU": (1055.05585262, (2, 1, -2, 0)),
     "kBTU": (1055055.85262, (2, 1, -2, 0)),
     "MMBTU": (1055055852.62, (2, 1, -2, 0)),
-    "deg": (1.0, ZERO),
+    "deg": (math.pi / 180.0, ZERO),
     "rad": (1.0, ZERO),
 }
 # Exclude case-sensitive milli/mega prefixes from case-insensitive fallback.
@@ -205,4 +211,7 @@ def clean_unit(u):
     The cleaned unit string.
   """
     return (u.replace("²", "^2").replace("³", "^3").replace("⁴", "^4")
-             .replace("**", "^").replace("·", "*").replace(" ", ""))
+             .replace("**", "^").replace("·", "*").replace(" ", "")
+             .replace("kN-m", "kN*m").replace("N-m", "N*m")
+             .replace("kNm", "kN*m").replace("m3", "m^3")
+             .replace("m2", "m^2").replace("m4", "m^4"))

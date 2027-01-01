@@ -15,6 +15,7 @@ time without bound. Nothing here ever raises into the pipeline: a broken
 memory file degrades to no lessons.
 """
 
+import fcntl
 import json
 import os
 
@@ -64,7 +65,12 @@ def record(task_id, discipline, stages, verify_pass, fix_rounds, gaps,
         if parent:
             os.makedirs(parent, exist_ok=True)
         with open(ledger, "a", encoding="utf-8") as fh:
-            fh.write(line + "\n")
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            try:
+                fh.write(line + "\n")
+                fh.flush()
+            finally:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
         return True
     except OSError:
         return False
