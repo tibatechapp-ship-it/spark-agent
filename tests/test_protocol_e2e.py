@@ -76,6 +76,7 @@ async def drive(monkeypatch, script, workdir, *, instruction=INSTRUCTION,
     return evaluator, made[0]
 
 
+@pytest.mark.usefixtures('strict_gates')
 async def test_deliverable(tmp_path, monkeypatch):
     """A full run writes the deliverable and finishes with done."""
     workdir = tmp_path / "container"

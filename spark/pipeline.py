@@ -51,7 +51,7 @@ from .budget import (
     cap_clock,
 )
 from .runner import _exc_note, _safe_log, run_role
-from .tools import READ_ONLY, TOOLS, VERIFIER_TOOLS, _tool
+from .tools import PLANNER_TOOLS, READ_ONLY, TOOLS, VERIFIER_TOOLS, _tool
 
 async def _fingerprints(session, paths):
     """Checksums of deliverable paths that already exist, or None if unknown."""
@@ -108,6 +108,11 @@ def _ranked_files(index, queries, k=12):
             if base_path not in out:
                 out.append(base_path)
     return out
+
+
+def _off(flag):
+    """Ablation switches used by scripts/ablation.py."""
+    return os.environ.get(flag, "0") not in ("", "0", "false", "no")
 
 
 def _parallel_prepass_enabled():
@@ -302,6 +307,54 @@ def _evidence_footer(state, conflicts=()):
     return ("\n\n---\nSPARK evidence\n" + "\n".join(lines)) if lines else ""
 
 
+def _clean_footer(state, footer):
+    """The footer a judge may read: deliverables only, no diagnostics."""
+    if not footer or not gates.advisory():
+        return footer
+    files = sorted(f for f in state.get("files") or ()
+                   if not str(f).startswith(("/tmp/", "tmp/")))  # nosec B108
+    if not files:
+        return ""
+    shown = ", ".join(files[:30]) + (" ..." if len(files) > 30 else "")
+    return "\n\n---\nFiles written: " + shown
+
+
+_DECOR = " *_`#>!.\t\"'"
+_VERDICT_RE = re.compile(
+    r"^(?:(?:final\s+)?(?:verdict|result|status|review|outcome)\s*[:\-]\s*)?"
+    r"PASS(?:ED)?\s*(?:$|[.:!\-\u2014\u2013(]\s*(.*)$)", re.I)
+_DOUBT_RE = re.compile(
+    r"\b(?:but|however|except|missing|fail\w*|gap|gaps|incorrect|wrong|"
+    r"should|must|needs?|fix|error|errors|mismatch|although|though|issue|"
+    r"issues|not)\b", re.I)
+_CALM_RE = re.compile(
+    r"\bno\s+(?:further\s+|remaining\s+|open\s+)?(?:gaps?|issues?|errors?|"
+    r"problems?|defects?)(?:\s+(?:were\s+)?(?:found|remain\w*|identified))?\b",
+    re.I)
+
+
+def _verdict_line(line):
+    text = re.sub(r"[*`]", "", line).strip(_DECOR)
+    return _VERDICT_RE.match(text)
+
+
+def _decorated_pass(text):
+    """Accepts formatted PASS verdicts that carry no reservation."""
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if not lines:
+        return False
+    for at in (0, len(lines) - 1):
+        hit = _verdict_line(lines[at])
+        if not hit:
+            continue
+        rest = [ln for i, ln in enumerate(lines) if i != at]
+        if any(re.match(r"^(?:\d+[.)]|[-*+\u2022])\s", ln) for ln in rest):
+            return False
+        prose = _CALM_RE.sub("", " ".join([hit.group(1) or ""] + rest))
+        return not _DOUBT_RE.search(prose)
+    return False
+
+
 def _is_pass(verdict):
     """Returns True only for an explicit, clean PASS verdict."""
     text = (verdict or "").strip()
@@ -319,7 +372,36 @@ def _is_pass(verdict):
         for ln in lines[:-1]
     ):
         return True
-    return False
+    return _decorated_pass(text)
+
+
+def _conflicts(lg):
+    if gates.advisory() and hasattr(lg, "keyed_conflicts"):
+        return lg.keyed_conflicts()
+    return lg.conflicts()
+
+
+def _reader_tools(session, catalog, task):
+    """Read-only MCP tools for the planner and the reviewer."""
+    if not catalog:
+        return [], {}, []
+    readers = [(s, dict(t)) for s, t in catalog
+               if mcp.is_read_tool(t.get("_spark_original") or t.get("name"))]
+    if not readers:
+        return [], {}, []
+    chosen = [(s, dict(t)) for s, t in mcp.select_readers(readers, task)]
+    defs = mcp.to_openai_tools(chosen, session=session)
+    mapping = {d["function"]["name"]: (s, t) for d, (s, t) in zip(defs, chosen)}
+    if len(readers) > len(chosen):
+        defs = defs + [
+            _tool("mcp_find", "Search the read-only MCP tools of this task;"
+                  " returns each match with its parameter schema.",
+                  query="string"),
+            _tool("mcp_call", "Call one read-only MCP tool found with"
+                  " mcp_find.", server="string", tool="string",
+                  arguments="object", required=("server", "tool")),
+        ]
+    return defs, mapping, readers
 
 
 async def _best_effort(session, reason):
@@ -413,7 +495,7 @@ async def solve(session):
     )
 
     files_note = (
-        "\n\n## Project files\n" + "\n".join(paths[:80])
+        "\n\n## Project files\n" + discovery.listing(paths, 80, task)
         if paths
         else "\n\n## Project files\n(none found; list with bash)"
     )
@@ -442,7 +524,8 @@ async def solve(session):
                         "mcp_find",
                         "Search the task's full MCP tool catalog by describing"
                         " what you need (documents, spreadsheets, email, project"
-                        " apps, CAD); returns matching tools with their servers.",
+                        " apps, CAD) or an exact tool name; returns matching tools"
+                        " with their servers and parameter schemas.",
                         query="string",
                     ),
                     _tool(
@@ -471,6 +554,8 @@ async def solve(session):
     except Exception as exc:  # pylint: disable=broad-exception-caught
         await _safe_log(session, _exc_note("ledger: unavailable", exc))
     state = {"files": set(), "solves": [], "last_gaps": [], "discipline": discipline}
+    if mcp_map:
+        state["mcp"] = True
 
     # A verifier at a different reasoning effort breaks the shared-blind-spot
     # failure mode (worker and verifier from the same model at the same
@@ -556,16 +641,29 @@ async def _run_pipeline(
 ):
     # Plan (a failed planner degrades to planless work).
     plan = ""
-    if client is not None:
+    try:
+        look_tools, look_map, look_catalog = _reader_tools(
+            session, mcp_catalog, task)
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        look_tools, look_map, look_catalog = [], {}, []
+        await _safe_log(session, _exc_note("mcp: readers skipped", exc))
+    look_note = ("\n\n## Task tools\nRead-only MCP tools for this task's apps"
+                 " are available here. Use them to inspect the project data"
+                 " and any work done in those apps." if look_tools else "")
+    if client is not None and not _off("SPARK_NO_PLAN"):
         try:
             plan_ctx = context.Context(
                 prompts.PLANNER.replace("{workdir}", str(session.workdir)),
-                task + files_note,
+                task + files_note + look_note,
             )
             plan_ctx.token_share = 1 - PLAN_SHARE
             plan_ctx.read_only = True
-            plan = await run_role(session, client, plan_ctx, READ_ONLY,
-                                  until(1 - PLAN_SHARE))
+            plan = await run_role(
+                session, client, plan_ctx, PLANNER_TOOLS + look_tools,
+                until(1 - PLAN_SHARE), mcp_map=look_map,
+                mcp_catalog=look_catalog,
+                state={"files": set(), "solves": [], "pending_images": [],
+                       "mcp_read_only": True})
         except Exception as exc:  # pylint: disable=broad-exception-caught
             plan = ""
             await _safe_log(session, _exc_note("plan: failed", exc))
@@ -591,14 +689,18 @@ async def _run_pipeline(
         ]
         if len(paths) > 15 and (text_paths or rich_paths):
             index = retrieval.ProjectIndex()
-            for p in text_paths[:60]:
+            for p in discovery.spread(text_paths, 60, task):
                 try:
                     text = await discovery.preview(session, p, limit=1500)
                 except Exception:  # pylint: disable=broad-exception-caught
                     text = ""
                 if text and not text.startswith("["):
                     index.add_doc(p, text)
-            for p in rich_paths[:20]:
+            indexed = discovery.spread(rich_paths, 40, task)
+            for p in rich_paths:
+                if p not in indexed:  # still findable by its name
+                    index.add_doc(p, re.sub(r"[_\-/.]+", " ", p))
+            for p in indexed:
                 is_sheet = p.lower().endswith((".xlsx", ".xlsm", ".xls"))
                 try:
                     text = await discovery.text_extract(
@@ -635,7 +737,8 @@ async def _run_pipeline(
             await _safe_log(session, _exc_note("prepass: skipped", exc))
 
     # Work (a failed worker keeps its last summary; verification still runs).
-    guidance = disciplines.multi_guidance_for(task, paths)
+    guidance = ("" if _off("SPARK_NO_GUIDANCE")
+                else disciplines.multi_guidance_for(task, paths))
     work_prompt = task
     if guidance:
         work_prompt += "\n\n## Discipline guidance\n" + guidance
@@ -832,7 +935,7 @@ async def _run_pipeline(
     if lg is not None and lg.all():
         line = f"ledger: {len(lg.all())} facts recorded"
         try:
-            conflicts = lg.conflicts()
+            conflicts = _conflicts(lg)
         except Exception:  # pylint: disable=broad-exception-caught
             conflicts = []
         if conflicts:
@@ -865,6 +968,14 @@ async def _run_pipeline(
         try:
             if client is None or not time_for(until(CHECK_SHARE / 2)):
                 break
+            if _off("SPARK_NO_VERIFY"):
+                break
+            early = None
+            if gates.advisory():
+                # Heuristic findings go to the reviewer, who judges them.
+                early = await verify.verify_deliverables(
+                    session, plan, summary or session.final_message,
+                    instruction=task, constraint_ledger=clg, state=state)
             review = (
                 f"## Task\n{task}\n\n## Plan\n{plan or '(no plan)'}\n\n"
                 f"## The engineer's summary\n"
@@ -878,7 +989,7 @@ async def _run_pipeline(
                     lines = [
                         f"- {a.value} vs {b.value} {a.unit or ''}"
                         f" ({a.source_path} {a.detail or ''})".rstrip()
-                        for a, b in lg.conflicts()
+                        for a, b in _conflicts(lg)
                     ]
                 except Exception:  # pylint: disable=broad-exception-caught
                     lines = []
@@ -891,13 +1002,22 @@ async def _run_pipeline(
                 c_rendered = clg.render()
                 if c_rendered:
                     review += (
-                        f"\n\n## Constraint checks (G={clg.hard_gate()})\n"
+                        ("\n\n## Constraint checks recorded by the engineer\n"
+                         if gates.advisory() else
+                         f"\n\n## Constraint checks (G={clg.hard_gate()})\n")
                         + c_rendered
                     )
+            if state.get("advisories"):
+                review += (
+                    "\n\n## Automated hints (often false alarms; report one"
+                    " only if you confirm a real defect)\n"
+                    + "\n".join(f"- {a}" for a in state["advisories"][:20]))
+            review += look_note
             verdict_ctx = context.Context(
                 prompts.VERIFIER.replace("{workdir}", str(session.workdir)), review
             )
-            verifier_state = {"files": set(), "solves": [], "pending_images": []}
+            verifier_state = {"files": set(), "solves": [], "pending_images": [],
+                              "mcp_read_only": True}
             verdict_ctx.token_share = CHECK_SHARE / 2
             seen = {"opened": False}
             # With no file anywhere, the summary itself is all there is to judge.
@@ -906,7 +1026,9 @@ async def _run_pipeline(
                               or (paths and not mcp_map))
 
             def watch(name, args, result, seen=seen):
-                if guards.inspected(name, args, result):
+                if guards.inspected(name, args, result) or (
+                        (name in look_map or name == "mcp_call")
+                        and not str(result).startswith("error:")):
                     seen["opened"] = True
 
             async def review_guard(text, seen=seen):
@@ -923,8 +1045,9 @@ async def _run_pipeline(
                 verdict_ctx.guard_left = 1
             try:
                 verdict = await run_role(session, verifier_client or client,
-                                         verdict_ctx, VERIFIER_TOOLS,
-                                         until(CHECK_SHARE / 2), state=verifier_state)
+                                         verdict_ctx, VERIFIER_TOOLS + look_tools,
+                                         until(CHECK_SHARE / 2), state=verifier_state,
+                                         mcp_map=look_map, mcp_catalog=look_catalog)
             except taskbridge.Cancelled:
                 raise
             except Exception as exc:  # pylint: disable=broad-exception-caught
@@ -940,7 +1063,7 @@ async def _run_pipeline(
                         state["solves"].append(vs)
                         seen_solves.add(sig)
             await _safe_log(session, f"verifier: {verdict[:1000]}")
-            problems = await verify.verify_deliverables(
+            problems = early if early is not None else await verify.verify_deliverables(
                 session, plan, summary or session.final_message,
                 instruction=task, constraint_ledger=clg, state=state,
             )
@@ -991,7 +1114,9 @@ async def _run_pipeline(
                     "A reviewer checked your files and found these"
                     f" gaps:\n"
                     + "\n".join(f"- {g}" for g in gaps)
-                    + "\n\nFix them, then reply with your updated summary."
+                    + "\n\nCheck each one against the task. Fix the real"
+                    " ones; if a reported gap is wrong, keep your work and"
+                    " say why. Then reply with your complete updated summary."
                 ),
             })
             work_ctx.token_share = 0.0
@@ -1045,7 +1170,7 @@ async def _run_pipeline(
     # computations, so the rubric judge reading final_message sees them.
     # A worker that wrapped up mid-tool-call (no closing text) still gets a
     # real summary: the run state says what was produced.
-    conflicts = lg.conflicts() if lg is not None else ()
+    conflicts = _conflicts(lg) if lg is not None else ()
     footer = _evidence_footer(state, conflicts=conflicts)
     base = summary or session.final_message
     if base and not gates.final_message_usable(base):
@@ -1060,6 +1185,9 @@ async def _run_pipeline(
     if not base and state and (state["files"] or state["solves"]):
         base = ("The run ended before the engineer wrote a closing summary;"
                 " the work produced the following.")
+    elif base and footer:
+        await _safe_log(session, "evidence: " + footer.strip()[:1500])
+        footer = _clean_footer(state, footer)
     if base:
         summary = base + footer if footer else base
         session.final_message = summary

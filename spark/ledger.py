@@ -184,6 +184,20 @@ class FactLedger:
             out.extend((first, other) for other in others)
         return out
 
+    def keyed_conflicts(self):
+        """Conflicts between facts that share an explicit quantity key.
+
+        One page or sheet holds many different quantities, so a shared
+        location alone is no evidence of disagreement.
+        """
+        return [(a, b) for a, b in self.conflicts() if a.quantity]
+
+    def resolve(self, quantity=None, source_path="", detail=""):
+        """Drops earlier values of one quantity before its settled value."""
+        key = (("q", _clean_quantity(quantity)) if _clean_quantity(quantity)
+               else ("s", source_path, detail))
+        self._items = [i for i in self._items if _quantity_key(i) != key]
+
     def to_dict(self):
         """Serializes the whole ledger (facts in recording order plus the cap)."""
         return {
@@ -269,7 +283,8 @@ class ConstraintCheck:
                  evidence="", margin=None):
         self.cid = str(cid).strip()
         self.description = str(description).strip()
-        self.kind = "hard" if str(kind).lower() == "hard" else "soft"
+        kind = str(kind).lower().strip()
+        self.kind = kind if kind in ("hard", "finding") else "soft"
         st = str(status).lower().strip()
         self.status = st if st in VALID_STATUSES else "unknown"
         self.evidence = str(evidence or "").strip()

@@ -43,6 +43,14 @@ import taskbridge
 from . import disciplines, engineering, units
 
 
+def advisory():
+    """Whether heuristic gates inform the reviewer instead of forcing fixes.
+
+    On by default; ``SPARK_STRICT_GATES=1`` restores the blocking behavior.
+    """
+    return os.environ.get("SPARK_STRICT_GATES", "0") in ("", "0", "false", "no")
+
+
 def _enabled():
     """Whether the phase-1 gates run (default on; ``SPARK_PHASE1_GATES=0`` off)."""
     return os.environ.get("SPARK_PHASE1_GATES", "1") not in ("", "0", "false", "no")
@@ -431,6 +439,15 @@ def verified_value_gaps(deliverable_text, solves):
         if any(_close(si, value) for si, _v, _u in relevant for value in values):
             continue  # a same-dimension value agrees with a solve
         _si, v, u = relevant[0]
+        if advisory():
+            gaps.append(
+                "verified-value: the deliverables state"
+                f" {v:.6g} {u or '(unitless)'} near {key}; a solver run gave"
+                f" {values[0]:.6g} (SI). These may be different quantities"
+                " (a total, another case, the task's own method); check"
+                " before treating it as an error")
+            reported.add(group["idx"])
+            continue
         gaps.append(
             "verified-value: the deliverables state"
             f" {v:.6g} {u or '(unitless)'} for {key} but the verified"

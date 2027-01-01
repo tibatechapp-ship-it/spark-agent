@@ -37,6 +37,7 @@ PARALLEL_SAFE_TOOLS = frozenset({
 })
 COMPACT_MIN_MESSAGES = 24  # a shorter conversation is never summarized
 COMPACT_KEEP_RECENT = 12  # newest messages always kept verbatim
+MAX_RECOVERIES = 2  # cleaned-up retries after a rejected model call
 
 
 def _resolve_loop_limit():
@@ -111,7 +112,32 @@ def _exc_note(where, exc):
     return note
 
 
-async def _compact(session, client, ctx):
+def _hidden_tokens(messages):
+    """Estimated size of replayed reasoning the visible estimate misses."""
+    return sum(context.reasoning_chars(m) for m in messages) // 4
+
+
+async def _notes_in_place(session, client, messages, tools):
+    """Asks for notes inside the live conversation, reasoning included.
+
+    The flattened transcript cannot carry Claude's thinking blocks, where a
+    max-effort model often keeps the facts it gathered.
+    """
+    ask = list(messages) + [{"role": "user", "content": context.SUMMARY_PROMPT
+                             + " Reply with the notes only; call no tool."}]
+    try:
+        reply = await asyncio.wait_for(
+            context.quick_chat(client, ask, tools, tool_choice="none",
+                               max_tokens=16000), 600)
+    except (taskbridge.Cancelled, TokenBudgetExhausted):
+        raise
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        await _safe_log(session, _exc_note("context: in-place notes failed", exc))
+        return ""
+    return (reply.text or "").strip()
+
+
+async def _compact(session, client, ctx, tools=None, need=0):
     """Compacts a long conversation in two tiers, preserving pairing.
 
   Tier 1 truncates the older half of long tool results
@@ -130,9 +156,31 @@ async def _compact(session, client, ctx):
   Returns:
     Whether any compaction happened.
   """
+    before = ctx.estimate_prompt_tokens() if need else 0
+    trimmed = False
     if ctx.shorten():  # tier 1: truncate old long tool results
         await _safe_log(session, "context: truncated old tool results")
-        return True
+        if not need:
+            return True
+        trimmed = True
+        while before - ctx.estimate_prompt_tokens() < need:
+            if not _has_old_results(ctx) or not ctx.shorten():
+                break
+        if before - ctx.estimate_prompt_tokens() >= need:
+            return True
+    done = await _summarize(session, client, ctx, tools)
+    return done or trimmed
+
+
+def _has_old_results(ctx):
+    unread = {id(m) for m in ctx.unread()}
+    return any(m.get("role") == "tool" and id(m) not in unread
+               and len(m.get("content") or "") > 2 * context.CUT_KEEP
+               for m in ctx.messages)
+
+
+async def _summarize(session, client, ctx, tools=None):
+    """Tier 2 of :func:`_compact`: replaces old exchanges with notes."""
     messages = ctx.messages
     if len(messages) < COMPACT_MIN_MESSAGES:
         return False
@@ -158,6 +206,18 @@ async def _compact(session, client, ctx):
     block = messages[2:cutoff]
     if len(block) < 8:
         return False
+    summary = ""
+    if tools and isinstance(client, llm.ModelClient):
+        try:
+            summary = await _notes_in_place(
+                session, client, messages[:cutoff], tools)
+        except TokenBudgetExhausted:
+            return False
+    if summary:
+        _replace_with_notes(messages, cutoff, summary)
+        await _safe_log(
+            session, f"context: compacted {len(block)} messages into notes")
+        return True
     lines = []
     for m in block:
         content = m.get("content")
@@ -197,6 +257,14 @@ async def _compact(session, client, ctx):
     summary = (reply.text or "").strip()
     if not summary:
         return False
+    _replace_with_notes(messages, cutoff, summary)
+    await _safe_log(
+        session, f"context: compacted {len(block)} messages into notes"
+    )
+    return True
+
+
+def _replace_with_notes(messages, cutoff, summary):
     messages[2:cutoff] = [{
         "role": "user",
         "content": (
@@ -205,10 +273,19 @@ async def _compact(session, client, ctx):
             + summary
         ),
     }]
-    await _safe_log(
-        session, f"context: compacted {len(block)} messages into notes"
-    )
-    return True
+
+
+def _recoverable(client, exc):
+    """Whether a failed model call may succeed on a cleaned conversation."""
+    if not isinstance(client, llm.ModelClient):
+        return False
+    status = getattr(exc, "status_code", None)
+    if status in (401, 403, 404):
+        return False
+    if status is not None:
+        return status in (400, 413, 422)
+    # Connection outages already had their retries.
+    return not isinstance(exc, llm.openai.APIConnectionError)
 
 
 async def _safe_tool(session, fn, *args, **kwargs):
@@ -290,6 +367,7 @@ async def run_role(session, client, ctx, tools, until, final=False,
     nudges, head, best, compacted_at = 0, "", "", 0
     held = ""  # the answer an advisory reminder interrupted
     fail_streaks = {}
+    recoveries, calm = 0, False
     budget = getattr(client, "token_budget", None)
     if not hasattr(budget, "reached"):
         budget = None
@@ -328,8 +406,11 @@ async def run_role(session, client, ctx, tools, until, final=False,
             except Exception as exc:  # pylint: disable=broad-exception-caught
                 await _safe_log(session, _exc_note("context: compact failed", exc))
         try:
+            sent_estimate = ctx.estimate_prompt_tokens()
             call = (context.quick_chat(client, ctx.marked(), tools, tool_choice="none")
                     if wrap_up else
+                    context.quick_chat(client, ctx.marked(), tools, tool_choice="auto")
+                    if calm else
                     client.chat(ctx.marked(), tools, tool_choice="auto"))
             reply = await asyncio.wait_for(call, timeout)
         except asyncio.TimeoutError:
@@ -346,6 +427,17 @@ async def run_role(session, client, ctx, tools, until, final=False,
                 compacted_at = ctx.estimate_prompt_tokens()
                 continue
             return fallback()  # nothing left to shorten: answer so far
+        except taskbridge.Cancelled:
+            raise
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            if recoveries >= MAX_RECOVERIES or not _recoverable(client, exc):
+                raise
+            recoveries += 1
+            await _safe_log(session, _exc_note(
+                f"model: recovering ({recoveries}/{MAX_RECOVERIES})", exc))
+            ctx.sanitize(deep=recoveries > 1)
+            calm = True
+            continue
         text = head + reply.text
         if text:
             best = text
@@ -390,16 +482,18 @@ async def run_role(session, client, ctx, tools, until, final=False,
                     return text
                 return fallback() if wrap_up else text
             nudges, head = nudges + 1, text
-            ctx.add({
-                "role": "user",
-                "content": (
-                    "Your reply was cut off; continue where it stopped."
-                    if cut
-                    else "Continue, and finish with your answer."
-                ),
-            })
+            note = ("Your reply was cut off; continue where it stopped."
+                    if cut else "Continue, and finish with your answer.")
+            if cut and not reply.text and isinstance(client, llm.ModelClient):
+                # All output went to reasoning: repeating the same request
+                # would burn the same budget again.
+                calm = True
+                note = ("You ran out of output before acting. Take the next"
+                        " concrete step now with a tool call, in smaller"
+                        " pieces, and keep intermediate work in files.")
+            ctx.add({"role": "user", "content": note})
             continue
-        nudges, head = 0, ""
+        nudges, head, calm = 0, "", False
         ctx.add(turn)
         calls = turn["tool_calls"]
         for call in calls:
@@ -476,7 +570,16 @@ async def run_role(session, client, ctx, tools, until, final=False,
                 max(20000, COMPACT_TOKENS // 4), max(1, COMPACT_TOKENS // 2))):
             # Proactive compaction: keep the worker's own findings alive on
             # long runs instead of shredding them on the next overflow 400.
-            if await _compact(session, client, ctx):
-                compacted_at = ctx.estimate_prompt_tokens()
+            # The endpoint also counts reasoning and tool schemas the
+            # estimate misses; measure that gap so the next compaction waits
+            # for real growth.
+            hidden = max(0, reply.usage[0] - sent_estimate)
+            reasoning = _hidden_tokens(ctx.messages)
+            need = COMPACT_TOKENS // 4 if hidden else 0
+            if await _compact(session, client, ctx, tools=tools, need=need):
+                left_reasoning = _hidden_tokens(ctx.messages)
+                if reasoning:
+                    hidden = int(hidden * (0.2 + 0.8 * left_reasoning / reasoning))
+                compacted_at = ctx.estimate_prompt_tokens() + hidden
             else:
                 compacted_at = reply.usage[0]

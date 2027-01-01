@@ -988,9 +988,23 @@ def _in_output_dir(path, root, workdir, named):
     return folder not in bases and any(os.path.dirname(n) == folder for n in named)
 
 
+def _route(state, gaps):
+    """Sends heuristic gaps to the reviewer, or returns them when strict."""
+    if state is None or not gates.advisory():
+        return list(gaps)
+    notes = state.setdefault("advisories", [])
+    notes.extend(g for g in gaps if g not in notes)
+    return []
+
+
 def _calc_gaps_once(instruction, state):
     """Standard-calc gaps not already sent to an earlier fix round."""
     gaps = gates.standard_calc_gaps(instruction, state.get("solves") or [])
+    if gates.advisory():
+        return _route(state, [
+            g.split("; call solve_engineering")[0]
+            + "; confirm the calculation was done with the task's method"
+            for g in gaps])
     rounds = state.get("fix_rounds")
     if not isinstance(rounds, list):
         return gaps
@@ -1033,6 +1047,12 @@ async def verify_deliverables(session, plan, summary, instruction="",
     thrown (a cancellation still propagates).
   """
     gate_problems = hard_gate_problems(constraint_ledger)
+    if state is not None and gates.advisory():
+        state["advisories"] = []
+        gate_problems = _route(state, [
+            g + " (a defect only if it concerns the engineer's own design;"
+            " a violation found in an existing design under review is a"
+            " valid finding)" for g in gate_problems])
     try:
         workdir = getattr(session, "workdir", "") or ""
         text = "\n".join(part for part in (plan, summary) if isinstance(part, str))
@@ -1068,6 +1088,8 @@ async def verify_deliverables(session, plan, summary, instruction="",
                 extra_gates += _calc_gaps_once(instruction, state)
             if had_paths:
                 return gate_problems + extra_gates
+            if state is not None and state.get("mcp"):
+                return gate_problems + extra_gates  # work lives in the apps
             return gate_problems + extra_gates + [
                 "note: no deliverable path recognized in the plan or summary;"
                 " check the task's requested files exist"
@@ -1120,6 +1142,21 @@ async def verify_deliverables(session, plan, summary, instruction="",
         if instr.strip():
             # Without an instruction the plan is the only source of truth.
             drop = drop | {p for p in outside if status.get(p, ("",))[0] == "missing"}
+            if state is not None and gates.advisory():
+                # A path only the first plan guessed is not a requirement
+                # once the task names its outputs or other work was delivered.
+                kept = set(extract_paths(summary or "", root))
+                kept_names = {os.path.basename(p) for p in kept}
+                kept_names |= {os.path.basename(n) for n in named}
+                delivered = bool(named) or any(
+                    status.get(p, ("",))[0] == "ok" and (
+                        p in kept or os.path.basename(p) in kept_names)
+                    for p in paths)
+                if delivered or state.get("mcp"):
+                    drop = drop | {
+                        p for p in loose
+                        if status.get(p, ("",))[0] == "missing"
+                        and os.path.basename(p) not in kept_names}
         paths = [p for p in paths if p not in drop]
         if not paths and named and not members:
             # Every plan path was noise: check what the instruction names.
@@ -1166,7 +1203,7 @@ async def verify_deliverables(session, plan, summary, instruction="",
             solves = state.get("solves") or []
             gate_text = await _gate_text(session, paths)
             problems += _calc_gaps_once(instruction, state)
-            problems += gates.verified_value_gaps(gate_text, solves)
+            problems += _route(state, gates.verified_value_gaps(gate_text, solves))
             problems += await gates.red_test_gaps(session, paths, instruction)
             problems += await gates.json_type_gaps(session, paths)
             problems += await gates.citation_gaps(

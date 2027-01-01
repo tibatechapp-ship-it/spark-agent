@@ -293,6 +293,7 @@ async def test_worker_without_closing_text_gets_state_summary(
     assert session.final_message == summary
 
 
+@pytest.mark.usefixtures('strict_gates')
 async def test_worker_failure_keeps_final_message_and_verifies(
     tmp_path, monkeypatch
 ):
@@ -327,6 +328,7 @@ async def test_worker_failure_keeps_final_message_and_verifies(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures('strict_gates')
 async def test_worker_failure_fix_round_recovers(tmp_path, monkeypatch):
     session = FakeSession(
         "Write report.md about the load.", workdir=str(tmp_path)
@@ -371,6 +373,7 @@ async def test_solve_never_raises_without_model(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures('strict_gates')
 async def test_solve_survives_inventory_failure(tmp_path, monkeypatch):
     session = FakeSession("Write report.md.", workdir=str(tmp_path))
 

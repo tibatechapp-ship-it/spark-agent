@@ -231,6 +231,7 @@ def test_calc_gate_signals():
     assert "column_buckling" in _families("Find the critical buckling load of the column.")
 
 
+@pytest.mark.usefixtures('strict_gates')
 async def test_repeated_calc_gap_sent_once(tmp_path):
     _put(tmp_path, "r.md")
     sess = FakeSession(workdir=tmp_path)

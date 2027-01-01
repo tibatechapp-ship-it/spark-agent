@@ -286,8 +286,8 @@ _PACKS = {
     ),
     "electrical": (
         "Electrical checks. Units: V, A, kW, kVA, Ω, m. Aggregate loads per"
-        " NEC 220 demand factors; continuous loads ×1.25 (NEC 215.2,"
-        " 210.20). Voltage drop VD ≈ 2·L·I·(R·cosφ+X·sinφ) single-phase,"
+        " the task's basis, else NEC 220; continuous loads ×1.25 (NEC"
+        " 215.2, 210.20) unless the task sets another basis. Voltage drop VD ≈ 2·L·I·(R·cosφ+X·sinφ) single-phase,"
         " √3·L·I·(R·cosφ+X·sinφ) three-phase; keep ≈3% branch, 5% combined (NEC 215.2, 210.19"
         " notes). Ampacity from NEC 310.15 tables with ambient-temperature"
         " and conduit-fill derating; kVA = kW/pf. Verify protection ratings,"
@@ -300,7 +300,7 @@ _PACKS = {
     ),
     "mechanical": (
         "Mechanical checks. Units: kW, L/s, kPa, °C, kg/s. Heat balance"
-        " Q = ṁ·cp·ΔT; equipment capacity ≥ peak load with margin. Pressure"
+        " Q = ṁ·cp·ΔT; equipment capacity ≥ peak load plus any required margin. Pressure"
         " drop ΔP = f·(L/D)·(ρ·v²/2) (Darcy); pump power P = ρ·g·H·Q/η"
         " checked against the pump curve; cooling tower approach ="
         " cold-water temperature − wet bulb. Apply ASHRAE 90.1 efficiencies"
@@ -359,18 +359,28 @@ def multi_guidance_for(instruction, paths=()):
     secondary = detect_secondary(instruction, paths)
     if secondary and secondary in _PACKS and secondary != primary:
         parts.append("Cross-discipline check — " + _PACKS[secondary])
+    if parts:
+        parts.insert(0, PRECEDENCE_NOTE)
     parts.append(PLE_GATE_NOTE.strip())
     return "\n\n".join(parts)
 
 
+PRECEDENCE_NOTE = (
+    "The notes below are generic reminders. The task instruction, its"
+    " criteria, and the project documents override them wherever they differ."
+)
+
 PLE_GATE_NOTE = (
-    " Two-stage scoring gate (s = 0.4*p + 0.6*G*O'): "
-    "Stage 1 — satisfy EVERY hard safety, code, clearance, and unit constraint "
-    "so G=1 (one broken hard constraint caps the score at 0.4). Record each "
-    "hard/soft check with check_constraint. "
-    "Stage 2 — once G=1 holds, optimize the objective (cost, margin, efficiency, "
-    "completeness) toward the best feasible solution (O' -> 1.0). "
-    "Verify whether deliverables must be packaged into submission.zip."
+    " Scoring: follow the criteria this task states. On design and"
+    " optimization tasks, first satisfy EVERY hard safety, code, clearance,"
+    " and unit constraint (some tasks score s = 0.4*p + 0.6*G*O'; G=1 needs all, and one"
+    " broken hard constraint caps the score at 0.4), then optimize exactly"
+    " the objective the task names. When that objective is least cost, mass,"
+    " or length, extra margin beyond the requirement loses points. Record"
+    " checks with check_constraint. On review, audit, or reply tasks, a"
+    " violation in the existing design is a finding to report"
+    " (kind=finding), not something to fix. Verify whether deliverables"
+    " must be packaged into submission.zip."
 )
 
 

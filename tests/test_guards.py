@@ -1,4 +1,5 @@
 """Guards on uninspected verdicts, read-only roles, inputs and fix rounds."""
+import pytest
 
 import asyncio
 import json
@@ -37,6 +38,7 @@ READ = call("read_file", path="report.md")
 
 # (a) verifier
 
+@pytest.mark.usefixtures('strict_gates')
 def test_blind_pass_is_not_a_clean_pass(monkeypatch, tmp_path):
     out, state, model = run(monkeypatch, tmp_path, "Write report.md.", [
         reply("plan"), WRITE, reply("done"), reply("PASS"), reply("PASS")])
@@ -46,6 +48,7 @@ def test_blind_pass_is_not_a_clean_pass(monkeypatch, tmp_path):
     assert "Verification: not confirmed" in out and "passed" not in out
 
 
+@pytest.mark.usefixtures('strict_gates')
 def test_pass_after_opening_counts(monkeypatch, tmp_path):
     out, state, _ = run(monkeypatch, tmp_path, "Write report.md.", [
         reply("plan"), WRITE, reply("done"), reply("PASS"), READ, reply("PASS")])
@@ -173,6 +176,7 @@ def test_unchanged_fix_round_is_sent_back(monkeypatch, tmp_path):
     assert "unchanged_after_fix" not in state["fix_rounds"][-1]
 
 
+@pytest.mark.usefixtures('strict_gates')
 def test_persistently_unchanged_fix_is_reported(monkeypatch, tmp_path):
     out, state, _ = run(monkeypatch, tmp_path, "Write report.md.", [
         reply("plan"), WRITE, reply("done"), reply("1. gap"),
@@ -288,6 +292,7 @@ def test_nonzero_inspection_and_unknown_writers():
     assert not guards.may_write("cat a | grep b")
 
 
+@pytest.mark.usefixtures('strict_gates')
 def test_later_real_fix_clears_stale_note(monkeypatch, tmp_path):
     out, state, _ = run(monkeypatch, tmp_path, "Write report.md.", [
         reply("plan"), WRITE, reply("done"), reply("1. gap"),

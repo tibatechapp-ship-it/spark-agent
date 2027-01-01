@@ -238,7 +238,8 @@ def steel_tension_lrfd(Ag, An, Fu, Fy, U, Tu):
     }
 
 
-def aabb_clash_check(boxes, min_clearance=0.0, tolerance=0.001):
+def aabb_clash_check(boxes, min_clearance=0.0, tolerance=0.001,
+                     mode="euclidean"):
     """Checks pairwise 3D AABB clashes and clearance violations for MEP/BIM routing.
 
   Each box is a dict ``{"name", "x0", "y0", "z0", "x1", "y1", "z1"}`` (in metres).
@@ -256,6 +257,9 @@ def aabb_clash_check(boxes, min_clearance=0.0, tolerance=0.001):
         raise EngineeringError("min_clearance must be a finite non-negative number") from exc
     if not math.isfinite(clr) or clr < 0.0:
         raise EngineeringError("min_clearance must be a finite non-negative number")
+    mode = str(mode or "euclidean").strip().lower()
+    if mode not in ("euclidean", "axis", "facing"):
+        raise EngineeringError("mode must be euclidean, axis, or facing")
     norm = []
     for index, b in enumerate(boxes):
         if not isinstance(b, dict):
@@ -285,6 +289,11 @@ def aabb_clash_check(boxes, min_clearance=0.0, tolerance=0.001):
             gy = max(by0 - ay1, ay0 - by1, 0.0)
             gz = max(bz0 - az1, az0 - bz1, 0.0)
             gap = math.sqrt(gx * gx + gy * gy + gz * gz)
+            if mode == "axis":
+                gap = max(gx, gy, gz)
+            elif mode == "facing":
+                apart = [g for g in (gx, gy, gz) if g > 0.0]
+                gap = float("inf") if len(apart) > 1 else max(gx, gy, gz)
             min_gap = min(min_gap, gap)
             overlap = min(min(ax1, bx1) - max(ax0, bx0),
                           min(ay1, by1) - max(ay0, by0),
@@ -931,7 +940,10 @@ TOOLS = {
                     "utilization": DIMLESS},
         "formulas": ["required=f_cont*I_load", "available=I_base*f_temp*f_adj",
                      "margin=available-required", "utilization=required/available"],
-        "assumptions": ["NEC-style continuous load factor f_cont (commonly 1.25)",
+        "assumptions": ["conservative: stacks f_cont on top of derating. NEC"
+                        " 215.2(A)(1) checks them separately: f_cont*I_load"
+                        " <= I_base (f_temp=f_adj=1) AND I_load <= derated"
+                        " (f_cont=1). Use the task's own basis and factor",
                         "f_temp is the ambient temperature correction factor",
                         "f_adj is the conduit/bundling adjustment factor",
                         "margin >= 0 means the conductor is adequate"],
@@ -946,6 +958,8 @@ TOOLS = {
                      "I_peak=sqrt(2)*I_sc*(1+exp(-pi/(X/R)))"],
         "assumptions": ["balanced three-phase bolted fault at the point of supply",
                         "Z is the positive-sequence source impedance magnitude",
-                        "I_peak is the first-cycle peak with DC-offset decay"],
+                        "I_peak is the first-cycle peak with DC-offset decay",
+                        "utility/transformer source only: add motor, generator"
+                        " and inverter contributions the task includes"],
     },
 }

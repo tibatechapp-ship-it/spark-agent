@@ -96,6 +96,17 @@ def _message_chars(message):
     return total
 
 
+def reasoning_chars(message):
+    """Size of provider reasoning blocks replayed with an assistant turn."""
+    fields = message.get("provider_specific_fields")
+    blocks = message.get("thinking_blocks") or (
+        fields.get("thinking_blocks") if isinstance(fields, dict) else None)
+    blocks = blocks or message.get("reasoning_details")
+    if not blocks:
+        return 0
+    return len(json.dumps(blocks, default=str))
+
+
 class Context:
     """One role's conversation: a message list plus its transformations."""
 
@@ -200,9 +211,41 @@ class Context:
                         "cache_control": {"type": "ephemeral"},
                     }],
                 }
+            elif isinstance(content, list) and any(
+                    isinstance(p, dict) and p.get("type") == "text"
+                    for p in content):
+                # Gateways honor the mark on a content block, not on the
+                # message that holds an image.
+                at = max(n for n, p in enumerate(content)
+                         if isinstance(p, dict) and p.get("type") == "text")
+                parts = list(content)
+                parts[at] = {**parts[at], "cache_control": {"type": "ephemeral"}}
+                out[i] = {**message, "content": parts}
             else:
                 out[i] = {**message, "cache_control": {"type": "ephemeral"}}
         return out
+
+    def sanitize(self, deep=False):
+        """Removes what endpoints most often reject in a long conversation."""
+        self.limit_images(keep=0, limit=0)
+        for idx, message in enumerate(self.messages):
+            content = message.get("content")
+            if isinstance(content, list):
+                text = "\n".join(str(p.get("text") or "") for p in content
+                                 if isinstance(p, dict))
+                self.messages[idx] = {**message, "content": text or "(empty)"}
+            elif message.get("role") == "tool" and not content:
+                self.messages[idx] = {**message, "content": "(no output)"}
+        if deep:
+            # Keep only plain turns; a malformed provider field cannot survive.
+            last = max((n for n, m in enumerate(self.messages)
+                        if m.get("role") == "assistant"), default=-1)
+            for idx, message in enumerate(self.messages):
+                if message.get("role") == "assistant" and idx != last:
+                    self.messages[idx] = {
+                        k: v for k, v in message.items()
+                        if k in ("role", "content", "tool_calls")}
+            self.shorten()
 
     def shorten(self, keep_recent=0):
         """Truncates older long tool results to ``CUT_KEEP``.

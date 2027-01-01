@@ -602,3 +602,12 @@ class MockEvaluator:
         except taskbridge.Cancelled:
             result.update(ok=False, error="cancelled")
         return result
+
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture
+def strict_gates(monkeypatch):
+    """Runs a test with the opt-in blocking gates and diagnostic footer."""
+    monkeypatch.setenv("SPARK_STRICT_GATES", "1")

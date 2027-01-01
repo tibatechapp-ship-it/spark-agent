@@ -55,7 +55,7 @@ can be rendered, cropped, and inspected visually, with a text-only fallback. \
 The worker stops with 25% of the time or token budget left.
 - **Verify and fix.** A fresh verifier conversation re-reads the deliverables \
 and recomputes numbers. Programmatic checks confirm paths, formats, and \
-XLSX/DOCX/IFC structure. Gaps go back to the worker for at most two fix rounds.
+XLSX/DOCX/IFC structure; heuristic findings reach the verifier as hints. Gaps go back to the worker for at most two fix rounds.
 - **Deliver.** Every stage degrades on failure, so the harness returns the \
 best result so far and files already written still count.
 
