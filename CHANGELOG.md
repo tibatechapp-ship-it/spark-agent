@@ -4,6 +4,32 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.12] - 2027-01-01
+
+Fixes from a full code review. Candidate pin: `eval/ple-candidate-v0.3.12`.
+
+### Added
+- Cumulative per-task token budget (`SPARK_TOKEN_BUDGET`, default 90M)
+  shared by all model calls and split across stages like time.
+- `SPARK_DEV_TIME_LIMIT_SEC` for shorter local runs (off by default) and
+  `SPARK_REASONING_EFFORT=off`.
+
+### Fixed
+- Streamed Claude thinking fragments are merged and keep their signature.
+- Longer outage retries; a failed verifier no longer skips the
+  programmatic checks; unexpected tool errors become tool results.
+- Plain tool loops compact on overflow; failed summaries back off.
+- Wrap-up and summary calls use medium effort; remarks made beside tool
+  calls no longer replace a finished summary or count as review findings.
+- Image rejection on any status, smaller output limits, and more context
+  overflow messages are handled.
+- An untouched starter file at the deliverable path no longer silences the
+  delivery reminder.
+- Fewer false gaps from input files, machine-read data, stale solves, and
+  incidental keywords; a repeated standard-calculation gap is sent once.
+- Touching boxes are not clashes; duct friction uses the equivalent-duct
+  velocity; discipline detection weighs the stated role.
+
 ## [0.3.9] - 2027-01-01
 
 ### Fixed
@@ -44,7 +70,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ple-bench.com submission is closed, so `OPERATIONS.md` now ends at the
   Kaggle Writeup, the repository URL, and the 40-character commit SHA.
   The offline suite expectation is
-  `501 passed, 2 skipped, 5 subtests passed` after the runbook and
+  `534 passed, 2 skipped, 5 subtests passed` after the runbook and
   checklist checks.
   `ROADMAP.md` records the 2027-01-05 competition gate ahead of the later
   M2/M3 dates.

@@ -31,6 +31,7 @@ import io
 import json
 import os
 import re
+import time
 import zipfile
 import xml.etree.ElementTree as ET
 
@@ -464,6 +465,17 @@ _UNIT_TOKEN_RX = re.compile(
     r"|kVA|kV|V\b|kA|A\b|kWh|BTU|kg|km|mm|cm|ft|in\b|deg|%|°C|°F)",
     re.I,
 )
+_NAMED_UNITS = (r"kN(?:[·*/-]?m2?)?|MN|kips?|lbf?|kPa|MPa|GPa|Pa|ksi|psi|psf|ksf"
+                r"|kWh|MWh|kW|MW|kVA|kVAr|kV|kA|BTU|kg|km|mm|cm|ft|cfm|gpm|rpm"
+                r"|m[23²³]|degC|degF|°C|°F|%")
+# A unit carried by a name or header: "depth_mm", "Pressure (kPa)", "[mm]".
+_NAMED_UNIT_RX = re.compile(
+    r"(?<=[A-Za-z0-9])_(?:" + _NAMED_UNITS + r")(?![A-Za-z0-9])"
+    r"|[(\[]\s*(?:in\s+)?(?:" + _NAMED_UNITS + r"|(?-i:m|N|W|V|A|L))"
+    r"(?:\s*[/·*^.-]\s*\w+)*\s*[)\]]",
+    re.I,
+)
+_PROSE_FORMATS = (".md", ".txt", ".html")
 # A deliverable shorter than this is a note, not a memo: content checks off.
 _MIN_CONTENT_SCAN_CHARS = 2000
 
@@ -497,8 +509,9 @@ def content_gap_problems(text, path, instruction=""):
             " deliverable must carry numbers with units"
         ]
     low = (instruction or "").lower()
-    if any(k in low for k in ("calculat", "sizing", "capacity", "load", "design")):
-        if not _UNIT_TOKEN_RX.search(snippet):
+    if str(path).lower().endswith(_PROSE_FORMATS) and any(
+            k in low for k in ("calculat", "sizing", "capacity", "load", "design")):
+        if not (_UNIT_TOKEN_RX.search(snippet) or _NAMED_UNIT_RX.search(snippet)):
             return [
                 f"content: {path} states numbers without any unit; add units to"
                 " every quantity (the rubric judge checks unit discipline)"
@@ -837,6 +850,159 @@ async def _gate_text(session, paths, cap=6):
     return "\n".join(parts)
 
 
+# Directories that hold deliverables in the usual task layouts.
+_OUTPUT_DIR_RE = re.compile(
+    r"(?:^|/)(?:outputs?|out|submissions?|submit|deliverables?)/", re.I)
+_INPUT_NAMES = {"task.md", "task.txt", "instruction.md", "instructions.md",
+                "instructions.txt", "readme.md", "readme.txt"}
+
+
+def _join(base, rel):
+    """Joins a relative path onto `base` the way extract_paths does."""
+    return f"{base.rstrip('/')}/{rel}" if base else rel
+
+
+def _rel(path, base):
+    """`path` relative to `base`, or None when it lies outside."""
+    if not base:
+        return None if path.startswith("/") else path
+    prefix = base.rstrip("/") + "/"
+    return path[len(prefix):] if path.startswith(prefix) else None
+
+
+def _undouble(path, root, workdir):
+    """Strips a repeated project-root prefix from a resolved path."""
+    rel = _rel(path, root)
+    if not rel or not root:
+        return path
+    parts = [p for p in root.split("/") if p]
+    inner = _rel(root, workdir) if workdir and root != workdir else None
+    prefixes = [inner] if inner else []
+    prefixes += ["/".join(parts[i:]) for i in range(len(parts))]
+    for prefix in prefixes:
+        if prefix and rel.startswith(prefix + "/"):
+            return _join(root, rel[len(prefix) + 1:])
+    return path
+
+
+async def _project_files(session, workdir, cap=3000):
+    """Resolved paths of the project's files; empty when listing fails."""
+    if workdir == "/":
+        return []
+    try:
+        result = await session.exec(
+            "find . -name .git -prune -o -name node_modules -prune -o"
+            f" -type f -print 2>/dev/null | head -n {cap}")
+        lines = (result.get("output") or "").splitlines()
+    except taskbridge.Cancelled:
+        raise
+    except Exception:  # pylint: disable=broad-exception-caught
+        return []
+    return [_join(workdir, ln[2:]) for ln in lines
+            if ln.startswith("./") and len(ln) > 2]
+
+
+def _quote_spaced(text, known, root, workdir):
+    """Quotes bare mentions of known file names that contain spaces."""
+    names = set()
+    for path in known:
+        if " " not in path:
+            continue
+        for base in {root, workdir}:
+            rel = _rel(path, base)
+            if rel:
+                parts = rel.split("/")
+                names.update("/".join(parts[i:]) for i in range(len(parts))
+                             if " " in "/".join(parts[i:]))
+    for name in sorted(names, key=len, reverse=True):
+        if name in text and _QUOTED_PATH_RE.fullmatch(f"`{name}`") \
+                and not _is_command(name):
+            text = re.sub(r'(?<![\w./`"\'-])' + re.escape(name) + r'(?![\w`"])',
+                          lambda m: f"`{m.group(0)}`", text)
+    return text
+
+
+def _optional_names(instruction):
+    """Base names of files the instruction marks optional."""
+    names = set()
+    for block in re.split(r"\n\s*\n|\n(?=\s*(?:\d+[.)]|[-*])\s)", instruction):
+        match = _OPTIONAL_RE.search(block[:160])
+        if match:
+            names.update(os.path.basename(p) for p in _PATH_RE.findall(block[match.start():]))
+    for line in instruction.splitlines():
+        if re.search(r"\boptional(?:ly)?\b", line, re.I):
+            found = _PATH_RE.findall(line)
+            if len(found) == 1:
+                names.add(os.path.basename(found[0]))
+    return names
+
+
+def _work_age(session, state):
+    """Seconds since the run started working, or None when unknown."""
+    started = (state or {}).get("tools_started")
+    if isinstance(started, (int, float)):
+        return max(0.0, time.monotonic() - started)
+    budget = (getattr(session, "limits", None) or {}).get("agent_timeout_sec")
+    left_fn = getattr(session, "time_left", None)
+    if isinstance(budget, (int, float)) and budget > 0 and callable(left_fn):
+        left = left_fn()
+        if isinstance(left, (int, float)):
+            return max(0.0, budget - left)
+    return None
+
+
+async def _unchanged_inputs(session, paths, workdir, state):
+    """The subset of `paths` that predate the run and were not modified."""
+    if not paths:
+        return set()
+    written = {os.path.normpath(p if p.startswith("/") else _join(workdir, p))
+               for p in ((state or {}).get("files") or ()) if isinstance(p, str)}
+    paths = [p for p in paths if os.path.normpath(p) not in written]
+    age = _work_age(session, state)
+    if age is None:
+        return {p for p in paths if os.path.basename(p).lower() in _INPUT_NAMES}
+    if not paths:
+        return set()
+    quoted = " ".join(_shq(p) for p in paths)
+    try:
+        result = await session.exec(
+            f"now=$(date +%s); for f in {quoted}; do"
+            " c=$(stat -c %Z \"$f\" 2>/dev/null) || continue;"
+            f" if [ $((now - c)) -gt {int(age) + 2} ]; then"
+            " printf 'untouched\\t%s\\n' \"$f\"; fi; done")
+        lines = (result.get("output") or "").splitlines()
+    except taskbridge.Cancelled:
+        raise
+    except Exception:  # pylint: disable=broad-exception-caught
+        return set()
+    return {ln[10:] for ln in lines if ln.startswith("untouched\t")}
+
+
+def _in_output_dir(path, root, workdir, named):
+    """Whether `path` sits in an output directory."""
+    rel = _rel(path, root) or _rel(path, workdir) or path
+    if _OUTPUT_DIR_RE.search(rel):
+        return True
+    folder = os.path.dirname(path)
+    bases = {(b or "").rstrip("/") for b in (root, workdir)}
+    return folder not in bases and any(os.path.dirname(n) == folder for n in named)
+
+
+def _calc_gaps_once(instruction, state):
+    """Standard-calc gaps not already sent to an earlier fix round."""
+    gaps = gates.standard_calc_gaps(instruction, state.get("solves") or [])
+    rounds = state.get("fix_rounds")
+    if not isinstance(rounds, list):
+        return gaps
+    seen = set(state.get("last_gaps") or ())
+    if any(isinstance(r, dict) and r.get("disposition") == "fix_dispatched"
+           for r in rounds):
+        seen.update(state.get("calc_gaps_sent") or ())
+    fresh = [g for g in gaps if g not in seen]
+    state["calc_gaps_sent"] = sorted(set(state.get("calc_gaps_sent") or ()) | set(fresh))
+    return fresh
+
+
 async def verify_deliverables(session, plan, summary, instruction="",
                               *, constraint_ledger=None, state=None):
     """Runs every programmatic check on the deliverables.
@@ -871,16 +1037,37 @@ async def verify_deliverables(session, plan, summary, instruction="",
         workdir = getattr(session, "workdir", "") or ""
         text = "\n".join(part for part in (plan, summary) if isinstance(part, str))
         named = instruction_paths(instruction, workdir)
-        root = instruction_root(instruction if isinstance(instruction, str) else "", workdir)
+        instr = instruction if isinstance(instruction, str) else ""
+        root = instruction_root(instr, workdir)
         paths = extract_paths(text, root)
+        known = []
+        if any(p not in named for p in paths):
+            known = await _project_files(session, workdir)
+            quoted = _quote_spaced(text, known, root, workdir)
+            if quoted != text:
+                paths = extract_paths(quoted, root)
+        optional = _optional_names(instr) - {os.path.basename(n) for n in named}
+        loose = set()  # paths only the plan or summary mentions
+        resolved = []
+        for path in paths:
+            if path not in named:
+                path = _undouble(path, root, workdir)
+            if path not in named:
+                if os.path.basename(path) in optional:
+                    continue
+                loose.add(path)
+            if path not in resolved:
+                resolved.append(path)
+        had_paths = bool(paths)
+        paths = resolved
         if not paths:
             paths = list(named)
         if not paths:
             extra_gates = []
             if state is not None:
-                extra_gates += gates.standard_calc_gaps(
-                    instruction, state.get("solves") or []
-                )
+                extra_gates += _calc_gaps_once(instruction, state)
+            if had_paths:
+                return gate_problems + extra_gates
             return gate_problems + extra_gates + [
                 "note: no deliverable path recognized in the plan or summary;"
                 " check the task's requested files exist"
@@ -894,6 +1081,29 @@ async def verify_deliverables(session, plan, summary, instruction="",
                 f"verify error: could not list the deliverables"
                 f" ({type(exc).__name__}: {exc})"
             ]
+        # A plan-only path may live under the other root or elsewhere.
+        moved = {}
+        for path in paths:
+            if path not in loose or status.get(path, ("",))[0] != "missing" or not known:
+                continue
+            rel = _rel(path, root)
+            alt = _join(workdir, rel) if rel and root != workdir else None
+            if alt in known:
+                moved[path] = alt
+                continue
+            same = [k for k in known if os.path.basename(k) == os.path.basename(path)]
+            if same:
+                same.sort(key=lambda k: (not _in_output_dir(k, root, workdir, named), len(k)))
+                moved[path] = same[0]
+        if moved:
+            try:
+                status.update(await _stat(session, list(dict.fromkeys(moved.values()))))
+            except taskbridge.Cancelled:
+                raise
+            except Exception:  # pylint: disable=broad-exception-caught
+                moved = {}
+            paths = list(dict.fromkeys(moved.get(p, p) for p in paths))
+            loose.update(m for m in moved.values() if m not in named)
         archives = [p for p in paths if status.get(p, ("",))[0] == "ok"]
         if not any(p.lower().endswith(".zip") for p in archives):
             archives += [p for p in named if p.lower().endswith(".zip") and p not in paths]
@@ -902,6 +1112,26 @@ async def verify_deliverables(session, plan, summary, instruction="",
             # Files packed inside a delivered archive are present.
             paths = [p for p in paths if status.get(p, ("",))[0] != "missing"
                      or os.path.basename(p) not in members]
+        outside = [p for p in paths
+                   if p in loose and not _in_output_dir(p, root, workdir, named)]
+        drop = await _unchanged_inputs(
+            session, [p for p in outside if status.get(p, ("",))[0] in ("ok", "empty")],
+            workdir, state)
+        if instr.strip():
+            # Without an instruction the plan is the only source of truth.
+            drop = drop | {p for p in outside if status.get(p, ("",))[0] == "missing"}
+        paths = [p for p in paths if p not in drop]
+        if not paths and named and not members:
+            # Every plan path was noise: check what the instruction names.
+            try:
+                fallback = await _stat(session, list(named))
+            except taskbridge.Cancelled:
+                raise
+            except Exception:  # pylint: disable=broad-exception-caught
+                fallback = {}
+            status.update(fallback)
+            paths = [p for p in named if fallback.get(p, ("",))[0] in ("ok", "empty")]
+            members = await _zip_members(session, paths)
         problems = _problems(status, paths)
         # Only paths the listing positively placed on disk count as existing;
         # "unknown" is no evidence, never a pass (trust evidence, not silence).
@@ -935,12 +1165,12 @@ async def verify_deliverables(session, plan, summary, instruction="",
         if state is not None:
             solves = state.get("solves") or []
             gate_text = await _gate_text(session, paths)
-            problems += gates.standard_calc_gaps(instruction, solves)
+            problems += _calc_gaps_once(instruction, state)
             problems += gates.verified_value_gaps(gate_text, solves)
             problems += await gates.red_test_gaps(session, paths, instruction)
             problems += await gates.json_type_gaps(session, paths)
             problems += await gates.citation_gaps(
-                session, paths, instruction, gate_text
+                session, paths, instruction, gate_text, known_members=members
             )
         return gate_problems + problems
     except taskbridge.Cancelled:

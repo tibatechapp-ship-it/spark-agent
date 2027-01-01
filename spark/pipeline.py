@@ -20,6 +20,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 
 import taskbridge
 
@@ -45,9 +46,32 @@ from .budget import (
     MIN_STEP_SEC,
     PLAN_SHARE,
     WRAP_UP_SEC,
+    TokenBudget,
+    cap_clock,
 )
 from .runner import _exc_note, _safe_log, run_role
 from .tools import READ_ONLY, TOOLS, VERIFIER_TOOLS, _tool
+
+async def _fingerprints(session, paths):
+    """Checksums of deliverable paths that already exist, or None if unknown."""
+    if not paths:
+        return {}
+    quoted = " ".join(shlex.quote(p) for p in list(dict.fromkeys(paths))[:20])
+    try:
+        result = await session.exec(
+            f"for f in {quoted}; do [ -f \"$f\" ] && "
+            "printf 'fp\\t%s\\t%s\\n' \"$(cksum < \"$f\")\" \"$f\"; done; true")
+    except taskbridge.Cancelled:
+        raise
+    except Exception:  # pylint: disable=broad-exception-caught
+        return None
+    found = {}
+    for line in str(result.get("output", "")).splitlines():
+        parts = line.split("\t", 2)
+        if len(parts) == 3 and parts[0] == "fp":
+            found[parts[2]] = parts[1]
+    return found
+
 
 def _ranked_files(index, queries, k=12):
     """Ranks indexed files against `queries`, fusing cues when supported.
@@ -324,6 +348,7 @@ async def solve(session):
   Returns:
     The final summary message for the grader.
   """
+    cap_clock(session)
     client = None
     try:
         client = llm.make_client()
@@ -338,7 +363,10 @@ async def solve(session):
     async def note_error(text):
         await _safe_log(session, text)
 
+    tokens = TokenBudget()
     if client is not None:
+        client.token_budget = tokens
+        client.patient = True
         client.on_usage = report
         client.on_error = note_error  # transport problems reach the run log
         client.time_left = session.time_left  # retry sleeps stop at the deadline
@@ -352,6 +380,8 @@ async def solve(session):
     def time_for(wrap_up):
         """Whether at least MIN_STEP_SEC remains before the `wrap_up` mark."""
         left = session.time_left()
+        if tokens.reached(wrap_up / total if total else 0.0):
+            return False
         return left is None or left - wrap_up >= MIN_STEP_SEC
 
     task = session.instruction
@@ -440,6 +470,8 @@ async def solve(session):
         try:
             verifier_client = llm.ModelClient(effort=verify_effort)
             verifier_client.on_usage = report
+            verifier_client.token_budget = tokens
+            verifier_client.patient = True
             verifier_client.on_error = note_error
             verifier_client.time_left = session.time_left
             await _safe_log(
@@ -517,6 +549,7 @@ async def _run_pipeline(
                 prompts.PLANNER.replace("{workdir}", str(session.workdir)),
                 task + files_note,
             )
+            plan_ctx.token_share = 1 - PLAN_SHARE
             plan = await run_role(session, client, plan_ctx, READ_ONLY,
                                   until(1 - PLAN_SHARE))
         except Exception as exc:  # pylint: disable=broad-exception-caught
@@ -622,29 +655,59 @@ async def _run_pipeline(
     work_ctx = context.Context(
         prompts.WORKER.replace("{workdir}", str(session.workdir)), work_prompt
     )
+    work_ctx.token_share = CHECK_SHARE
+    tokens = getattr(client, "token_budget", None)
+    if not isinstance(tokens, TokenBudget):
+        tokens = None
     # Deliverable heartbeat: when half (then three quarters) of the worker's
     # budget is spent and no deliverable is on disk, tell the model to write
     # a first complete version of everything NOW — a run that ends with no
     # file scores zero, an imperfect early one scores.
     base = session.workdir or ""
-    promised = verify.instruction_paths(task, base) or verify.extract_paths(
+    declared = verify.instruction_paths(task, base)
+    promised = declared or verify.extract_paths(
         plan, verify.instruction_root(task, base))
+    # Some tasks ship a starter file at the deliverable path. An untouched
+    # starter is not a delivery, so remember what was there beforehand.
+    known = {os.path.basename(p) for p in paths}
+    present = [p for p in declared if os.path.basename(p) in known]
+    seeded = (await _fingerprints(session, present)
+              if client is not None and present else None) or {}
+    if seeded:
+        work_ctx.messages[1]["content"] += (
+            "\n\n## Starter files\nThese deliverable paths already hold a "
+            "starter file supplied by the task: " + ", ".join(sorted(seeded))
+            + ". Replace or extend it with your own work; an unchanged "
+            "starter file counts as no delivery.")
 
     def make_heartbeat():
         marks = {"half": False, "quarter": False}
         start_left = session.time_left()
         budget = (max(1.0, start_left - until(CHECK_SHARE))
                   if start_left is not None else None)
+        start_used = tokens.used if tokens else 0
+        token_room = (max(1.0, tokens.limit * (1 - CHECK_SHARE) - start_used)
+                      if tokens else None)
 
         async def beat():
             left = session.time_left()
-            if left is None or budget is None or not promised:
+            if not promised or (budget is None and tokens is None):
                 return None
-            spent = (start_left - left) / budget
+            spent = ((start_left - left) / budget
+                     if left is not None and budget is not None else 0.0)
+            if tokens is not None:
+                spent = max(spent, (tokens.used - start_used) / token_room)
             for share, key in ((0.5, "half"), (0.75, "quarter")):
                 if spent >= share and not marks[key]:
                     marks[key] = True
-                    if state["files"] or await verify.any_on_disk(session, promised):
+                    if state["files"]:
+                        return None
+                    if seeded:
+                        now = await _fingerprints(session, declared)
+                        if now is None or any(
+                                seeded.get(p) != fp for p, fp in now.items()):
+                            return None
+                    elif await verify.any_on_disk(session, promised):
                         return None
                     return (
                         "Half the working time is gone and no deliverable file is"
@@ -748,9 +811,17 @@ async def _run_pipeline(
                 prompts.VERIFIER.replace("{workdir}", str(session.workdir)), review
             )
             verifier_state = {"files": set(), "solves": [], "pending_images": []}
-            verdict = await run_role(session, verifier_client or client,
-                                     verdict_ctx, VERIFIER_TOOLS,
-                                     until(CHECK_SHARE / 2), state=verifier_state)
+            verdict_ctx.token_share = CHECK_SHARE / 2
+            try:
+                verdict = await run_role(session, verifier_client or client,
+                                         verdict_ctx, VERIFIER_TOOLS,
+                                         until(CHECK_SHARE / 2), state=verifier_state)
+            except taskbridge.Cancelled:
+                raise
+            except Exception as exc:  # pylint: disable=broad-exception-caught
+                # The programmatic checks need no model; run them anyway.
+                verdict = ""
+                await _safe_log(session, _exc_note("verifier: failed", exc))
             seen_solves = {(s.get("problem"), json.dumps(s.get("outputs") or {}, sort_keys=True))
                            for s in state.get("solves") or []}
             for vs in verifier_state.get("solves") or []:
@@ -798,6 +869,7 @@ async def _run_pipeline(
                     + "\n\nFix them, then reply with your updated summary."
                 ),
             })
+            work_ctx.token_share = 0.0
             summary = (
                 await run_role(session, client, work_ctx, TOOLS + extra_tools,
                                WRAP_UP_SEC, final=True, mcp_map=mcp_map,

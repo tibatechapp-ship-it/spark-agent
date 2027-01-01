@@ -50,9 +50,9 @@ up at 15% of the task time.
 - **Work.** The worker computes with code and records key values, with units, \
 in an evidence ledger that flags conflicting quantities. It can call 25 \
 deterministic solvers across structural, civil, electrical, and mechanical \
-engineering, plus a 3D clash check and simulation error metrics. PDF drawings \
-can be rendered and inspected visually, with a text-only fallback. The worker \
-stops with 25% of the time left.
+engineering, plus a 3D clash check and simulation error metrics. PDF and image drawings \
+can be rendered, cropped, and inspected visually, with a text-only fallback. \
+The worker stops with 25% of the time or token budget left.
 - **Verify and fix.** A fresh verifier conversation re-reads the deliverables \
 and recomputes numbers. Programmatic checks confirm paths, formats, and \
 XLSX/DOCX/IFC structure. Gaps go back to the worker for at most two fix rounds.
@@ -102,7 +102,7 @@ def architecture_svg():
     b += [arrow(340, 100, 446, 100), arrow(1010, 170, 1010, 139)]
     b.append('<rect x="20" y="170" width="1160" height="250" rx="10" fill="none" '
              'stroke="#9ca3af" stroke-dasharray="6 4"/>')
-    b.append(text(40, 195, "Per-task pipeline (harness.solve), budgeted from the task deadline", 14, fill="#4b5563"))
+    b.append(text(40, 195, "Per-task pipeline (harness.solve), budgeted from the task deadline and a 90M-token cap", 14, fill="#4b5563"))
     b.append(arrow(600, 135, 600, 168))
     stages = [
         ("1. Orient", ["File inventory", "Discipline detection", "MCP discovery"]),
@@ -122,7 +122,7 @@ def architecture_svg():
     tools = [
         ("Retrieval", ["BM25 + rank fusion", "Sheet-aware chunks"]),
         ("Engineering solvers", ["25 solvers, clash check", "Units and cross-checks"]),
-        ("Drawings and files", ["PDF render and zoom", "XLSX/DOCX/IFC checks"]),
+        ("Drawings and files", ["PDF/image render and crop", "XLSX/DOCX/IFC checks"]),
         ("Task MCP tools", ["Selective exposure", "Circuit breaker"]),
     ]
     for i, (t, lines) in enumerate(tools):

@@ -16,7 +16,7 @@ import traceback
 import taskbridge
 
 from . import context, llm
-from .budget import WRAP_UP, WRAP_UP_SEC
+from .budget import WRAP_UP, WRAP_UP_SEC, TokenBudgetExhausted
 from .tools import run_tool
 
 # Development aid: log full tracebacks at every degradation point so a
@@ -146,6 +146,13 @@ async def _compact(session, client, ctx):
         if messages[i].get("role") == "user":
             cutoff = i
             break
+    if cutoff is None or cutoff - 2 < 8:
+        # A plain tool loop has no user turns: cut before an assistant turn,
+        # which keeps every tool call paired with its results.
+        for i in range(len(messages) - COMPACT_KEEP_RECENT, 2, -1):
+            if messages[i].get("role") == "assistant":
+                cutoff = i
+                break
     if cutoff is None:
         return False
     block = messages[2:cutoff]
@@ -159,6 +166,12 @@ async def _compact(session, client, ctx):
                 str(p.get("text", "")) for p in content if isinstance(p, dict)
             )
         lines.append(f"{m.get('role', '?')}: {str(content)[:2000]}")
+        for call in m.get("tool_calls") or []:
+            fn = call.get("function") or {}
+            lines.append(f"call {fn.get('name')}: {str(fn.get('arguments'))[:400]}")
+    history = "\n".join(lines)
+    if len(history) > 60000:
+        history = history[:15000] + "\n[...]\n" + history[-45000:]
     prompt = (
         "Summarize the engineering work so far for an engineer continuing"
         " the same task in the same container. Keep, as compact bullets:"
@@ -167,11 +180,12 @@ async def _compact(session, client, ctx):
         " and why; standards, revisions, and versions in play; open"
         " problems and what was being tried when the history was trimmed."
         " Lose no fact the continuation needs.\n\n"
-        + "\n".join(lines)[:60000]
+        + history
     )
     try:
         reply = await asyncio.wait_for(
-            client.chat([{"role": "user", "content": prompt}], None), 180
+            context.quick_chat(client, [{"role": "user", "content": prompt}], None),
+            300 if isinstance(client, llm.ModelClient) else 180,
         )
     except taskbridge.Cancelled:
         raise
@@ -195,6 +209,25 @@ async def _compact(session, client, ctx):
         session, f"context: compacted {len(block)} messages into notes"
     )
     return True
+
+
+async def _safe_tool(session, fn, *args, **kwargs):
+    """Runs one tool; an unexpected failure becomes that call's result."""
+    try:
+        return await run_tool(session, fn, *args, **kwargs)
+    except taskbridge.Cancelled:
+        raise
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        await _safe_log(session, _exc_note(f"tool {fn.get('name')}: failed", exc))
+        return f"error: {type(exc).__name__}: {exc}"
+
+
+def _fallback(ctx, best, head, final, chatter_ok):
+    """Best answer available when a role ends without a closing reply."""
+    done = head or getattr(ctx, "completed", "")
+    if done:
+        return done
+    return best if chatter_ok or final else ""
 
 
 async def run_role(session, client, ctx, tools, until, final=False,
@@ -235,15 +268,29 @@ async def run_role(session, client, ctx, tools, until, final=False,
   """
     nudges, head, best, compacted_at = 0, "", "", 0
     fail_streaks = {}
+    budget = getattr(client, "token_budget", None)
+    if not hasattr(budget, "reached"):
+        budget = None
+    # Only the verifier (state without a final message) discards chatter:
+    # a remark made beside a tool call is no review finding.
+    chatter_ok = final or state is None
+
+    def fallback():
+        return _fallback(ctx, best, head, final, chatter_ok)
+
     while True:
         left = session.time_left()  # None when the task has no time limit
         wrap_up = left is not None and left < until
+        if budget is not None and budget.reached(getattr(ctx, "token_share", 0.0)):
+            if not wrap_up and not ctx.last_is(WRAP_UP):
+                await _safe_log(session, f"budget: {budget.used} tokens used; wrapping up")
+            wrap_up = True
         if wrap_up and not ctx.last_is(WRAP_UP):  # asked once, also on a retry
             ctx.add(dict(WRAP_UP))
         # A call still running when the wrap-up starts is stopped; the wrap-up
         # call itself gets at most WRAP_UP_SEC and stops at the time limit.
         if left is None:
-            timeout = None
+            timeout = WRAP_UP_SEC if wrap_up else None
         elif wrap_up:
             timeout = min(WRAP_UP_SEC, left)
         else:
@@ -259,28 +306,29 @@ async def run_role(session, client, ctx, tools, until, final=False,
             except Exception as exc:  # pylint: disable=broad-exception-caught
                 await _safe_log(session, _exc_note("context: compact failed", exc))
         try:
-            reply = await asyncio.wait_for(
-                client.chat(
-                    ctx.marked(), tools,
-                    tool_choice="none" if wrap_up else "auto",
-                ),
-                timeout,
-            )
+            call = (context.quick_chat(client, ctx.marked(), tools, tool_choice="none")
+                    if wrap_up else
+                    client.chat(ctx.marked(), tools, tool_choice="auto"))
+            reply = await asyncio.wait_for(call, timeout)
         except asyncio.TimeoutError:
             if wrap_up:
-                return best or head
+                return fallback()
             continue
+        except TokenBudgetExhausted as exc:
+            await _safe_log(session, f"budget: {exc}")
+            return fallback()
         except llm.ContextFullError:
             if ctx.shorten():
                 continue
             if await _compact(session, client, ctx):
                 compacted_at = ctx.estimate_prompt_tokens()
                 continue
-            return best or head  # nothing left to shorten: answer so far
+            return fallback()  # nothing left to shorten: answer so far
         text = head + reply.text
         if text:
             best = text
-        if final and text:
+        if final and text and not (
+                reply.tool_calls and getattr(ctx, "completed", "")):
             session.final_message = text
         turn = reply.turn
         cut = reply.finish_reason == "length"
@@ -289,7 +337,12 @@ async def run_role(session, client, ctx, tools, until, final=False,
             if reply.text:
                 ctx.add(turn)  # a fix round continues from this answer
             if wrap_up or (reply.text and not cut) or nudges == context.MAX_NUDGES:
-                return text
+                if text:
+                    ctx.completed = text
+                    if final:
+                        session.final_message = text
+                    return text
+                return fallback() if wrap_up else text
             nudges, head = nudges + 1, text
             ctx.add({
                 "role": "user",
@@ -312,7 +365,7 @@ async def run_role(session, client, ctx, tools, until, final=False,
             c["function"]["name"] in PARALLEL_SAFE_TOOLS for c in calls
         ):
             results = await asyncio.gather(*[
-                run_tool(
+                _safe_tool(
                     session, c["function"], mcp_map, ledger, state, mcp_catalog,
                     constraint_ledger=constraint_ledger,
                 )
@@ -321,7 +374,7 @@ async def run_role(session, client, ctx, tools, until, final=False,
         else:
             results = []
             for call in calls:
-                results.append(await run_tool(
+                results.append(await _safe_tool(
                     session, call["function"], mcp_map, ledger, state, mcp_catalog,
                     constraint_ledger=constraint_ledger,
                 ))
@@ -373,8 +426,11 @@ async def run_role(session, client, ctx, tools, until, final=False,
                 await _safe_log(session, f"heartbeat: {note[:120]}")
                 ctx.add({"role": "user", "content": note})
         if (reply.usage and reply.usage[0] >= COMPACT_TOKENS
-            and reply.usage[0] >= compacted_at + max(20000, COMPACT_TOKENS // 4)):
+            and reply.usage[0] >= compacted_at + min(
+                max(20000, COMPACT_TOKENS // 4), max(1, COMPACT_TOKENS // 2))):
             # Proactive compaction: keep the worker's own findings alive on
             # long runs instead of shredding them on the next overflow 400.
             if await _compact(session, client, ctx):
                 compacted_at = ctx.estimate_prompt_tokens()
+            else:
+                compacted_at = reply.usage[0]

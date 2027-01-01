@@ -94,7 +94,7 @@ _SIGNALS = (
         ("cooling tower", 3), ("chilled water", 3), ("condenser water", 3),
         ("heat rejection", 3), ("heat exchanger", 3), ("duct", 3),
         ("ductwork", 3), ("ducting", 3), ("airflow", 3), ("refrigerant", 3),
-        ("compressor", 3), ("condenser", 3), ("evaporator", 3), ("mep", 3),
+        ("compressor", 3), ("condenser", 3), ("evaporator", 3), ("mep", 1),
         ("cfd", 3), ("fire simulation", 3), ("furnace test", 3),
         ("fire resistance", 3), ("flushing", 3),
         ("passivation", 3), ("process cooling", 3), ("cooling load", 3),
@@ -185,6 +185,60 @@ def _matches(term, text, flat):
     return term in text
 
 
+_NAME_BONUS = 4
+_ROLE_BONUS = 12
+_REPEAT_CAP = 2
+_REPEAT_TOTAL_CAP = 4
+_OWN_NAMES = {
+    d: re.compile(r"(?<![a-z])" + d + r"(?![a-z])")
+    for d in ("civil", "structural", "electrical", "mechanical")
+}
+# The role phrase of an opening statement such as "You are the electrical
+# estimator for ..." or "As a structural engineer, ...".
+_ROLE_RE = re.compile(
+    r"(?:\byou(?: are|'re|’re| will act as| act as| work as)\s+(?:an?|the)\s+"
+    r"|\b(?:act|acting|work|working|serve|serving) as\s+(?:an?|the)\s+"
+    r"|(?:^|[.!?:]\s+|\n)\W*as\s+(?:an?|the)\s+)"
+    r"((?:(?!\b(?:for|on|at|with|in|to|who|and|reviewing|supporting)\b)[\w&/-]+\s*){1,4})"
+)
+
+
+def _count(term, text, flat):
+    """Occurrences of `term`, counted the way :func:`_matches` finds it."""
+    if any(ch in term for ch in " -0123456789."):
+        return flat.count(term.replace("-", " "))
+    if len(term) <= 4:
+        return len(_BOUNDARY[term].findall(text))
+    return text.count(term)
+
+
+def _scores(instruction, paths=()):
+    """Signal scores per discipline, shared by detect() and ranked()."""
+    own = _normalize_text(instruction)
+    own_flat = own.replace("-", " ")
+    text = _normalize_text(" ".join((instruction,) + tuple(paths)))
+    flat = text.replace("-", " ")
+    role = _ROLE_RE.search(own[:2000])
+    scores = {}
+    for discipline, signals in _SIGNALS:
+        score = repeats = 0
+        for term, weight in signals:
+            if not _matches(term, text, flat):
+                continue
+            score += weight
+            if weight >= 3:  # only distinctive terms earn a repeat bonus
+                repeats += min(_REPEAT_CAP, max(0, _count(term, own, own_flat) - 1))
+        score += min(_REPEAT_TOTAL_CAP, repeats)
+        name = _OWN_NAMES.get(discipline)
+        if name is not None:
+            if name.search(own):
+                score += _NAME_BONUS
+            if role and name.search(role.group(1)):
+                score += _ROLE_BONUS
+        scores[discipline] = score
+    return scores
+
+
 def detect(instruction, paths=()):
     """Guesses the discipline of a task from its instruction and files.
 
@@ -195,13 +249,7 @@ def detect(instruction, paths=()):
   Returns:
     One of :data:`DISCIPLINES`, or "general" when nothing matches.
   """
-    text = _normalize_text(" ".join((instruction,) + tuple(paths)))
-    flat = text.replace("-", " ")
-    scores = {d: 0 for d in DISCIPLINES}
-    for discipline, signals in _SIGNALS:
-        scores[discipline] = sum(
-            weight for term, weight in signals if _matches(term, text, flat)
-        )
+    scores = _scores(instruction, paths)
     best = max(DISCIPLINES, key=lambda d: scores[d])
     return best if scores[best] > 0 else "general"
 
@@ -328,12 +376,7 @@ PLE_GATE_NOTE = (
 
 def ranked(instruction, paths=()):
     """Returns disciplines sorted by signal score descending."""
-    text = _normalize_text(" ".join((instruction,) + tuple(paths)))
-    flat = text.replace("-", " ")
-    scores = {
-        d: sum(weight for term, weight in signals if _matches(term, text, flat))
-        for d, signals in _SIGNALS
-    }
+    scores = _scores(instruction, paths)
     return sorted(
         ((s, d) for d, s in scores.items() if s > 0),
         key=lambda item: (-item[0], item[1]),

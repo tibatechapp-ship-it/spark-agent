@@ -56,49 +56,104 @@ def _norm_text(text):
 # ---------------------------------------------------------------------------
 # Gate 1: standard-calculation gate
 # ---------------------------------------------------------------------------
-# Solver family -> (fire signals, required-output signals or None). A family
-# fires only when a fire signal names the calculation AND (when output
-# signals are defined) the instruction actually asks for one of the
+# Solver family -> (fire signals, required-output signals). A family
+# fires only when a fire signal names the calculation AND the instruction actually asks for one of the
 # family's outputs — asking for the service *current* is not a demand for
 # three_phase_power's power outputs, so sizing tasks never false-fire.
-# Signals are lowercase substrings over diacritic-stripped text; Arabic
+# Signals are lowercase whole words over diacritic-stripped text; Arabic
 # spellings fold hamza forms via the norm text. Deliberately narrow: only
 # phrases that name the calculation itself or its headline output.
 _FAMILY_SIGNALS = (
     ("beam_udl", ("simply supported", "uniformly distributed",
                   "محمل بسيط", "الحمل الموزع"),
-     ("reaction", "bending moment", "midspan", "deflection", "ترخيم",
+     ("reaction", "bending moment", "midspan", "mid-span", "deflection", "ترخيم",
       "عزم", "رد الفعل")),
     ("cantilever_udl", ("cantilever beam", "كمرة كابولية", "كابولي"), ("deflection", "moment", "ترخيم", "عزم")),
     ("beam_point", ("point load", "concentrated load"),
      ("deflection", "moment", "reaction")),
-    ("column_buckling", ("buckling", "euler load", "critical load"), None),
-    ("steel_tension_lrfd", ("lrfd", "tension member"), None),
-    ("hydrostatic_wall", ("hydrostatic", "retaining wall"), None),
+    ("column_buckling", ("buckling", "euler load", "critical load"),
+     ("critical load", "critical buckling load", "euler load", "buckling load",
+      "buckling capacity", "buckling strength", "p_cr", "pcr")),
+    ("steel_tension_lrfd", ("lrfd", "tension member"),
+     ("tensile strength", "tension capacity", "tensile capacity", "tension strength",
+      "design strength", "design capacity", "design tensile", "phi_pn", "φpn")),
+    ("hydrostatic_wall", ("hydrostatic force", "hydrostatic pressure", "hydrostatic load",
+                         "hydrostatic loading", "retaining wall"),
+     ("force", "thrust", "resultant", "moment", "center of pressure",
+      "centre of pressure")),
     ("manning_channel", ("manning", "open channel"), ("flow", "discharge")),
     ("concrete_takeoff", ("concrete takeoff", "concrete quantity",
-                          "كمية الخرسانة"), None),
-    ("rankine_earth_pressure", ("rankine", "earth pressure"), None),
+                          "concrete quantities", "كمية الخرسانة"),
+     ("volume", "quantity", "quantities", "cement", "m3", "m³", "cubic", "كمية", "حجم")),
+    ("rankine_earth_pressure", ("rankine", "earth pressure"),
+     ("force", "thrust", "resultant", "active", "passive", "coefficient")),
     ("weir_discharge", ("weir",), ("discharge", "flow", "تصرف")),
-    ("terzaghi_bearing", ("bearing capacity", "terzaghi"), None),
+    ("terzaghi_bearing", ("bearing capacity", "terzaghi"),
+     ("ultimate", "allowable", "factor of safety", "safety factor", "q_ult", "qult")),
     ("consolidation_settlement", ("consolidation", "هبوط التماسك", "التماسك"), ("settlement", "هبوط", "ترسيب")),
-    ("diaphragm_force", ("diaphragm force", "asce 7"), None),
-    ("cable_ampacity", ("ampacity",), None),
+    ("diaphragm_force", ("diaphragm force", "asce 7"),
+     ("diaphragm force", "diaphragm design force", "fpx", "f_px")),
+    ("cable_ampacity", ("ampacity", "ampacities"),
+     ("required", "derated", "adjusted", "corrected", "allowable", "available",
+      "amp", "amps", "ampere", "amperes")),
     ("short_circuit_current", ("short circuit", "short-circuit", "قصر الدائرة", "تيار قصر", "تيار القصر"),
      ("current", "تيار")),
     ("feeder_losses", ("feeder loss",), ("loss", "فقد")),
     ("three_phase_power", ("three-phase", "three phase"),
      ("apparent power", "active power", "reactive", "kva", "power factor",
       "design load", "قدرة")),
-    ("voltage_drop", ("voltage drop", "هبوط الجهد"), None),
+    ("voltage_drop", ("voltage drop", "هبوط الجهد"),
+     ("percent", "percentage", "%", "volt", "volts", "v", "calculate", "compute",
+      "determine", "احسب", "حساب")),
     ("pump_power", ("pump power", "pump sizing", "shaft power", "hydraulic power", "قدرة المضخة", "مضخة"),
      ("power", "قدرة")),
-    ("pipe_headloss", ("head loss", "friction loss", "فقد الاحتكاك"), None),
-    ("lmtd_heat_exchanger", ("lmtd", "heat exchanger", "مبادل حراري"), None),
-    ("duct_friction_loss", ("duct friction", "duct pressure"), None),
+    ("pipe_headloss", ("head loss", "friction loss", "فقد الاحتكاك"),
+     ("pipe", "piping", "pipeline", "darcy", "hazen", "انبوب", "انابيب", "مواسير")),
+    ("lmtd_heat_exchanger", ("lmtd", "heat exchanger", "مبادل حراري"),
+     ("lmtd", "log mean", "area", "heat duty", "duty", "heat transfer rate", "مساحة")),
+    ("duct_friction_loss", ("duct friction", "duct pressure"),
+     ("loss", "drop", "friction rate", "pa")),
     ("orifice_flow", ("orifice",), ("discharge", "flow", "تصرف")),
-    ("npv_euac", ("npv", "euac", "lifecycle cost", "life-cycle cost", "life cycle cost", "present worth"), None),
-    ("fds_mesh_ratio", ("fds", "mesh ratio", "grid study"), None),
+    ("npv_euac", ("npv", "euac", "lifecycle cost", "life-cycle cost", "life cycle cost", "present worth"),
+     ("cost", "npv", "euac", "present worth", "net present value", "annual cost")),
+    ("fds_mesh_ratio", ("fds", "mesh ratio", "grid study"),
+     ("mesh ratio", "grid resolution", "mesh resolution", "cell size", "d*/dx",
+      "characteristic fire diameter")),
+)
+
+
+_SIGNAL_RX = {}
+# Arabic attaches conjunctions, prepositions, and the article to a word.
+_AR_PREFIX = r"(?:[وف]?(?:[بلك]?(?:ال)?|لل))"
+_AR_SUFFIX = r"(?:ات|ها|ه)?"
+
+
+def _has_signal(sig, text):
+    """Whether `sig` occurs in `text` as a whole word or phrase."""
+    rx = _SIGNAL_RX.get(sig)
+    if rx is None:
+        body = re.escape(sig).replace(r"\ ", r"\s+")
+        if re.search(r"[\u0600-\u06FF]", sig):
+            rx = re.compile(r"(?<!\w)" + _AR_PREFIX + body + _AR_SUFFIX + r"(?!\w)")
+        else:
+            lead = r"(?<![a-z_])" if sig[0].isalnum() else ""
+            tail = ""
+            if sig[-1].isalpha():
+                tail = r"(?:s|es)?(?![a-z_])"
+            elif sig[-1].isdigit():
+                tail = r"(?![0-9])"
+            rx = re.compile(lead + body + tail)
+        _SIGNAL_RX[sig] = rx
+    return rx.search(text) is not None
+
+
+# Hydrostatic signals count only when they act on a wall.
+_HYDRO_WALL_RX = re.compile(
+    r"\bhydrostatic\s+(?:water\s+)?(?:forces?|pressures?|load(?:s|ing)?)\b"
+    r"[^.\n]{0,80}?\b(?:on|against|acting\s+on|behind|upon)\b[^.\n]{0,60}?"
+    r"\b(?:walls?|gates?|dams?)\b"
+    r"|\b(?:walls?|gates?|dams?)\b[^.\n]{0,80}?\bhydrostatic\s+(?:water\s+)?"
+    r"(?:forces?|pressures?|load(?:s|ing)?)\b"
 )
 
 
@@ -126,9 +181,12 @@ def standard_calc_gaps(instruction, solves):
     for family, fire, want in _FAMILY_SIGNALS:
         if family in verified:
             continue
-        if not any(sig in text for sig in fire):
+        if family == "hydrostatic_wall":
+            if not (_HYDRO_WALL_RX.search(text) or _has_signal("retaining wall", text)):
+                continue
+        elif not any(_has_signal(sig, text) for sig in fire):
             continue
-        if want and not any(sig in text for sig in want):
+        if not any(_has_signal(sig, text) for sig in want):
             continue  # the calculation is named but its output is not asked for
         gaps.append(
             f"standard-calc: the task asks for a {family} calculation but no"
@@ -214,16 +272,27 @@ _QUANTITY_LABELS = {
     "A_req": re.compile(r"required (?:heat transfer )?area|A_req", re.I),
 }
 
+def _bounded(rx):
+    """Wraps a label pattern in word boundaries (plurals allowed)."""
+    return re.compile(
+        r"(?<![^\W\d_])" + _AR_PREFIX + "?(?:" + rx.pattern + r")"
+        r"(?:s|es|ات)?(?![^\W\d_])", rx.flags)
+
+
+_QUANTITY_LABELS = {k: _bounded(rx) for k, rx in _QUANTITY_LABELS.items()}
+
 # A number with a unit written next to it: "20.6 mm", "54 kN·m", "95 %".
 # Bare numbers are deliberately NOT candidates: a quantity printed without
 # a unit is the content gap check's business, and capturing every nearby
 # bare number (spans, factors) would manufacture contradictions.
 _NUMBER_UNIT_RX = re.compile(
-    r"(-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?\d+(?:[.,]\d+)?)\s*"
-    r"(m3/s|m³/s|L/s|l/s|m/s|ft/s|kN·m|kNm|N·m|N-m|N\*m|kN/m|MN|mN|kN|N\b"
+    r"(?<![\w.])(-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?\d+(?:[.,]\d+)?)\s*"
+    r"(m3/s|m³/s|m\^3/s|L/s|l/s|m/s|ft/s|kN·m|kN-m|kN\*m|kNm|N·m|N-m|N\*m|kN/m|MN|mN|kN|N\b"
     r"|MPa|GPa|kPa|Pa\b|mm|cm|km|m\b|in\b|ft\b|psi|ksi|kip|kips"
-    r"|kW|MW|mW|GW|W\b|kVA|kVAR|kvar|kV|V\b|kA|mA|A\b|kWh|MWh|kg|t\b"
+    r"|kWh|MWh|kW|MW|mW|GW|W\b|kVAR|kvar|kVA|kV|V\b|kA|mA|A\b|kg|t\b"
     r"|gpm|cfm|hp\b|m3|m³|m2|m²|L\b|s\b|min\b|h\b|%|deg|°C|°F)"
+    # Never accept a prefix of a longer or compound unit ("kN/m2", "mm/s").
+    r"(?![A-Za-z0-9²³^·⋅*]|\s?/\s?[A-Za-z(]|[-.](?:m|ft|in|s|h|hr)\b|\s+per\s)"
 )
 # A number that names a *different* quantity of the same dimension (the
 # limit, the span, the allowable value) is the memo's neighbor, not the
@@ -235,7 +304,7 @@ _NEIGHBOR_RX = re.compile(
 )
 
 
-def _candidates_near(text, label_rx, window=120):
+def _candidates_near(text, label_rx, window=120, dim=None):
     """Collects ``(value, unit)`` tokens near label matches in `text`.
 
     Unit-bearing tokens only, and a token sitting next to a limit/span/
@@ -243,10 +312,14 @@ def _candidates_near(text, label_rx, window=120):
     names the limit, not the solved deflection. A comma is a thousands
     separator only in strict groups of three ("1,234 mm" is 1234); a
     single comma is a decimal point ("12,5 mm" is 12.5, not 125).
+    With `dim`, only the nearest same-dimension value after each label
+    is kept.
     """
     out = []
     for m in label_rx.finditer(text):
         lo, hi = max(0, m.start() - window), min(len(text), m.end() + window)
+        if dim is not None:
+            lo = m.end()
         for nm in _NUMBER_UNIT_RX.finditer(text[lo:hi]):
             before = text[max(0, lo + nm.start() - 40):lo + nm.start()]
             after = text[lo + nm.end():lo + nm.end() + 12]
@@ -261,7 +334,13 @@ def _candidates_near(text, label_rx, window=120):
                 val = float(raw)
             except ValueError:
                 continue
-            out.append((val, (nm.group(2) or "").strip()))
+            cand = (val, (nm.group(2) or "").strip())
+            if dim is not None:
+                if _same_dim_values([cand], dim):
+                    out.append(cand)
+                    break
+                continue
+            out.append(cand)
     return out
 
 
@@ -316,8 +395,10 @@ def verified_value_gaps(deliverable_text, solves):
     if not verified or not deliverable_text:
         return []
     text = deliverable_text[:400000]
-    gaps = []
-    for solve in verified[:12]:
+    # Group by the label the prose uses, so one printed value may agree
+    # with any solve (or sibling output) sharing that label.
+    groups = {}
+    for idx, solve in enumerate(verified[:40]):
         problem = solve.get("problem")
         outputs = solve.get("outputs") or {}
         for key in _PROBLEM_QUANTITIES.get(problem, ()):
@@ -326,27 +407,37 @@ def verified_value_gaps(deliverable_text, solves):
                 continue
             spec = (engineering.TOOLS.get(problem) or {}).get("outputs") or {}
             dim = spec.get(key)
-            if dim is None:
-                continue
+            if dim is None or not any(dim):
+                continue  # unknown or dimensionless: no unit evidence
             label_rx = _QUANTITY_LABELS.get(key)
             if label_rx is None:
                 continue
-            cands = _candidates_near(text, label_rx)
-            if not cands:
-                continue  # the deliverable never prints this quantity
-            relevant = _same_dim_values(cands, dim)
-            if not relevant:
-                continue  # only other quantities printed: never a fire
-            if any(_close(si, float(value)) for si, _v, _u in relevant):
-                continue  # a same-dimension value agrees with the solve
-            _si, v, u = relevant[0]
-            gaps.append(
-                "verified-value: the deliverables state"
-                f" {v:.6g} {u or '(unitless)'} for {key} but the verified"
-                f" computation gives {float(value):.6g} (SI); fix the value or"
-                " its unit to match the verified result"
-            )
-            break  # one gap per solve is enough for a fix round
+            group = groups.setdefault((label_rx.pattern, tuple(dim)),
+                                      {"key": key, "idx": idx, "rx": label_rx,
+                                       "dim": dim, "values": []})
+            group["values"].append(float(value))
+    gaps = []
+    reported = set()
+    for group in groups.values():
+        if group["idx"] in reported:
+            continue  # one gap per solve is enough for a fix round
+        key, dim, values = group["key"], group["dim"], group["values"]
+        cands = _candidates_near(text, group["rx"], dim=dim)
+        if not cands:
+            continue  # the deliverable never prints this quantity
+        relevant = _same_dim_values(cands, dim)
+        if not relevant:
+            continue  # only other quantities printed: never a fire
+        if any(_close(si, value) for si, _v, _u in relevant for value in values):
+            continue  # a same-dimension value agrees with a solve
+        _si, v, u = relevant[0]
+        gaps.append(
+            "verified-value: the deliverables state"
+            f" {v:.6g} {u or '(unitless)'} for {key} but the verified"
+            f" computation gives {values[0]:.6g} (SI); fix the value or"
+            " its unit to match the verified result"
+        )
+        reported.add(group["idx"])
     return gaps
 
 
@@ -546,7 +637,7 @@ _RESEARCH_FLAG_RX = re.compile(
 _MAX_CITATION_GAPS = 5
 
 
-async def citation_gaps(session, paths, instruction, text):
+async def citation_gaps(session, paths, instruction, text, known_members=()):
     """Cited files in a research deliverable must exist in the project.
 
     A research answer cites its sources; a citation naming a file that is
@@ -561,6 +652,7 @@ async def citation_gaps(session, paths, instruction, text):
       paths: Deliverable paths (for the gap message).
       instruction: The task instruction text.
       text: Concatenated text of the text-format deliverables.
+      known_members: Names of files packed inside delivered archives.
 
     Returns:
       Gap strings, capped at :data:`_MAX_CITATION_GAPS`; empty when the
@@ -604,7 +696,8 @@ async def citation_gaps(session, paths, instruction, text):
     if not known:
         return []
     gaps = []
-    deliverable_names = {os.path.basename(p).lower() for p in (paths or [])}
+    deliverable_names = {os.path.basename(p).lower()
+                         for p in [*(paths or []), *(known_members or ())]}
     for name in cited:
         if len(gaps) >= _MAX_CITATION_GAPS:
             break

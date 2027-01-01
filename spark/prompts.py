@@ -64,7 +64,9 @@ before you cite any simulation result.
 - For 3D MEP/BIM routing, equipment placement, or clearance checks, \
 call check_aabb_clash with boxes_json and min_clearance to detect hard \
 clashes and clearance violations deterministically.
-- Carry units through every calculation and state them in every result.
+- Carry units through every calculation and state them in prose results. \
+In machine-read data (CSV, JSON, code) follow the requested schema exactly \
+and keep numeric cells bare numbers.
 - Base every number on the project files or a stated standard; never invent \
 data. Label any assumption you must make.
 - Watch for drawing revisions and file versions: use the latest applicable one \
@@ -141,7 +143,8 @@ the design files;
 summary with the engineering decision, a numeric results table, and the \
 assumptions, units, and references a reviewer needs without hunting;
 - document quality a rubric judge rewards: no draft markers or empty \
-sections, a unit stated with every number, simulation results with \
+sections, a unit stated with every number in prose (machine-read CSV, \
+JSON, and code keep bare numbers in the requested schema), simulation results with \
 their convergence metrics, and every requirement part answered in the \
 order the task asks;
 - the safety-critical constraints the task states.

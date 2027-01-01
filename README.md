@@ -121,7 +121,9 @@ Environment variables (all optional):
 | `SPARK_MAX_FIX_ROUNDS` | `2` | verifier → worker fix rounds |
 | `SPARK_MAX_OUTPUT_TOKENS` | `32000` | per-call output cap |
 | `SPARK_COMPACT_AT_TOKENS` | `150000` | token threshold for proactive context compaction |
-| `SPARK_REASONING_EFFORT` | model-specific | override the reasoning level |
+| `SPARK_TOKEN_BUDGET` | `90000000` | cumulative input + output tokens per task (cached input included), split across stages like time |
+| `SPARK_DEV_TIME_LIMIT_SEC` | `0` (off) | shorter per-task clock for local development runs only |
+| `SPARK_REASONING_EFFORT` | model-specific | override the reasoning level; `off` omits the parameter |
 | `SPARK_STREAM` | `1` | stream model responses (`0` for endpoints without streaming) |
 | `SPARK_DEBUG` | off | `1` logs full tracebacks at every degradation point |
 | `SPARK_PHASE1_GATES` | `1` | phase-1 verification gates (standard-calc coverage, verified-value cross-check, red-tests, JSON types, final-message hygiene); `0` disables |

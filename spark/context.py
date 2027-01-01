@@ -33,7 +33,18 @@ def resolve_compact_threshold(model_name=None):
             pass
     name = (model_name if model_name is not None else os.environ.get("MODEL_NAME", "")).lower()
     big = any(m in name for m in ("gemini-4", "helium", "argon", "carbon", "neon", "hydrogen"))
+    if "gpt-oss" in name:
+        return 80000  # 131,072-token window
     return 400000 if big else 150000
+
+
+def quick_chat(client, messages, tools=None, **kwargs):
+    """A bounded call (summary, wrap-up) at a moderate reasoning effort."""
+    from . import llm  # late import: llm imports this module
+    if (isinstance(client, llm.ModelClient)
+            and client.effort in ("max", "xhigh", "high")):
+        kwargs["effort"] = "medium"
+    return client.chat(messages, tools, **kwargs)
 
 
 COMPACT_AT_TOKENS = resolve_compact_threshold()
@@ -73,6 +84,9 @@ def _message_chars(message):
                     total += 6400  # ~1,600 tokens per high-detail image block
                 else:
                     total += len(str(part.get("text") or ""))
+    reasoning = message.get("reasoning_content")
+    if isinstance(reasoning, str):
+        total += len(reasoning)
     tool_calls = message.get("tool_calls")
     if tool_calls:
         try:
@@ -91,6 +105,9 @@ class Context:
             {"role": "user", "content": user},
         ]
         self.last_prompt_tokens = 0
+        self.token_share = 0.0  # share of the token budget left at wrap-up
+        self.completed = ""  # last answer given without tool calls
+        self._retry_summary_at = 0
 
     def add(self, message):
         """Appends a raw message dict (assistant turn or user nudge)."""
@@ -241,7 +258,7 @@ class Context:
         limit = COMPACT_AT_TOKENS if threshold is None else threshold
         est = max(self.estimate_prompt_tokens(),
                   self.last_prompt_tokens if force else 0)
-        if not force and est < limit:
+        if not force and est < max(limit, self._retry_summary_at):
             return False
         unread_ids = {id(m) for m in self.unread()}
         tool_rows = [
@@ -273,12 +290,13 @@ class Context:
             if cut >= 10:
                 try:
                     notes = await asyncio.wait_for(
-                        client.chat(
+                        quick_chat(
+                            client,
                             self.messages[:cut] + [{"role": "user", "content": SUMMARY_PROMPT}],
-                            tools=None,
-                            max_tokens=4000,
+                            None,
+                            max_tokens=8000,
                         ),
-                        180,
+                        300,
                     )
                     summary_text = (notes.text or "").strip()
                     if summary_text:
@@ -302,6 +320,8 @@ class Context:
                 except Exception as exc:  # pylint: disable=broad-exception-caught
                     if log:
                         await log(f"context: summary skipped ({type(exc).__name__})")
+                # Back off so a failing summary is not paid for every turn.
+                self._retry_summary_at = est + max(1, limit // 5)
         if force:
             return self.shorten(keep_recent=0)
         return bool(cuts)

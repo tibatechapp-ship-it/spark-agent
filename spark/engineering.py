@@ -201,14 +201,17 @@ def duct_friction_loss(a, b, L, Q, rho, mu, eps):
     De = 1.30 * ((a * b) ** 0.625) / ((a + b) ** 0.25)
     A = a * b
     v = Q / A
-    Re = rho * v * De / mu
+    # Huebscher's D_eq is an equal-friction diameter at the same flow, so
+    # friction uses the velocity in that equivalent round duct.
+    v_eq = Q / (math.pi * De * De / 4.0)
+    Re = rho * v_eq * De / mu
     if Re < 2300.0:
         f = 64.0 / Re
         regime = "laminar"
     else:
         f = 0.25 / (math.log10(eps / (3.7 * De) + 5.74 / Re ** 0.9)) ** 2
         regime = "turbulent"
-    dP = f * (L / De) * (rho * v * v / 2.0)
+    dP = f * (L / De) * (rho * v_eq * v_eq / 2.0)
     return {"D_eq": De, "v": v, "Re": Re, "f": f, "dP": dP, "regime": regime}
 
 
@@ -235,11 +238,18 @@ def steel_tension_lrfd(Ag, An, Fu, Fy, U, Tu):
     }
 
 
-def aabb_clash_check(boxes, min_clearance=0.0):
+def aabb_clash_check(boxes, min_clearance=0.0, tolerance=0.001):
     """Checks pairwise 3D AABB clashes and clearance violations for MEP/BIM routing.
 
   Each box is a dict ``{"name", "x0", "y0", "z0", "x1", "y1", "z1"}`` (in metres).
+  A hard clash needs overlap on every axis greater than `tolerance` (metres).
   """
+    try:
+        tol = float(tolerance)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise EngineeringError("tolerance must be a finite non-negative number") from exc
+    if not math.isfinite(tol) or tol < 0.0:
+        raise EngineeringError("tolerance must be a finite non-negative number")
     try:
         clr = float(min_clearance)
     except (TypeError, ValueError, OverflowError) as exc:
@@ -276,10 +286,14 @@ def aabb_clash_check(boxes, min_clearance=0.0):
             gz = max(bz0 - az1, az0 - bz1, 0.0)
             gap = math.sqrt(gx * gx + gy * gy + gz * gz)
             min_gap = min(min_gap, gap)
-            if gap <= 1e-9 or gap < clr:
+            overlap = min(min(ax1, bx1) - max(ax0, bx0),
+                          min(ay1, by1) - max(ay0, by0),
+                          min(az1, bz1) - max(az0, bz0))
+            hard = overlap > tol
+            if hard or gap < clr:
                 clashes.append({
                     "a": n1, "b": n2,
-                    "kind": "hard_clash" if gap <= 1e-9 else "clearance_violation",
+                    "kind": "hard_clash" if hard else "clearance_violation",
                     "gap_m": round(gap, 4),
                 })
     return {
@@ -715,7 +729,7 @@ TOOLS = {
         "example_units": {"a": "m", "b": "m", "L": "m", "Q": "m^3/s",
                           "rho": "kg/m^3", "mu": "cP", "eps": "mm"},
         "outputs": {"D_eq": LEN, "v": VEL, "Re": DIMLESS, "f": DIMLESS, "dP": STRESS},
-        "formulas": ["D_eq=1.30*(ab)^0.625/(a+b)^0.25", "dP=f*(L/D_eq)*(rho*v^2/2)"],
+        "formulas": ["D_eq=1.30*(ab)^0.625/(a+b)^0.25", "v_eq=Q/(pi*D_eq^2/4)", "dP=f*(L/D_eq)*(rho*v_eq^2/2)"],
         "assumptions": ["Huebscher equivalent circular diameter", "Darcy-Weisbach friction"],
     },
     "steel_tension_lrfd": {

@@ -13,6 +13,7 @@ import inspect
 import math
 import json
 import os
+import time
 
 import taskbridge
 
@@ -164,9 +165,12 @@ TOOLS = [
         "check_aabb_clash",
         "Check pairwise 3D axis-aligned bounding-box clashes and minimum"
         " clearance (metres) for MEP/BIM routing items. boxes_json must be"
-        " a JSON array of objects with name, x0, y0, z0, x1, y1, z1.",
+        " a JSON array of objects with name, x0, y0, z0, x1, y1, z1."
+        " A hard clash needs overlap on every axis above tolerance"
+        " (metres, default 0.001).",
         boxes_json="string",
         min_clearance="number",
+        tolerance="number",
         required=("boxes_json",),
     ),
     _tool(
@@ -283,6 +287,9 @@ async def run_tool(session, fn, mcp_map=None, ledger=None, state=None,
             " again"
         )
     try:
+        if isinstance(state, dict) and "tools_started" not in state:
+            # Files untouched since the first tool call predate the work.
+            state["tools_started"] = time.monotonic()
         if name == "bash":
             timeout = args.get("timeout_sec")
             if not isinstance(timeout, (int, float)) or timeout <= 0:
@@ -372,7 +379,15 @@ async def run_tool(session, fn, mcp_map=None, ledger=None, state=None,
                 out = spec["fn"](**si)
                 checks, ok = engverify.verify(problem, si, out)
                 display = {}
-                for key, unit in (args.get("report_units") or {}).items():
+                report = args.get("report_units")
+                if isinstance(report, str):
+                    try:
+                        report = json.loads(report)
+                    except ValueError:
+                        report = None
+                if not isinstance(report, dict):
+                    report = {}
+                for key, unit in report.items():
                     try:
                         factor, dim = units.parse_unit(units.clean_unit(str(unit)))
                         expected = spec["outputs"].get(key)
@@ -500,8 +515,11 @@ async def run_tool(session, fn, mcp_map=None, ledger=None, state=None,
             boxes = json.loads(raw_boxes) if isinstance(raw_boxes, str) else raw_boxes
             if not isinstance(boxes, list):
                 return "check_aabb_clash error: boxes_json must be a JSON list"
+            extra = {}
+            if args.get("tolerance") is not None:
+                extra["tolerance"] = args["tolerance"]
             result = engineering.aabb_clash_check(
-                boxes, min_clearance=args.get("min_clearance", 0.0)
+                boxes, min_clearance=args.get("min_clearance", 0.0), **extra
             )
             return json.dumps(result, ensure_ascii=False)
         if name == "sim_error_metrics":
@@ -557,4 +575,8 @@ async def run_tool(session, fn, mcp_map=None, ledger=None, state=None,
     # ValueError also covers content with an unpaired surrogate.
     except (taskbridge.TaskError, KeyError, ValueError, TypeError, OSError,
             asyncio.TimeoutError) as exc:
+        return f"error: {type(exc).__name__}: {exc}"
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        if isinstance(exc, taskbridge.Cancelled):
+            raise
         return f"error: {type(exc).__name__}: {exc}"
