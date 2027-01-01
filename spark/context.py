@@ -23,14 +23,20 @@ RESULT_CHARS = 20_000
 CUT_KEEP = 1000
 UNREAD_KEEP = 600
 KEEP_RECENT_RESULTS = 12
-_MODEL_ENV = os.environ.get("MODEL_NAME", "").lower()
-_BIG_WINDOW = any(
-    m in _MODEL_ENV for m in ("gemini-4", "helium", "argon", "carbon", "neon", "hydrogen")
-)
-COMPACT_AT_TOKENS = int(os.environ.get(
-    "SPARK_COMPACT_AT_TOKENS",
-    os.environ.get("SPARK_COMPACT_TOKENS", "400000" if _BIG_WINDOW else "150000"),
-))
+def resolve_compact_threshold(model_name=None):
+    """Single source of truth for proactive/reactive compaction threshold."""
+    env_val = os.environ.get("SPARK_COMPACT_AT_TOKENS") or os.environ.get("SPARK_COMPACT_TOKENS")
+    if env_val:
+        try:
+            return max(1, int(env_val))
+        except ValueError:
+            pass
+    name = (model_name if model_name is not None else os.environ.get("MODEL_NAME", "")).lower()
+    big = any(m in name for m in ("gemini-4", "helium", "argon", "carbon", "neon", "hydrogen"))
+    return 400000 if big else 150000
+
+
+COMPACT_AT_TOKENS = resolve_compact_threshold()
 MAX_NUDGES = 3
 
 SUMMARY_PROMPT = (

@@ -28,14 +28,7 @@ DEBUG = os.environ.get("SPARK_DEBUG", "") not in ("", "0", "false", "no")
 # The Gemini 4 family shares a 1M-token window, so it compacts later.
 # Unified with spark.context.COMPACT_AT_TOKENS so proactive and reactive
 # compaction never disagree about the model's window threshold.
-_BIG_WINDOW = any(
-    m in llm.MODEL.lower() for m in ("gemini-4", "helium", "argon",
-                                     "carbon", "neon", "hydrogen")
-)
-COMPACT_TOKENS = int(os.environ.get(
-    "SPARK_COMPACT_AT_TOKENS",
-    os.environ.get("SPARK_COMPACT_TOKENS", "400000" if _BIG_WINDOW else "150000"),
-))
+COMPACT_TOKENS = context.resolve_compact_threshold(llm.MODEL)
 PARALLEL_SAFE_TOOLS = frozenset({
     "read_file", "inspect_visual", "solve_engineering",
     "check_units", "list_engineering_tools", "sim_error_metrics",
