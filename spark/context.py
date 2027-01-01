@@ -110,6 +110,8 @@ class Context:
         self._retry_summary_at = 0
         self.finish_guard = None  # async () -> text that sends the role back
         self.guard_left = 2
+        self.read_only = False  # refuse tool calls that change files
+        self.on_tool = None  # (name, args, result) observer for each call
 
     def add(self, message):
         """Appends a raw message dict (assistant turn or user nudge)."""

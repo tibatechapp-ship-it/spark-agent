@@ -4,6 +4,23 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.14] - 2027-01-01
+
+Guards for weaknesses seen in the local runs. Candidate pin:
+`eval/ple-candidate-v0.3.14`. Tested offline only; `artifacts/` still comes
+from the 0.3.13 run.
+
+### Fixed
+- A verifier PASS given without opening any file is sent back once. If it
+  is repeated, it is recorded as `uninspected_pass` and the evidence footer
+  says verification was not confirmed.
+- The planner and the optional pre-pass refuse `write_file`, `edit_file`
+  and shell commands that appear to change files. This is a static filter.
+- A worker that finishes without opening input files the instruction
+  declares is sent back once with their names.
+- A fix round that leaves every deliverable unchanged is sent back once.
+  If nothing changes, the round is logged and noted in the footer.
+
 ## [0.3.13] - 2027-01-01
 
 Fixes from a full code review. Candidate pin: `eval/ple-candidate-v0.3.13`.
@@ -72,7 +89,7 @@ Fixes from a full code review. Candidate pin: `eval/ple-candidate-v0.3.13`.
   ple-bench.com submission is closed, so `OPERATIONS.md` now ends at the
   Kaggle Writeup, the repository URL, and the 40-character commit SHA.
   The offline suite expectation is
-  `537 passed, 1 skipped, 5 subtests passed` after the runbook and
+  `550 passed, 1 skipped, 5 subtests passed` after the runbook and
   checklist checks.
   `ROADMAP.md` records the 2027-01-05 competition gate ahead of the later
   M2/M3 dates.

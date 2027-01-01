@@ -31,6 +31,7 @@ from . import (
     disciplines,
     discovery,
     gates,
+    guards,
     ledger,
     llm,
     mcp,
@@ -126,6 +127,7 @@ async def _run_parallel_specialists(session, client, task, files_note, relevant,
     async def _run_one(label, sys_prompt):
         try:
             ctx = context.Context(sys_prompt.replace("{workdir}", workdir), payload)
+            ctx.read_only = True
             out = await run_role(session, client, ctx, READ_ONLY, stop_at)
             return (out or "").strip()
         except taskbridge.Cancelled:
@@ -282,12 +284,17 @@ def _evidence_footer(state, conflicts=()):
                 if rounds
                 else "passed"
             )
+        elif disp == "uninspected_pass":
+            verdict = ("not confirmed (the reviewer approved without opening"
+                       " any file; programmatic checks found no gaps)")
         else:
             open_gaps = last.get("deduped", 0)
             verdict = (
                 f"{open_gaps} open gap(s) remaining"
                 f" ({disp}; {len(fix_rounds)} round(s))"
             )
+        if last.get("unchanged_after_fix") and disp != "pass":
+            verdict += "; the last fix round left the deliverables unchanged"
         lines.append("Verification: " + verdict)
     return ("\n\n---\nSPARK evidence\n" + "\n".join(lines)) if lines else ""
 
@@ -553,6 +560,7 @@ async def _run_pipeline(
                 task + files_note,
             )
             plan_ctx.token_share = 1 - PLAN_SHARE
+            plan_ctx.read_only = True
             plan = await run_role(session, client, plan_ctx, READ_ONLY,
                                   until(1 - PLAN_SHARE))
         except Exception as exc:  # pylint: disable=broad-exception-caught
@@ -701,6 +709,34 @@ async def _run_pipeline(
         return not any(seeded.get(p) != fp and not fp.endswith(" 0")
                        for p, fp in now.items())
 
+    try:
+        inputs = guards.InputTracker(*(([], []) if mcp_map else
+                                       guards.declared_inputs(
+                                           task, paths, declared, base)))
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        inputs = guards.InputTracker([])
+        await _safe_log(session, _exc_note("guard: inputs skipped", exc))
+    fix = {"before": None, "acted": False}
+
+    def observe(name, args, result):
+        inputs.observe(name, args)
+        if fix["before"] is None or str(result).startswith("error:"):
+            return
+        if name in ("solve_engineering", "check_constraint", "record_fact",
+                    "check_aabb_clash", "sim_error_metrics"):
+            fix["acted"] = True  # these can close a gap without a file edit
+        elif name in ("write_file", "edit_file"):
+            watched = {os.path.basename(p) for p in fix["before"]}
+            if os.path.basename(str(args.get("path") or "")) not in watched:
+                fix["acted"] = True
+        elif name == "bash" and guards.write_reason(args.get("command")):
+            fix["acted"] = True
+
+    async def unchanged():
+        if not fix["before"] or fix["acted"]:
+            return False
+        return await _fingerprints(session, fix["paths"]) == fix["before"]
+
     async def delivery_guard(_text):
         if await undelivered():
             return ("You have not written the required deliverable yet: "
@@ -708,10 +744,19 @@ async def _run_pipeline(
                     "earns nothing. Create or update that file now with "
                     "write_file or bash, using the project inputs, then "
                     "give your summary.")
-        return None
+        if await unchanged():
+            return ("None of your deliverables changed during this fix round: "
+                    + ", ".join(sorted(fix["before"])[:8]) + ". Changes "
+                    "described or pasted in your reply do not reach the files. "
+                    "Apply each fix to the file itself with edit_file, "
+                    "write_file or bash, then give your summary. If you "
+                    "checked and a reported gap is wrong, say why.")
+        return inputs.objection()
 
-    if required:
-        work_ctx.finish_guard = delivery_guard
+    work_ctx.on_tool = observe
+    work_ctx.finish_guard = delivery_guard
+    if inputs:
+        work_ctx.guard_left += 1
 
     def make_heartbeat():
         marks = {"half": False, "quarter": False}
@@ -807,6 +852,7 @@ async def _run_pipeline(
     fix_rounds = []
     state["fix_rounds"] = fix_rounds
     prev_gap_count = None
+    stale_fix = False
     for round_idx in range(1, MAX_FIX_ROUNDS + 1):
         try:
             if client is None or not time_for(until(CHECK_SHARE / 2)):
@@ -845,6 +891,26 @@ async def _run_pipeline(
             )
             verifier_state = {"files": set(), "solves": [], "pending_images": []}
             verdict_ctx.token_share = CHECK_SHARE / 2
+            seen = {"opened": False}
+            # With no file anywhere, the summary itself is all there is to judge.
+            reviewable = bool(paths or state["files"] or required)
+
+            def watch(name, args, result, seen=seen):
+                if guards.inspected(name, args, result):
+                    seen["opened"] = True
+
+            async def review_guard(text, seen=seen):
+                if _is_pass(text) and not seen["opened"]:
+                    return ("You replied PASS without opening any file. Open "
+                            "the deliverables with read_file, inspect_visual or "
+                            "bash and check their content against the task, "
+                            "then give your verdict.")
+                return None
+
+            if reviewable:
+                verdict_ctx.on_tool = watch
+                verdict_ctx.finish_guard = review_guard
+                verdict_ctx.guard_left = 1
             try:
                 verdict = await run_role(session, verifier_client or client,
                                          verdict_ctx, VERIFIER_TOOLS,
@@ -879,10 +945,17 @@ async def _run_pipeline(
                 await _safe_log(session, "verifier: empty reply (not treated as PASS)")
             elif not _is_pass(verdict):
                 verifier_gaps = [line for line in verdict.splitlines() if line.strip()]
+            uninspected = (reviewable and not seen["opened"]
+                           and _is_pass(verdict))
+            if uninspected:
+                await _safe_log(session, "verifier: PASS without opening any "
+                                "file (not treated as PASS)")
             gaps, dropped = _dedup_gaps(verifier_gaps + problems)
             state["last_gaps"] = list(gaps)
             if not gaps:
                 disposition = "pass" if not empty_verifier else "empty_verifier_clean"
+                if uninspected:
+                    disposition = "uninspected_pass"
             elif not time_for(WRAP_UP_SEC):
                 disposition = "deferred_no_budget"
             else:
@@ -891,6 +964,10 @@ async def _run_pipeline(
                 round_idx, verifier_gaps, problems, gaps, dropped,
                 disposition, empty_verifier=empty_verifier,
             )
+            if uninspected:
+                rec["uninspected_pass"] = True
+            if stale_fix:
+                rec["unchanged_after_fix"] = True
             if prev_gap_count is not None:
                 rec["delta_from_prev"] = len(gaps) - prev_gap_count
             prev_gap_count = len(gaps)
@@ -909,6 +986,14 @@ async def _run_pipeline(
             })
             work_ctx.token_share = 0.0
             work_ctx.guard_left = 1
+            fix.update(before=None, acted=False)
+            if not mcp_map:
+                watched = list(dict.fromkeys(
+                    os.path.normpath(os.path.join(base, p))
+                    for p in list(promised) + sorted(state["files"])))[:20]
+                before = await _fingerprints(session, watched) if watched else None
+                if before:
+                    fix.update(before=before, paths=watched)
             summary = (
                 await run_role(session, client, work_ctx, TOOLS + extra_tools,
                                WRAP_UP_SEC, final=True, mcp_map=mcp_map,
@@ -916,6 +1001,11 @@ async def _run_pipeline(
                                constraint_ledger=clg, mcp_catalog=mcp_catalog)
                 or summary
             )
+            stale_fix = await unchanged()
+            if stale_fix:
+                rec["unchanged_after_fix"] = True
+                await _safe_log(session, "fix: deliverables unchanged after "
+                                f"fix round {round_idx}")
         except taskbridge.Cancelled:
             # Deliver what exists; the evaluator is closing the session.
             await _safe_log(session, "verify: cancelled; delivering best so far")

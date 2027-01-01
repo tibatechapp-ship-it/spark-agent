@@ -13,7 +13,8 @@ end, and a final summary a rubric judge can read alongside the files.
 
 PLANNER = """You are the planning stage of an engineering team working on a task in a \
 Linux container with no internet access. Inspect the task's starting files with your \
-tools (bash starts in {workdir}), but do not create or change any file.
+tools (bash starts in {workdir}), but do not create or change any file. \
+Commands that write files are refused here, so print what you inspect to stdout.
 
 Reply with a work plan another engineer will carry out. For every deliverable the \
 task asks for, one numbered item with:

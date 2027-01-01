@@ -18,7 +18,8 @@ must run on the owner's machine): `kit check`, the dev-set run that writes
 ## Current partial submission
 
 `artifacts/` holds one genuine task (`data-center-site-model`) produced with
-a local Granite 4.0 H Tiny model. The Writeup, figures, and cover image are in
+a local Granite 4.0 H Tiny model on harness commit `6cf3af8`. The guard
+changes in 0.3.14 came later and have not been re-run live. The Writeup, figures, and cover image are in
 `docs/writeup/submission/`. To submit as is, follow section 7 with the SHA of
 the commit that contains them. The steps below describe the full 29-task run.
 
@@ -69,7 +70,7 @@ Offline preflight (no Docker or keys needed; safe to re-run anytime):
 ```bash
 cd ~/work/spark-agent
 python -m pip install -r requirements.txt -r requirements-dev.txt   # dev-only, once
-python -m pytest tests/                # expect: 537 passed, 1 skipped, 5 subtests passed
+python -m pytest tests/                # expect: 550 passed, 1 skipped, 5 subtests passed
 # skips: artifacts/ until the owner commits a real dev-set run, and the
 # PDF-renderer happy path on machines without pdftoppm/ghostscript
 scripts/serve_smoke.sh                 # expect: RESULT: PASS (7/7 checks)

@@ -151,6 +151,7 @@ and makes no network calls beyond the model endpoint it is given.
 | `spark/budget.py` | Time budget: stage wrap-up marks and tunable shares |
 | `spark/tools.py` | Tool schemas, tool dispatch, and unit normalization |
 | `spark/runner.py` | The model tool-calling loop, logging, and compaction |
+| `spark/guards.py` | Read-only shell filter, inspection and declared-input tracking |
 | `spark/pipeline.py` | The pipeline: orient, plan, work, verify, fix, deliver |
 | `spark/llm.py` | Model transport: retries, usage, effort levels |
 | `spark/context.py` | Conversation state: clipping, shortening, cache marks |

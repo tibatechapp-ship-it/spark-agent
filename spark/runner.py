@@ -15,7 +15,7 @@ import traceback
 
 import taskbridge
 
-from . import context, llm
+from . import context, guards, llm
 from .budget import WRAP_UP, WRAP_UP_SEC, TokenBudgetExhausted
 from .tools import run_tool
 
@@ -222,6 +222,27 @@ async def _safe_tool(session, fn, *args, **kwargs):
         return f"error: {type(exc).__name__}: {exc}"
 
 
+async def _role_tool(session, ctx, fn, *args, **kwargs):
+    """Runs one tool under the role's write policy and reports the call."""
+    observer = getattr(ctx, "on_tool", None)
+    locked = getattr(ctx, "read_only", False)
+    if not locked and observer is None:
+        return await _safe_tool(session, fn, *args, **kwargs)
+    name, call = fn.get("name"), guards.call_args(fn)
+    refusal = guards.read_only_refusal(name, call) if locked else None
+    if refusal:
+        fn["arguments"] = json.dumps(call)
+        await _safe_log(session, f"read-only: {refusal[:120]}")
+        return refusal
+    result = await _safe_tool(session, fn, *args, **kwargs)
+    if observer is not None:
+        try:
+            observer(name, call, result)
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            await _safe_log(session, _exc_note("guard: observer failed", exc))
+    return result
+
+
 def _fallback(ctx, best, head, final, chatter_ok):
     """Best answer available when a role ends without a closing reply."""
     done = head or getattr(ctx, "completed", "")
@@ -380,8 +401,8 @@ async def run_role(session, client, ctx, tools, until, final=False,
             c["function"]["name"] in PARALLEL_SAFE_TOOLS for c in calls
         ):
             results = await asyncio.gather(*[
-                _safe_tool(
-                    session, c["function"], mcp_map, ledger, state, mcp_catalog,
+                _role_tool(
+                    session, ctx, c["function"], mcp_map, ledger, state, mcp_catalog,
                     constraint_ledger=constraint_ledger,
                 )
                 for c in calls
@@ -389,8 +410,8 @@ async def run_role(session, client, ctx, tools, until, final=False,
         else:
             results = []
             for call in calls:
-                results.append(await _safe_tool(
-                    session, call["function"], mcp_map, ledger, state, mcp_catalog,
+                results.append(await _role_tool(
+                    session, ctx, call["function"], mcp_map, ledger, state, mcp_catalog,
                     constraint_ledger=constraint_ledger,
                 ))
         stuck_call = None

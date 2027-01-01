@@ -86,6 +86,7 @@ async def test_deliverable(tmp_path, monkeypatch):
         reply(calls=[("write_file",
                       {"path": "report.md", "content": REPORT})]),
         reply(text=FINAL),
+        reply(calls=[("read_file", {"path": "report.md"})]),
         reply(text="PASS"),
     ]
     evaluator, model = await drive(monkeypatch, script, workdir)

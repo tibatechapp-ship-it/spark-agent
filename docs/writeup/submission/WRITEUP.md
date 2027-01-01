@@ -12,7 +12,7 @@ Because of my circumstances, I have no machine or environment of my own on which
 - **Coverage.** Seven of the 29 dev tasks were fully downloaded before the download was rate-limited. I ran the lightest one, `data-center-site-model`, which has six text inputs and a deterministic grader, so no judge model was involved. The other 28 tasks are omitted.
 - **Model.** IBM Granite 4.0 H Tiny (Q4_K_M GGUF), served on CPU by llama.cpp (build b13865) with a 32,768-token context. An earlier attempt with Qwen3-4B-Instruct-2507 generated only about 3 tokens per second and was stopped after roughly 20 minutes, before it wrote anything.
 - **Dev-only settings.** A 30-minute clock, 3,000 output tokens per call, compaction at 20,000 tokens, one fix round, and no reasoning-effort parameter. The submitted commit keeps the full task clock and the Stage 2 settings.
-- **Provenance.** The unmodified artifact in `artifacts/` came from the official `eval/run.py` (kit commit `40357c9`) and harness commit `6cf3af87ae29dd09dafe7192e51e3b41b6f41c5b`. The harness code in the submitted commit is identical. Only `submission.yaml` (model and budget settings) and documentation differ.
+- **Provenance.** The unmodified artifact in `artifacts/` came from the official `eval/run.py` (kit commit `40357c9`) and harness commit `6cf3af87ae29dd09dafe7192e51e3b41b6f41c5b`. The submitted commit adds the four guards described below and restores the full `submission.yaml` settings, so its harness differs from the one that produced the artifact.
 
 ## System design
 
@@ -55,11 +55,18 @@ One WebSocket session per task runs five stages.
 
 **What happened in run 2.** The planner read the IFC contract and the toy example, then called the oracle client even though the instructions say it is unavailable. No stage opened `agent_view.json`, which holds the site geometry and every binding requirement. The worker reused building names from the toy example, wrote text that is not valid STEP, and claimed in its summary that all 17 requirements were met. The verifier again said PASS without looking. The programmatic checks reported four gaps. Replaying them on the saved file shows a missing header, DATA section, and footer, and no recognized entities. In the fix round the model pasted revised text into its reply and left the file unchanged. The harness appended "4 open gap(s) remaining" to the final message.
 
-So in this run the engineering workflow did not happen. The harness detected an invalid deliverable, and it did not detect that the governing input was never read. Requiring the worker to read declared inputs, and rejecting a PASS from a verifier that opened nothing, are the next changes I would test.
+So in this run the engineering workflow did not happen. The harness detected an invalid deliverable, and it did not detect that the governing input was never read.
+
+**Guards added after the runs.** I made these four changes after the run that produced the artifacts. They are covered by offline tests and **have not been re-run live**, so their effect on scores is unknown.
+
+- A verifier PASS given without opening any file is sent back once. A repeated one is recorded as unconfirmed.
+- The planner's shell refuses commands that appear to write files. This is a static filter and can be bypassed.
+- A worker that finishes without opening input files named in the instruction is sent back once. Tasks with MCP tools are exempt, and indirect reads are credited generously.
+- A fix round that changes no deliverable is sent back once, and a round that stays unchanged is noted in the final message.
 
 **Limits of self-checking.** The duct-friction solver used the rectangular duct's velocity with Huebscher's equivalent diameter, and its cross-check repeated the same choice, so wrong results were labeled verified. For a 10 m duct at 6 m/s, the old pressure drop was 11% low at 0.5 x 0.5 m and 28% low at 0.8 x 0.2 m. The clash check also counted boxes that only share a face as hard clashes. Both are fixed. The lesson is that a second computation helps only when its assumptions are independent.
 
-**Offline evidence.** 537 unit and integration tests pass. The checker catches all 18 injected synthetic defects and reports nothing on 8 clean controls. These measure components only.
+**Offline evidence.** 550 unit and integration tests pass. The checker catches all 18 injected synthetic defects and reports nothing on 8 clean controls. These measure components only.
 
 ## Cross-model generalizability
 
@@ -88,4 +95,4 @@ These settings are reasoned defaults and have not been tuned on scores. With com
 
 ## Validation
 
-`kit check --cancel-test` against the local model passed build, model, listen, smoke, and cancel. The MCP stage warned. The harness discovered and exposed the tool, and the worker called it successfully, but the model did not write the returned value. The planner had also written to the output file through its shell, which shows that its read-only role is enforced only by the prompt. After switching back to Claude Opus 5.5, `kit validate` and `kit artifacts` accept the entry, with the expected warnings for 28 missing tasks and for files changed since the run.
+Before the four guards were added, `kit check --cancel-test` against the local model passed build, model, listen, smoke, and cancel. The MCP stage warned. The harness discovered and exposed the tool, and the worker called it successfully, but the model did not write the returned value. The planner had also written to the output file through its shell, because its read-only role was then enforced only by the prompt. On the submitted commit, with Claude Opus 5.5 declared, `kit validate` and `kit artifacts` accept the entry, with the expected warnings for 28 missing tasks and for files changed since the run. The full `kit check` has not been repeated on it.
