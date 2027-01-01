@@ -370,21 +370,24 @@ def npv_euac(C0, A, S, r, n):
         crf = 1.0 / float(n)
         disc = 1.0
     else:
+        # Numerically stable form: expm1/log1p keep pvf and crf accurate for
+        # tiny rates where (1+r)**n would round to 1.0 (pvf must approach n,
+        # not collapse to 0).
+        log_disc = n * math.log1p(r)
         try:
-            disc = (1.0 + r) ** n
+            disc = math.exp(log_disc)
+            disc_minus_1 = math.expm1(log_disc)
         except OverflowError as exc:
             raise EngineeringError(
                 "r and n produce a discount factor beyond the float range;"
                 " reduce n or r"
             ) from exc
-        pvf = (1.0 - 1.0 / disc) / r
-        denom = disc - 1.0
-        if denom == 0.0:
-            # r > 0 yet (1+r)**n rounded to exactly 1.0 in float arithmetic
-            # (tiny r): the crf limit is 1/n, matching the r == 0 branch.
+        pvf = disc_minus_1 / (r * disc)
+        if disc_minus_1 == 0.0:
+            # unreachable for validated r > 0 (expm1 underflow guard only)
             crf = 1.0 / float(n)
         else:
-            crf = r * disc / denom
+            crf = r * disc / disc_minus_1
     npv_cost = C0 + A * pvf - S / disc
     euac = npv_cost * crf
     return {"pv_factor": pvf, "crf": crf, "npv_cost": npv_cost, "euac": euac}

@@ -82,11 +82,16 @@ def test_compaction_preserves_the_original_task_instruction():
 
 
 def test_npv_euac_tiny_rate_matches_zero_rate_limit():
-    """BUG5a: r so small that (1+r)**n rounds to 1.0 must not divide by zero."""
+    """BUG5a: tiny r must not divide by zero, and pvf must approach n
+    (a prior partial fix collapsed pvf to 0.0 by dividing (1 - 1/disc) by r)."""
     out = npv_euac(100.0, 10.0, 0.0, 1e-16, 1)
+    assert out["pv_factor"] == pytest.approx(1.0)
     assert out["crf"] == pytest.approx(1.0)
-    assert out["pv_factor"] == pytest.approx(0.0, abs=1e-12)
-    assert out["euac"] == pytest.approx(100.0 * 1.0)
+    assert out["npv_cost"] == pytest.approx(110.0)
+    assert out["euac"] == pytest.approx(110.0)
+    big = npv_euac(0.0, 1.0, 0.0, 1e-16, 100)
+    assert big["pv_factor"] == pytest.approx(100.0, rel=1e-6)
+    assert big["crf"] == pytest.approx(0.01, rel=1e-6)
 
 
 def test_npv_euac_overflow_raises_engineering_error():
@@ -99,6 +104,42 @@ def test_sim_error_metrics_allows_float_noise_at_large_scale():
     """BUG6: invariants use a relative tolerance, not an absolute 1e-9."""
     metrics = sim_error_metrics([0.0] * 10, [1000000000.5910996] * 10)
     assert metrics["rmse"] == pytest.approx(metrics["bias"], rel=1e-9)
+
+
+def test_sim_error_metrics_large_scale_noise_case_from_audit():
+    """BUG6: the exact pair that tripped the old absolute 1e-9 tolerance
+    (verified raising EngineeringError on main 58df797) must pass under
+    the relative guard."""
+    metrics = sim_error_metrics(
+        [0.0, 0.0], [1000000000.0, 1000000009.2948073]
+    )
+    assert metrics["rmse"] == pytest.approx(metrics["bias"], rel=1e-9)
+
+
+def test_run_tool_converts_arithmetic_faults_to_error_strings():
+    """BUG5c: a raw ArithmeticError inside a solver (concrete_takeoff
+    overflows on 1e200-scale inputs) must reach the model as an error
+    string via run_tool, never abort the work step."""
+    import json
+
+    from spark import tools as tools_mod
+
+    class FakeSession:
+        async def log(self, text):
+            pass
+
+    args = json.dumps({
+        "problem": "concrete_takeoff",
+        "params": {"L": 1e200, "W": 1e200, "t": 1e200, "waste": 0.0},
+    })
+    state = {"files": set(), "solves": []}
+    result = asyncio.run(tools_mod.run_tool(
+        FakeSession(),
+        {"name": "solve_engineering", "arguments": args},
+        None, None, state, None,
+    ))
+    assert result.startswith("error: ")
+    assert "OverflowError" in result
 
 
 def test_sim_error_metrics_invariants_hold_on_deterministic_fuzz():
