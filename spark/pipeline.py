@@ -39,6 +39,7 @@ from . import (
     memory,
     prompts,
     retrieval,
+    scaffold,
     verify,
     vision,
 )
@@ -450,6 +451,44 @@ async def _best_effort(session, reason):
     )
 
 
+async def _scaffold_missing(session, task, state):
+    """Last resort: files at instruction-named deliverable paths left empty.
+
+    A deliverable that is missing scores zero whatever else the run did. When
+    a run ends without one, a file that says so is written at its path; it
+    invents no results and is named in the final message.
+
+    Args:
+      session: Active ``taskbridge.Session``.
+      task: The task instruction, whose deliverable paths are read from it.
+      state: Run state; records ``scaffolded`` paths for the run trace.
+
+    Returns:
+      The paths written, or an empty list when nothing was written. Never
+      raises: once the session is cancelled nothing more can be written.
+    """
+    if _off("SPARK_NO_SCAFFOLD"):
+        return []
+    try:
+        declared = verify.instruction_paths(task, session.workdir or "")
+        written = await scaffold.fill(session, declared, sorted(_real_files(state)))
+    except taskbridge.Cancelled:
+        return []
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        await _safe_log(session, _exc_note("scaffold: skipped", exc))
+        return []
+    if written:
+        state["scaffolded"] = list(written)
+        await _safe_log(session, "scaffold: wrote files for undelivered "
+                        + ", ".join(written))
+    return written
+
+
+def _scaffold_tail(paths):
+    """The final-message sentence naming deliverables left undelivered."""
+    return "\n\n" + scaffold.note(paths) if paths else ""
+
+
 async def solve(session):
     """Runs the SPARK pipeline for one task session.
 
@@ -638,7 +677,8 @@ async def solve(session):
                 verify_pass=verify_pass,
                 fix_rounds=fixes,
                 delivered_files=sorted(state.get("files") or [])[:20],
-                extra={"files_found": len(paths)},
+                extra={"files_found": len(paths),
+                       "scaffolded": list(state.get("scaffolded") or [])},
             )
         except taskbridge.Cancelled:
             raise
@@ -689,7 +729,8 @@ async def _run_pipeline(
                 state={"files": set(), "solves": [], "pending_images": [],
                        "mcp_read_only": True})
         except taskbridge.Cancelled:
-            return await _best_effort(session, "the task was cancelled")
+            return ((await _best_effort(session, "the task was cancelled"))
+                    + _scaffold_tail(await _scaffold_missing(session, task, state)))
         except Exception as exc:  # pylint: disable=broad-exception-caught
             plan = ""
             await _safe_log(session, _exc_note("plan: failed", exc))
@@ -1306,12 +1347,14 @@ async def _run_pipeline(
     elif base and footer:
         await _safe_log(session, "evidence: " + footer.strip()[:1500])
         footer = _clean_footer(state, footer)
+    scaffolded = await _scaffold_missing(session, task, state)
+    tail = _scaffold_tail(scaffolded)
     if base:
-        summary = base + footer if footer else base
+        summary = (base + footer if footer else base) + tail
         session.final_message = summary
         return summary
     reason = (
         "the model could not be reached" if client is None
         else "no stage produced a summary"
     )
-    return await _best_effort(session, reason)
+    return await _best_effort(session, reason) + tail
