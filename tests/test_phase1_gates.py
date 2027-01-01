@@ -192,6 +192,7 @@ def test_final_message_accepts_prose_and_code_with_prose():
 
 
 # ------------------------------------------------- integration (pipeline)
+@pytest.mark.usefixtures('strict_gates')
 async def test_verify_deliverables_wires_gates(tmp_path):
     (tmp_path / "results.json").write_text(json.dumps({
         "reaction_kN_endA": "36", "reaction_kN_endB": "36",

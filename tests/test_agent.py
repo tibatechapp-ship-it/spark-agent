@@ -194,6 +194,7 @@ async def test_full_pipeline_completes(tmp_path, monkeypatch):
                       detail="row 2", unit="kW")
         ]),
         reply("Done: report.md holds the total load 42 kW."),  # worker final
+        reply(calls=[tool_call("v1", "read_file", path="report.md")]),
         reply("PASS"),  # verifier
     ])
     monkeypatch.setattr(llm_mod, "make_client", lambda: model)
@@ -214,8 +215,8 @@ async def test_full_pipeline_completes(tmp_path, monkeypatch):
     review = model.calls[-1]["messages"][1]["content"]
     assert "## Recorded engineering values" in review
     assert "loads.csv" in review
-    # six model calls: plan, four worker turns, one verification
-    assert len(model.calls) == 6
+    # seven model calls: plan, four worker turns, two verification turns
+    assert len(model.calls) == 7
     assert model.on_usage is not None  # usage reporting is wired
     assert any("ledger: 1 facts recorded" in line for line in session.logs)
 
@@ -292,6 +293,7 @@ async def test_worker_without_closing_text_gets_state_summary(
     assert session.final_message == summary
 
 
+@pytest.mark.usefixtures('strict_gates')
 async def test_worker_failure_keeps_final_message_and_verifies(
     tmp_path, monkeypatch
 ):
@@ -326,6 +328,7 @@ async def test_worker_failure_keeps_final_message_and_verifies(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures('strict_gates')
 async def test_worker_failure_fix_round_recovers(tmp_path, monkeypatch):
     session = FakeSession(
         "Write report.md about the load.", workdir=str(tmp_path)
@@ -337,7 +340,10 @@ async def test_worker_failure_fix_round_recovers(tmp_path, monkeypatch):
         ]),
         RuntimeError("worker model failed"),
         reply("1. report.md is incomplete"),  # verifier gap
+        reply(calls=[tool_call("c2", "write_file", path="report.md",
+                               content="complete")]),
         reply("Fixed: report.md complete"),  # fix round recovers
+        reply(calls=[tool_call("v1", "read_file", path="report.md")]),
         reply("PASS"),
     ])
     monkeypatch.setattr(llm_mod, "make_client", lambda: model)
@@ -367,6 +373,7 @@ async def test_solve_never_raises_without_model(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures('strict_gates')
 async def test_solve_survives_inventory_failure(tmp_path, monkeypatch):
     session = FakeSession("Write report.md.", workdir=str(tmp_path))
 

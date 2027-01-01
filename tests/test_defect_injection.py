@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import pytest  # pylint: disable=wrong-import-position
 
 from conftest import FakeSession  # pylint: disable=wrong-import-position
-from test_agent import FakeModel, FakeSession as AgentFakeSession, reply  # pylint: disable=wrong-import-position
+from test_agent import FakeModel, FakeSession as AgentFakeSession, reply, tool_call  # pylint: disable=wrong-import-position
 from spark import agent, prompts  # pylint: disable=wrong-import-position
 from spark import llm as llm_mod  # pylint: disable=wrong-import-position
 from spark.ledger import ConstraintLedger  # pylint: disable=wrong-import-position
@@ -309,12 +309,15 @@ async def test_solve_logs_fix_round_economics(tmp_path, monkeypatch):
         reply("PLAN: 1. write report.md"),
         reply("summary 1"),
         reply("1. Add unit table\n- add unit table"),  # duplicate gap
+        reply(calls=[tool_call("c1", "write_file", path="report.md",
+                               content="Complete engineering report, revised.\n")]),
         reply("summary 2"),
+        reply(calls=[tool_call("v1", "read_file", path="report.md")]),
         reply("PASS"),
     ])
     monkeypatch.setattr(llm_mod, "make_client", lambda: model)
     summary = await agent.solve(session)
-    assert summary == "summary 2"
+    assert summary.startswith("summary 2")
     round_logs = [
         json.loads(line.split("fix_round: ", 1)[1])
         for line in session.logs

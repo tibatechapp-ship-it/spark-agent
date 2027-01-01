@@ -308,7 +308,7 @@ def v_duct(p, o):
     """Duct: Huebscher D_e recompute and iterative Colebrook when turbulent."""
     a, b, L, Q, rho, mu, eps = p["a"], p["b"], p["L"], p["Q"], p["rho"], p["mu"], p["eps"]
     De = 1.30 * ((a * b) ** 0.625) / ((a + b) ** 0.25)
-    v_ref = Q / (a * b)
+    v_ref = Q / (math.pi * De * De / 4.0)  # equivalent-duct velocity
     Re = rho * v_ref * De / mu
     checks = [
         _chk("huebscher_deq", _close(De, o["D_eq"], 1e-9), f"D_eq={De:.6g}"),
@@ -319,11 +319,11 @@ def v_duct(p, o):
         for _ in range(60):
             x = -2.0 * math.log10(eps / (3.7 * De) + 2.51 * x / Re)
         fc = 1.0 / (x * x)
-        dp2 = fc * (L / De) * (rho * o["v"] * o["v"] / 2.0)
+        dp2 = fc * (L / De) * (rho * v_ref * v_ref / 2.0)
         checks.append(_chk("colebrook_duct", _close(dp2, o["dP"], 0.03), "dP via Colebrook"))
     else:
         fc = 64.0 / Re
-        dp2 = fc * (L / De) * (rho * o["v"] * o["v"] / 2.0)
+        dp2 = fc * (L / De) * (rho * v_ref * v_ref / 2.0)
         checks.append(_chk("laminar_duct", _close(dp2, o["dP"], 1e-6), "dP laminar"))
     return checks
 

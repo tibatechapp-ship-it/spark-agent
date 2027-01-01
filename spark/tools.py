@@ -13,6 +13,7 @@ import inspect
 import math
 import json
 import os
+import time
 
 import taskbridge
 
@@ -55,12 +56,25 @@ TOOLS = [
         timeout_sec="integer",
         required=("command",),
     ),
-    _tool("read_file", "Read a text file.", path="string"),
+    _tool(
+        "read_file",
+        "Read a text file. Long files are clipped; pass offset (character"
+        " position, from 0) and optionally limit to read them in full,"
+        " page by page.",
+        path="string",
+        offset="integer",
+        limit="integer",
+        required=("path",),
+    ),
     _tool(
         "write_file",
-        "Create or overwrite a file; parent folders are created.",
+        "Create or overwrite a file; parent folders are created. Pass"
+        " append=true to add content at the end, for files too large for"
+        " one call.",
         path="string",
         content="string",
+        append="boolean",
+        required=("path", "content"),
     ),
     _tool(
         "record_fact",
@@ -68,13 +82,16 @@ TOOLS = [
         " your numbers can be traced and checked. Use it for every number"
         " your deliverables rely on: the value, the source file path,"
         " where in the file it is (page, sheet, cell, revision), and its"
-        " unit; optionally a short key naming the quantity, such as"
-        " feeder_load_kw.",
+        " unit; and a specific key naming that one quantity, such as"
+        " feeder_F2_load_kw. Reuse a key only for the same quantity from"
+        " another source. Pass resolves=true when this value settles a"
+        " disagreement recorded under the same key.",
         value="string",
         source="string",
         detail="string",
         unit="string",
         quantity="string",
+        resolves="boolean",
         required=("value", "source"),
     ),
     {
@@ -90,6 +107,8 @@ TOOLS = [
                 " verified/needs_review, answer_si, answer_display,"
                 " formulas, assumptions, and the verification checks. Use"
                 " numbers from a result only when its status is verified."
+                " verified means the arithmetic is right; check the"
+                " assumptions against the method the task prescribes."
                 " Covers 25 solvers: beam UDL, cantilever UDL, point-load"
                 " beam, column buckling, steel tension LRFD, diaphragm force"
                 " (ASCE 7), hydrostatic wall, Manning channel, concrete"
@@ -138,8 +157,10 @@ TOOLS = [
     ),
     _tool(
         "check_constraint",
-        "Record a hard or soft engineering constraint check for the PLE"
-        " G=0/G=1 feasibility gate. status must be pass, fail, or unknown.",
+        "Record a constraint check. status must be pass, fail, or unknown."
+        " kind=hard (default) or soft is for limits YOUR OWN design must"
+        " meet. Use kind=finding for a violation you discovered in an"
+        " existing design you were asked to review or report on.",
         cid="string",
         description="string",
         kind="string",
@@ -164,9 +185,16 @@ TOOLS = [
         "check_aabb_clash",
         "Check pairwise 3D axis-aligned bounding-box clashes and minimum"
         " clearance (metres) for MEP/BIM routing items. boxes_json must be"
-        " a JSON array of objects with name, x0, y0, z0, x1, y1, z1.",
+        " a JSON array of objects with name, x0, y0, z0, x1, y1, z1."
+        " A hard clash needs overlap on every axis above tolerance"
+        " (metres, default 0.001). mode picks how clearance is measured:"
+        " euclidean (default, straight-line), axis (largest single-axis"
+        " gap, as when boxes are inflated), or facing (gap only between"
+        " boxes that overlap on the other two axes). Match the task's rule.",
         boxes_json="string",
         min_clearance="number",
+        tolerance="number",
+        mode="string",
         required=("boxes_json",),
     ),
     _tool(
@@ -198,6 +226,26 @@ MCP_CATALOG_TOOLS = [
     ),
 ]
 READ_ONLY = TOOLS[:2]
+PLANNER_TOOLS = READ_ONLY + [
+    t for t in TOOLS if t["function"]["name"] == "inspect_visual"
+]
+
+
+def _flag(value):
+    return value is True or str(value).strip().lower() in ("true", "1", "yes")
+
+
+def _read_page(text, offset, limit):
+    """One page of a long text, with the offset of the next page."""
+    start = max(0, int(offset or 0))
+    size = context.RESULT_CHARS - 200
+    if limit:
+        size = max(1, min(size, int(limit)))
+    if start >= len(text) and text:
+        return f"[offset {start} is past the end of the file ({len(text)} characters)]"
+    end = min(len(text), start + size)
+    more = (f"next offset={end}" if end < len(text) else "end of file")
+    return f"[characters {start}-{end} of {len(text)}; {more}]\n{text[start:end]}"
 _SI_TOOL_NAMES = {
     "solve_engineering", "check_units", "list_engineering_tools",
     "inspect_visual", "check_aabb_clash", "sim_error_metrics",
@@ -283,6 +331,9 @@ async def run_tool(session, fn, mcp_map=None, ledger=None, state=None,
             " again"
         )
     try:
+        if isinstance(state, dict) and "tools_started" not in state:
+            # Files untouched since the first tool call predate the work.
+            state["tools_started"] = time.monotonic()
         if name == "bash":
             timeout = args.get("timeout_sec")
             if not isinstance(timeout, (int, float)) or timeout <= 0:
@@ -304,9 +355,20 @@ async def run_tool(session, fn, mcp_map=None, ledger=None, state=None,
                     f"[binary file {args['path']}: not shown as text; inspect it"
                     " with bash or extract it with a python3 tool]"
                 )
-            return context.clip(data.decode("utf-8", "replace"))
+            text = data.decode("utf-8", "replace")
+            if args.get("offset") is not None or args.get("limit"):
+                return _read_page(text, args.get("offset"), args.get("limit"))
+            if len(text) > context.RESULT_CHARS:
+                return (f"[long file, {len(text)} characters; read it in full"
+                        " with read_file offset=0 and following pages]\n"
+                        + context.clip(text))
+            return text
         if name == "write_file":
-            wrote = await session.write_file(args["path"], args["content"])
+            if _flag(args.get("append")):
+                wrote = await session.write_file(
+                    args["path"], args["content"], append=True)
+            else:
+                wrote = await session.write_file(args["path"], args["content"])
             if state is not None:
                 state["files"].add(args["path"])
             return f"wrote {wrote} bytes to {args['path']}"
@@ -323,6 +385,9 @@ async def run_tool(session, fn, mcp_map=None, ledger=None, state=None,
                 params = inspect.signature(ledger.add).parameters
                 if "quantity" in params:
                     kwargs["quantity"] = str(args["quantity"])
+            if _flag(args.get("resolves")) and hasattr(ledger, "resolve"):
+                ledger.resolve(args.get("quantity"), str(args["source"]),
+                               kwargs["detail"])
             item = ledger.add(str(args["value"]), str(args["source"]), **kwargs)
             note = f"recorded: {item.value}"
             if item.unit:
@@ -372,7 +437,15 @@ async def run_tool(session, fn, mcp_map=None, ledger=None, state=None,
                 out = spec["fn"](**si)
                 checks, ok = engverify.verify(problem, si, out)
                 display = {}
-                for key, unit in (args.get("report_units") or {}).items():
+                report = args.get("report_units")
+                if isinstance(report, str):
+                    try:
+                        report = json.loads(report)
+                    except ValueError:
+                        report = None
+                if not isinstance(report, dict):
+                    report = {}
+                for key, unit in report.items():
                     try:
                         factor, dim = units.parse_unit(units.clean_unit(str(unit)))
                         expected = spec["outputs"].get(key)
@@ -479,15 +552,19 @@ async def run_tool(session, fn, mcp_map=None, ledger=None, state=None,
             )
             if res.get("ok") and res.get("image_block") and state is not None:
                 imgs = state.setdefault("pending_images", [])
-                if len(imgs) < 2:
+                if len(imgs) < vision.MAX_IMAGES_PER_TURN:
+                    label = f"{res.get('path')} (p.{res.get('page', 1)})"
+                    if res.get("crop"):
+                        label += f" crop={res['crop']}"
                     imgs.append({
-                        "label": f"{res.get('path')} (p.{res.get('page', 1)})",
+                        "label": label,
                         "block": res["image_block"],
                     })
                 else:
                     return (
                         res.get("summary", "inspect_visual ok")
-                        + " [note: image not attached because 2 images are"
+                        + f" [note: image not attached because"
+                        f" {vision.MAX_IMAGES_PER_TURN} images are"
                         " already queued for this turn; call again separately]"
                     )
             return res.get("summary", "inspect_visual failed")
@@ -496,8 +573,13 @@ async def run_tool(session, fn, mcp_map=None, ledger=None, state=None,
             boxes = json.loads(raw_boxes) if isinstance(raw_boxes, str) else raw_boxes
             if not isinstance(boxes, list):
                 return "check_aabb_clash error: boxes_json must be a JSON list"
+            extra = {}
+            if args.get("tolerance") is not None:
+                extra["tolerance"] = args["tolerance"]
+            if args.get("mode"):
+                extra["mode"] = str(args["mode"])
             result = engineering.aabb_clash_check(
-                boxes, min_clearance=args.get("min_clearance", 0.0)
+                boxes, min_clearance=args.get("min_clearance", 0.0), **extra
             )
             return json.dumps(result, ensure_ascii=False)
         if name == "sim_error_metrics":
@@ -532,13 +614,7 @@ async def run_tool(session, fn, mcp_map=None, ledger=None, state=None,
             hits = mcp.find(mcp_catalog, str(args.get("query") or ""), k=10)
             if not hits:
                 return "no matching MCP tools found"
-            return context.clip(json.dumps([
-                {"server": s,
-                 "tool": t.get("_spark_original") or t.get("name"),
-                 "name": t.get("_spark_original") or t.get("name"),
-                 "description": str(t.get("description") or "")[:200]}
-                for s, t in hits
-            ], ensure_ascii=False))
+            return mcp.describe(hits)
         if name == "mcp_call":
             server = str(args.get("server") or "")
             tool = str(args.get("tool") or "")
@@ -548,9 +624,19 @@ async def run_tool(session, fn, mcp_map=None, ledger=None, state=None,
             parsed = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
             if not isinstance(parsed, dict):
                 return "error: arguments must be a JSON object"
+            if (isinstance(state, dict) and state.get("mcp_read_only")
+                    and not any(str(s) == server and tool in (
+                        t.get("name"), t.get("_spark_original"))
+                        for s, t in mcp_catalog or [])):
+                return ("error: refused, this stage is read-only. Use"
+                        " mcp_find to see the tools available here.")
             return context.clip(await mcp.call(session, server, tool, parsed))
         return f"error: there is no tool named {name}"
     # ValueError also covers content with an unpaired surrogate.
     except (taskbridge.TaskError, KeyError, ValueError, TypeError, OSError,
             asyncio.TimeoutError) as exc:
+        return f"error: {type(exc).__name__}: {exc}"
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        if isinstance(exc, taskbridge.Cancelled):
+            raise
         return f"error: {type(exc).__name__}: {exc}"

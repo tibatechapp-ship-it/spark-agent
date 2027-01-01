@@ -36,7 +36,8 @@ import re
 
 import openai
 
-from . import backoff
+from . import backoff, context
+from .budget import TokenBudgetExhausted
 
 MODEL = os.environ.get("MODEL_NAME", "")
 # Highest reasoning effort per model family: max for Claude, GLM, GPT-6 and
@@ -67,6 +68,8 @@ def _resolve_max_output_tokens():
 
 
 EFFORT = os.environ.get("SPARK_REASONING_EFFORT") or _default_effort(MODEL)
+if EFFORT.lower() in ("off", "omit", "disabled"):
+    EFFORT = ""  # send no reasoning_effort at all
 MAX_OUTPUT_TOKENS = _resolve_max_output_tokens()
 # Streaming keeps bytes flowing through the egress proxy; disable with
 # SPARK_STREAM=0 (some proxies and fakes speak only request/response).
@@ -82,16 +85,31 @@ STREAM_RESUME = os.environ.get("SPARK_STREAM_RESUME", "0") not in (
 MAX_STREAM_RESUMES = 2
 # Seconds between retries once the SDK's own quick retries are exhausted.
 RETRY_WAITS = (5, 15, 30, 60, 120)
+# Further retries for rate limits and outages while the stage has time.
+OUTAGE_WAIT = 120
+OUTAGE_RETRIES = 12
+MIN_OUTPUT_TOKENS = 1024
 # How endpoints word a 400 saying the conversation no longer fits the context
 # window: Claude, OpenAI and vLLM, Gemini, xAI.
 CONTEXT_FULL = re.compile(
-    r"context.?(length|window)|prompt is too long|maximum prompt length"
+    r"context.?(length|window|size)|prompt is too long|maximum prompt length"
     r"|exceed[^.]{0,40}(token|context)",
     re.I,
 )
 # How endpoints word "this parameter/level is not supported".
-UNSUPPORTED = re.compile(r"unsupported|not supported|unrecognized|invalid",
+UNSUPPORTED = re.compile(r"unsupported|not supported|unrecognized|invalid|unknown|not permitted"
+    r"|not allowed|extra.?(inputs|fields|forbidden)|unexpected",
                          re.I)
+IMAGE_REJECTED = re.compile(
+    r"image_url|image input|multimodal|does not support image"
+    r"|image.{0,20}not supported|mmproj|vision is not",
+    re.I,
+)
+OUTPUT_LIMIT = re.compile(
+    r"at most (\d+)|(\d+), which is the maximum|maximum (?:allowed )?"
+    r"(?:number of )?(?:output|completion) tokens (?:is |of )?(\d+)",
+    re.I,
+)
 CACHE_MARK = "claude" in MODEL.lower()
 
 
@@ -174,9 +192,14 @@ def _usage_tuple(usage):
     if not usage:
         return None
     details = getattr(usage, "prompt_tokens_details", None)
+    prompt = getattr(usage, "prompt_tokens", 0) or 0
+    output = getattr(usage, "completion_tokens", 0) or 0
+    total = getattr(usage, "total_tokens", 0) or 0
+    if isinstance(total, int) and total > prompt + output:
+        output = total - prompt  # reasoning tokens left out of completion
     return (
-        getattr(usage, "prompt_tokens", 0) or 0,
-        getattr(usage, "completion_tokens", 0) or 0,
+        prompt,
+        output,
         getattr(details, "cached_tokens", 0) or 0,
     )
 
@@ -194,6 +217,60 @@ def _model_dump_safe(message):
     return dict(vars(message))
 
 
+def _merge_thinking(blocks, new):
+    """Joins streamed thinking fragments until a signature closes a block."""
+    out = [dict(b) for b in blocks if isinstance(b, dict)]
+    for block in new:
+        if not isinstance(block, dict):
+            continue
+        last = out[-1] if out else None
+        if (last is None or last.get("signature") or last.get("data")
+                or block.get("data") or last.get("type") != block.get("type")):
+            out.append(dict(block))
+            continue
+        last["thinking"] = (last.get("thinking") or "") + (block.get("thinking") or "")
+        if block.get("signature"):
+            last["signature"] = block["signature"]
+    return out
+
+
+def _merge_value(old, new, key):
+    if key == "thinking_blocks" and isinstance(new, list):
+        return _merge_thinking(old if isinstance(old, list) else [], new)
+    if isinstance(old, dict) and isinstance(new, dict):
+        merged = dict(old)
+        for k, v in new.items():
+            if v is not None:
+                merged[k] = _merge_value(old.get(k), v, k)
+        return merged
+    if isinstance(old, list) and isinstance(new, list):
+        return old + [v for v in new if v not in old]
+    return old if old not in (None, "", [], {}) else new
+
+
+def _signed_only(blocks):
+    return [b for b in blocks
+            if isinstance(b, dict) and (b.get("signature") or b.get("data"))]
+
+
+def _drop_unsigned_thinking(turn):
+    """Removes thinking blocks Claude would reject on the next turn."""
+    if isinstance(turn.get("thinking_blocks"), list):
+        turn["thinking_blocks"] = _signed_only(turn["thinking_blocks"])
+    fields = turn.get("provider_specific_fields")
+    if isinstance(fields, dict) and isinstance(fields.get("thinking_blocks"), list):
+        turn["provider_specific_fields"] = {
+            **fields, "thinking_blocks": _signed_only(fields["thinking_blocks"])}
+    return turn
+
+
+def _estimate_tokens(messages, tools=None):
+    chars = sum(context._message_chars(m) for m in messages if isinstance(m, dict))
+    if tools:
+        chars += len(json.dumps(tools, default=str))
+    return chars // 4 + 1
+
+
 def _merge_extra(target, source, skip):
     """Copies unknown `source` keys into `target` for round-trip safety.
 
@@ -208,8 +285,14 @@ def _merge_extra(target, source, skip):
     skip: Key names this caller already handles.
   """
     for key, value in source.items():
-        if key not in skip and key not in target and value is not None:
-            target[key] = value
+        if key in skip or value is None:
+            continue
+        if key not in target:
+            target[key] = (_merge_thinking([], value)
+                           if key == "thinking_blocks" and isinstance(value, list)
+                           else value)
+        else:
+            target[key] = _merge_value(target[key], value, key)
 
 
 def _collect_stream_chunk(chunk, state):
@@ -306,6 +389,9 @@ class ModelClient:
         self._use_max_tokens_field = False
         self._drop_reasoning_effort = False
         self._drop_images = False
+        self._output_ceiling = None
+        self.token_budget = None  # shared spark.budget.TokenBudget
+        self.patient = False  # ride out longer outages (set by the pipeline)
 
     async def _note(self, text):
         """Reports `text` to ``on_error`` when set (sync or async callable)."""
@@ -326,15 +412,18 @@ class ModelClient:
     Returns:
       The request kwargs dict for ``chat.completions.create``.
     """
+        cap = max_tokens or MAX_OUTPUT_TOKENS
+        if self._output_ceiling:
+            cap = min(cap, self._output_ceiling)
         request = {
             "model": self.model,
             "messages": _strip_images(messages)[0] if self._drop_images else messages,
-            "max_completion_tokens": max_tokens or MAX_OUTPUT_TOKENS,
+            "max_completion_tokens": cap,
         }
         if self._use_max_tokens_field:
             # An endpoint that rejected max_completion_tokens gets max_tokens.
             del request["max_completion_tokens"]
-            request["max_tokens"] = max_tokens or MAX_OUTPUT_TOKENS
+            request["max_tokens"] = cap
         if self.effort and not self._drop_reasoning_effort:
             request["reasoning_effort"] = self.effort
         if tools:
@@ -364,6 +453,8 @@ class ModelClient:
         if "stream_options" in lower and not self._drop_stream_options:
             self._drop_stream_options = True
             return True
+        if not UNSUPPORTED.search(err_text) and self._shrink_output(err_text):
+            return True
         if "max_completion_tokens" in lower and not self._use_max_tokens_field:
             self._use_max_tokens_field = True
             return True
@@ -374,11 +465,31 @@ class ModelClient:
             if not self._drop_reasoning_effort:
                 self._drop_reasoning_effort = True
                 return True
-        if any(k in lower for k in ("image_url", "image input", "multimodal", "does not support image")):
-            if not self._drop_images:
-                self._drop_images = True
-                return True
+        if IMAGE_REJECTED.search(err_text) and not self._drop_images:
+            self._drop_images = True
+            return True
         return False
+
+    def _shrink_output(self, err_text):
+        """Lowers the output cap when an endpoint says it is too large."""
+        current = self._output_ceiling or MAX_OUTPUT_TOKENS
+        exclusive = re.search(r"(\d+)\s*\(exclusive\)", err_text)
+        stated = OUTPUT_LIMIT.search(err_text)
+        if exclusive:
+            new = int(exclusive.group(1)) - 1
+        elif stated:
+            new = int(next(g for g in stated.groups() if g))
+        elif re.search(r"max_?(completion_)?tokens|maxOutputTokens|output tokens",
+                       err_text, re.I) and re.search(
+                           r"too (large|big|high)|exceed|maximum|greater|less than|range",
+                           err_text, re.I):
+            new = current // 2
+        else:
+            return False
+        if new >= current or new < MIN_OUTPUT_TOKENS:
+            return False
+        self._output_ceiling = new
+        return True
 
     def _parse_non_stream(self, response):
         """Turns a non-streamed response object into a :class:`Reply`."""
@@ -431,6 +542,7 @@ class ModelClient:
         if state["reasoning"]:
             turn["reasoning_content"] = state["reasoning"]
         _merge_extra(turn, state["extra"], set())
+        _drop_unsigned_thinking(turn)
         return Reply(
             text=text,
             tool_calls=tool_calls,
@@ -440,7 +552,7 @@ class ModelClient:
         )
 
     async def chat(self, messages, tools=None, *, tool_choice="auto",
-                   max_tokens=None):
+                   max_tokens=None, effort=None):
         """Sends one chat completion request and returns a :class:`Reply`.
 
     Retries rate limits, server errors, dropped connections, empty replies,
@@ -462,17 +574,39 @@ class ModelClient:
         waits = iter(RETRY_WAITS)
         remedies_left = 4
         resumes_left = MAX_STREAM_RESUMES
+        outage_left = OUTAGE_RETRIES if self.patient else 0
         resume_prefix = ""
         active_messages = messages
+        budget = self.token_budget
         while True:
             request = self._build_request(
                 active_messages, tools, tool_choice, max_tokens
             )
+            if effort and "reasoning_effort" in request:
+                request["reasoning_effort"] = effort
+            estimate = held = 0
+            if budget is not None:
+                estimate = _estimate_tokens(request["messages"], tools)
+                field = ("max_tokens" if "max_tokens" in request
+                         else "max_completion_tokens")
+                room = budget.remaining() - estimate
+                if room < min(MIN_OUTPUT_TOKENS, request[field]):
+                    raise TokenBudgetExhausted(
+                        f"token budget spent ({budget.used}/{budget.limit})")
+                request[field] = min(request[field], room)
+                held = estimate + request[field]
+                budget.reserved += held
             try:
                 response = await self._client.chat.completions.create(**request)
                 reply = (await self._consume_stream(response) if self.stream
                          else self._parse_non_stream(response))
+            except asyncio.CancelledError:
+                if budget is not None:
+                    budget.charge(estimate)
+                raise
             except (openai.APIError, EmptyReplyError, StreamCutError) as exc:
+                if budget is not None and getattr(exc, "status_code", None) is None:
+                    budget.charge(estimate)
                 if (isinstance(exc, StreamCutError) and self.stream_resume
                     and resumes_left > 0 and exc.partial_text):
                     resumes_left -= 1
@@ -495,10 +629,18 @@ class ModelClient:
                     )
                     continue
                 status = getattr(exc, "status_code", None)
-                if (isinstance(exc, openai.APIError) and status == 400
-                    and CONTEXT_FULL.search(str(exc))):
+                is_api = isinstance(exc, openai.APIError)
+                if (is_api and not self._drop_images
+                        and (status == 413 or IMAGE_REJECTED.search(str(exc)))
+                        and _strip_images(active_messages)[1]):
+                    self._drop_images = True
+                    await self._note("model rejected images; continuing text-only")
+                    continue
+                if (is_api and (status in (400, 413, 422) or (
+                        status is None and not isinstance(exc, openai.APIConnectionError)))
+                        and CONTEXT_FULL.search(str(exc))):
                     raise ContextFullError(str(exc)) from exc
-                if (isinstance(exc, openai.APIError) and status == 400
+                if (is_api and status in (400, 422)
                     and remedies_left > 0 and self._maybe_remedy_400(str(exc))):
                     remedies_left -= 1
                     await self._note(
@@ -512,6 +654,13 @@ class ModelClient:
                     or status in (408, 409, 429)
                     or status >= 500
                 )
+                if (wait is None and retryable and outage_left > 0
+                        and (status == 429 or (status or 0) >= 500
+                             or isinstance(exc, openai.APIConnectionError))):
+                    left_now = self.time_left() if self.time_left else None
+                    if left_now is not None and left_now > OUTAGE_WAIT * 3:
+                        outage_left -= 1
+                        wait = OUTAGE_WAIT
                 if wait is None or not retryable:
                     raise
                 if status == 429:
@@ -528,6 +677,12 @@ class ModelClient:
                 )
                 await asyncio.sleep(wait)
                 continue
+            finally:
+                if budget is not None:
+                    budget.reserved -= held
+            if budget is not None:
+                budget.charge(reply.usage[0] + reply.usage[1] if reply.usage
+                              else estimate + _estimate_tokens([reply.turn]))
             if resume_prefix:
                 combined = resume_prefix + (reply.text or "")
                 reply.text = combined

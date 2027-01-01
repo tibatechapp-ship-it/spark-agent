@@ -171,7 +171,7 @@ Cover the calculations the dev set actually asks for.
 | Context exhaustion on long tasks | Medium | Medium | clipping and shortening (shipped); ledger render caps; usage telemetry | any task ends without `done` |
 | Protocol drift from the competition repo | Low | High | vendored `taskbridge.py` pinned; diff on upstream release | upstream protocol release |
 | Model variance across runs | High | Medium | repeat-run variance measurement (5 tasks × 3 runs) before drawing tuning conclusions | variance exceeds the score trend |
-| Token budget overrun | Medium | High | per-stage budgets (shipped); output caps; usage reported per call | usage over allowance on any task |
+| Token budget overrun | Medium | High | cumulative per-task token budget split across stages (`SPARK_TOKEN_BUDGET`); output caps; usage reported per call | usage over allowance on any task |
 
 ## Process
 

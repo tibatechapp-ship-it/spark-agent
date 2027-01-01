@@ -4,9 +4,108 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.17] - 2027-01-01
+
+Fixes from a full audit. Candidate pin: `eval/ple-candidate-v0.3.17`.
+Tested offline only; `artifacts/` still comes from the 0.3.13 run.
+Suite: `581 passed, 1 skipped, 5 subtests passed`.
+
+### Changed
+- Constraint, solver-coverage, and value cross-check findings go to the
+  verifier as hints. `SPARK_STRICT_GATES=1` restores blocking gates.
+- Task instructions take precedence over generic guidance and solvers.
+- The final message lists written files only; diagnostics go to the log.
+
+### Fixed
+- Compaction accounts for hidden reasoning, writes notes inside the live
+  conversation, and no longer repeats every turn.
+- MCP selection reserves readers per app; `mcp_find` returns schemas.
+- Planner gets image inspection; planner and verifier get read-only MCP tools.
+- Rejected model calls get bounded recovery; empty cut-off replies lower effort.
+- Paged `read_file`, appending `write_file`, and folder-aware file listing.
+- Formatted PASS verdicts, cache marks after images, ledger conflicts,
+  plan-only paths, and selectable clearance modes.
+
+### Added
+- `scripts/ablation.py` for paired comparisons with bootstrap intervals.
+
+## [0.3.15] - 2027-01-01
+
+Final review of the 0.3.14 guards. Candidate pin:
+`eval/ple-candidate-v0.3.15`. Tested offline only; `artifacts/` still comes
+from the 0.3.13 run. Suite: `559 passed, 1 skipped, 5 subtests passed`.
+
+### Fixed
+- A short reply to an input or fix-round reminder, or a failure after it,
+  no longer replaces the full summary. Reminders ask for the summary again.
+- The read-only filter allows common inspection: `pip list`,
+  `command -v`, read-only `git`, in-memory pandas calls, and similar.
+- Guard parsing no longer slows quadratically on long unbroken text.
+- Fewer false input reminders: more indirect reads are credited, output
+  sections are excluded, and the reminder is limited to the main pass.
+- The fix-round guard counts unknown programs as possible writes, clears
+  a stale note after a later fix, and the footer no longer calls gaps
+  open when the last fix round was not re-checked.
+- Nonzero-exit inspections with output count, and MCP tasks whose work is
+  only in apps are exempt from the uninspected-PASS guard.
+- Runbook and model notes follow the Kaggle rule of one submission.
+
+## [0.3.14] - 2027-01-01
+
+Guards for weaknesses seen in the local runs. Candidate pin:
+`eval/ple-candidate-v0.3.14`. Tested offline only; `artifacts/` still comes
+from the 0.3.13 run.
+
+### Fixed
+- A verifier PASS given without opening any file is sent back once. If it
+  is repeated, it is recorded as `uninspected_pass` and the evidence footer
+  says verification was not confirmed.
+- The planner and the optional pre-pass refuse `write_file`, `edit_file`
+  and shell commands that appear to change files. This is a static filter.
+- A worker that finishes without opening input files the instruction
+  declares is sent back once with their names.
+- A fix round that leaves every deliverable unchanged is sent back once.
+  If nothing changes, the round is logged and noted in the footer.
+
+## [0.3.13] - 2027-01-01
+
+Fixes from a full code review. Candidate pin: `eval/ple-candidate-v0.3.13`.
+
+### Added
+- Cumulative per-task token budget (`SPARK_TOKEN_BUDGET`, default 90M)
+  shared by all model calls and split across stages like time.
+- `SPARK_DEV_TIME_LIMIT_SEC` for shorter local runs (off by default) and
+  `SPARK_REASONING_EFFORT=off`.
+
+### Fixed
+- Streamed Claude thinking fragments are merged and keep their signature.
+- Longer outage retries; a failed verifier no longer skips the
+  programmatic checks; unexpected tool errors become tool results.
+- Plain tool loops compact on overflow; failed summaries back off.
+- Wrap-up and summary calls use medium effort; remarks made beside tool
+  calls no longer replace a finished summary or count as review findings.
+- Image rejection on any status, smaller output limits, and more context
+  overflow messages are handled.
+- An untouched starter file at the deliverable path no longer silences the
+  delivery reminder. A worker that stops without writing a deliverable in
+  an output folder is sent back, and a plan that is only a leaked tool
+  call is discarded.
+- Fewer false gaps from input files, machine-read data, stale solves, and
+  incidental keywords; a repeated standard-calculation gap is sent once.
+- Touching boxes are not clashes; duct friction uses the equivalent-duct
+  velocity; discipline detection weighs the stated role.
+
 ## [0.3.9] - 2027-01-01
 
 ### Fixed
+- **Crop and downscale raster drawings.** `inspect_visual` silently ignored
+  `crop` on PNG/JPEG images. It now crops and downscales them (2000 px
+  cap) with the container's Pillow or a built-in PNG decoder, attaches up
+  to 4 images per turn, and bounds how many stay in context.
+- **False deliverable gaps on real task layouts.** Instruction paths now
+  resolve against the declared project root, prefer the output section,
+  skip optional files and shell commands, and count files packed inside a
+  delivered zip. The candidate pin moves to `eval/ple-candidate-v0.3.11`.
 - **Solver input guards revived from the closed PR #4** (they were reviewed
   and verified there but went down with it): `steel_tension_lrfd` rejects
   `An > Ag` and `U > 1`; `npv_euac`, `terzaghi_bearing`, `aabb_clash_check`
@@ -36,7 +135,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ple-bench.com submission is closed, so `OPERATIONS.md` now ends at the
   Kaggle Writeup, the repository URL, and the 40-character commit SHA.
   The offline suite expectation is
-  `494 passed, 2 skipped, 5 subtests passed` after the runbook and
+  `559 passed, 1 skipped, 5 subtests passed` after the runbook and
   checklist checks.
   `ROADMAP.md` records the 2027-01-05 competition gate ahead of the later
   M2/M3 dates.

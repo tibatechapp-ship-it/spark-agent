@@ -1,0 +1,33 @@
+{
+  "submission": "spark-agent",
+  "model": "openai-compatible/granite-4.0-h-tiny",
+  "score": 0.0,
+  "complete": true,
+  "unmeasured": [],
+  "judge_model": "granite-4.0-h-tiny",
+  "date": "2027-01-01T20:45:44Z",
+  "submission_dir": "/tmp/local-entry",
+  "model_base_url": "http://localhost:8090/v1",
+  "no_export": true,
+  "tasks_dir": "/home/ubuntu/ple-workspace/ple-dataset-a10b6d1b56534e2b029615b9df903e13d0a20ad7/tasks",
+  "tasks": [
+    {
+      "id": "data-center-site-model",
+      "score": 0.0,
+      "reward": 0.0,
+      "measured": true,
+      "status": "ok",
+      "kind": "ok",
+      "seconds": 795,
+      "trial": "attempt1/jobs/dev/data-center-site-model__JQRnQWA",
+      "tokens": {
+        "input": 41755,
+        "cache": 24132,
+        "output": 6818
+      },
+      "graded_by": "",
+      "artifact": "",
+      "claimed": null
+    }
+  ]
+}

@@ -4,7 +4,7 @@ This guide separates **official-submission models** from **local-only comparison
 
 ## 1. GLM 5.2 — eligible official model
 
-The current PLE model documentation lists `google-cloud/glm-5.2` among the twelve Google-sponsored models accepted for entries. SPARK uses the OpenAI-compatible Chat Completions transport; `glm-5.2` is routed to `reasoning_effort: max` by default. A regression test now locks this behavior. The matching local comparison preset is `configs/models/glm-5.2.yaml`.
+The PLE model documentation at kit commit `40357c9` lists `google-cloud/glm-5.2` among twelve Google-sponsored models. The Kaggle evaluation page now lists fourteen, adding `claude-opus-5-6` and `claude-sonnet-5-6`. SPARK uses the OpenAI-compatible Chat Completions transport; `glm-5.2` is routed to `reasoning_effort: max` by default. A regression test now locks this behavior. The matching local comparison preset is `configs/models/glm-5.2.yaml`.
 
 For an official submission, the only eligible GLM declaration is:
 
@@ -52,8 +52,8 @@ Do not commit the disposable copy, its env file, or its local-only artifacts to 
 
 - Use the same SPARK harness commit, task set, tool permissions, timeout policy, and evaluation procedure for each model.
 - Record the exact model API identifier, provider, run timestamp, harness commit SHA, per-task scores, aggregate score, failures, latency, and cost.
-- Treat local OpenAI results as development evidence only; do not mix them into official submission artifacts.
-- For the official GLM comparison, use `google-cloud/glm-5.2` and the PLE-provided model gateway. Keep the model declaration and generated artifacts consistent for the run.
+- The Kaggle evaluation page allows `artifacts/` generated with a local or personal API model, provided `submission.yaml` declares a sponsored model and the Writeup names the generating model and judge. Keep the API key out of the repository.
+- For the official GLM comparison, use `google-cloud/glm-5.2` and the PLE-provided model gateway. Record which model generated each artifact.
 - Do not train, fine-tune, or distill any model on PLE task data. Inference-time evaluation is permitted under the dataset conditions.
 - Do not enable provider-hosted tools (web search, hosted code execution, file search, computer use, remote MCP, or similar). Use only the task-container tools exposed by the PLE harness.
 
@@ -63,7 +63,7 @@ Before any official submission:
 
 1. Set `submission.yaml` to one of the currently listed `google-cloud/<id>` models only.
 2. Run `uv run python -m kit validate <entry>` and `uv run python -m kit check <entry> --env-file local.env --cancel-test`.
-3. Generate fresh dev-set artifacts with that same official model configuration.
+3. Generate dev-set artifacts, or document in the Writeup which model and commit produced them.
 4. Run `uv run python -m kit artifacts <entry>` and, after committing, the final `kit check --env-file local.env --cancel-test`.
 5. Confirm no local-provider credentials, local-only model declarations, or unapproved provider tools are present in the submitted commit.
 

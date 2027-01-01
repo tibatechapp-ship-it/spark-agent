@@ -18,6 +18,13 @@ reproduced below as required by that license. This repository's Apache
 License, Version 2.0 grant governs its own original files and does not
 alter the copyright of that file's authors.
 
+## Streamed thinking-block merging in spark/llm.py
+
+- **Origin:** adapted from [google-research/ple](https://github.com/google-research/ple)
+  (`sample_submissions/custom-openai/serve.py`)
+- **Copyright:** 2026 Google LLC
+- **License:** Apache License, Version 2.0
+
 ## spark/agentx/ (transferred techniques)
 
 - **Origin:** [tibatechapp-ship-it/AgentX](https://github.com/tibatechapp-ship-it/AgentX)

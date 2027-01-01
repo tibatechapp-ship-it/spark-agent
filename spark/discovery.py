@@ -12,6 +12,7 @@ raising.
 """
 
 import os
+import re
 import shlex
 
 # Text-like extensions previewed with read_file; others are listed only.
@@ -150,6 +151,49 @@ async def inventory(session):
     A list of file paths (strings), possibly empty if the listing fails.
   """
     return [entry["path"] for entry in await inventory_detailed(session)]
+
+
+def spread(paths, k, query=""):
+    """Up to `k` paths covering every folder, best name matches first."""
+    paths = list(paths)
+    if len(paths) <= k:
+        return paths
+    words = {w for w in re.findall(r"[a-z0-9]{3,}", str(query).lower())}
+    folders = {}
+    for p in paths:
+        folders.setdefault(os.path.dirname(p), []).append(p)
+
+    def hits(p):
+        return len(words & set(re.findall(r"[a-z0-9]{3,}", p.lower())))
+
+    groups = [sorted(g, key=lambda p: -hits(p)) for g in folders.values()]
+    groups.sort(key=lambda g: -hits(g[0]))
+    out, depth = [], 0
+    while len(out) < k:
+        for g in groups:
+            if depth < len(g) and len(out) < k:
+                out.append(g[depth])
+        depth += 1
+    return out
+
+
+def listing(paths, k=80, query=""):
+    """File list for prompts; a long one says what it leaves out."""
+    if len(paths) <= k:
+        return "\n".join(paths)
+    shown = set(spread(paths, k, query))
+    hidden = {}
+    for p in paths:
+        if p not in shown:
+            folder = os.path.dirname(p) or "."
+            hidden[folder] = hidden.get(folder, 0) + 1
+    more = [f"- {f}/: {n} more" for f, n in sorted(hidden.items())]
+    if len(more) > 60:
+        more = more[:60] + [f"- ... and {len(more) - 60} other folders"]
+    total = f"at least {len(paths)}" if len(paths) >= 500 else str(len(paths))
+    return ("\n".join(p for p in paths if p in shown)
+            + f"\n\n(Partial list: {k} of {total} files shown. List these"
+            " folders with bash before relying on it:)\n" + "\n".join(more))
 
 
 async def preview(session, path, limit=4000):

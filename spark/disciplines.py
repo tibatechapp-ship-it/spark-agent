@@ -94,7 +94,7 @@ _SIGNALS = (
         ("cooling tower", 3), ("chilled water", 3), ("condenser water", 3),
         ("heat rejection", 3), ("heat exchanger", 3), ("duct", 3),
         ("ductwork", 3), ("ducting", 3), ("airflow", 3), ("refrigerant", 3),
-        ("compressor", 3), ("condenser", 3), ("evaporator", 3), ("mep", 3),
+        ("compressor", 3), ("condenser", 3), ("evaporator", 3), ("mep", 1),
         ("cfd", 3), ("fire simulation", 3), ("furnace test", 3),
         ("fire resistance", 3), ("flushing", 3),
         ("passivation", 3), ("process cooling", 3), ("cooling load", 3),
@@ -185,6 +185,60 @@ def _matches(term, text, flat):
     return term in text
 
 
+_NAME_BONUS = 4
+_ROLE_BONUS = 12
+_REPEAT_CAP = 2
+_REPEAT_TOTAL_CAP = 4
+_OWN_NAMES = {
+    d: re.compile(r"(?<![a-z])" + d + r"(?![a-z])")
+    for d in ("civil", "structural", "electrical", "mechanical")
+}
+# The role phrase of an opening statement such as "You are the electrical
+# estimator for ..." or "As a structural engineer, ...".
+_ROLE_RE = re.compile(
+    r"(?:\byou(?: are|'re|’re| will act as| act as| work as)\s+(?:an?|the)\s+"
+    r"|\b(?:act|acting|work|working|serve|serving) as\s+(?:an?|the)\s+"
+    r"|(?:^|[.!?:]\s+|\n)\W*as\s+(?:an?|the)\s+)"
+    r"((?:(?!\b(?:for|on|at|with|in|to|who|and|reviewing|supporting)\b)[\w&/-]+\s*){1,4})"
+)
+
+
+def _count(term, text, flat):
+    """Occurrences of `term`, counted the way :func:`_matches` finds it."""
+    if any(ch in term for ch in " -0123456789."):
+        return flat.count(term.replace("-", " "))
+    if len(term) <= 4:
+        return len(_BOUNDARY[term].findall(text))
+    return text.count(term)
+
+
+def _scores(instruction, paths=()):
+    """Signal scores per discipline, shared by detect() and ranked()."""
+    own = _normalize_text(instruction)
+    own_flat = own.replace("-", " ")
+    text = _normalize_text(" ".join((instruction,) + tuple(paths)))
+    flat = text.replace("-", " ")
+    role = _ROLE_RE.search(own[:2000])
+    scores = {}
+    for discipline, signals in _SIGNALS:
+        score = repeats = 0
+        for term, weight in signals:
+            if not _matches(term, text, flat):
+                continue
+            score += weight
+            if weight >= 3:  # only distinctive terms earn a repeat bonus
+                repeats += min(_REPEAT_CAP, max(0, _count(term, own, own_flat) - 1))
+        score += min(_REPEAT_TOTAL_CAP, repeats)
+        name = _OWN_NAMES.get(discipline)
+        if name is not None:
+            if name.search(own):
+                score += _NAME_BONUS
+            if role and name.search(role.group(1)):
+                score += _ROLE_BONUS
+        scores[discipline] = score
+    return scores
+
+
 def detect(instruction, paths=()):
     """Guesses the discipline of a task from its instruction and files.
 
@@ -195,13 +249,7 @@ def detect(instruction, paths=()):
   Returns:
     One of :data:`DISCIPLINES`, or "general" when nothing matches.
   """
-    text = _normalize_text(" ".join((instruction,) + tuple(paths)))
-    flat = text.replace("-", " ")
-    scores = {d: 0 for d in DISCIPLINES}
-    for discipline, signals in _SIGNALS:
-        scores[discipline] = sum(
-            weight for term, weight in signals if _matches(term, text, flat)
-        )
+    scores = _scores(instruction, paths)
     best = max(DISCIPLINES, key=lambda d: scores[d])
     return best if scores[best] > 0 else "general"
 
@@ -238,8 +286,8 @@ _PACKS = {
     ),
     "electrical": (
         "Electrical checks. Units: V, A, kW, kVA, Ω, m. Aggregate loads per"
-        " NEC 220 demand factors; continuous loads ×1.25 (NEC 215.2,"
-        " 210.20). Voltage drop VD ≈ 2·L·I·(R·cosφ+X·sinφ) single-phase,"
+        " the task's basis, else NEC 220; continuous loads ×1.25 (NEC"
+        " 215.2, 210.20) unless the task sets another basis. Voltage drop VD ≈ 2·L·I·(R·cosφ+X·sinφ) single-phase,"
         " √3·L·I·(R·cosφ+X·sinφ) three-phase; keep ≈3% branch, 5% combined (NEC 215.2, 210.19"
         " notes). Ampacity from NEC 310.15 tables with ambient-temperature"
         " and conduit-fill derating; kVA = kW/pf. Verify protection ratings,"
@@ -252,7 +300,7 @@ _PACKS = {
     ),
     "mechanical": (
         "Mechanical checks. Units: kW, L/s, kPa, °C, kg/s. Heat balance"
-        " Q = ṁ·cp·ΔT; equipment capacity ≥ peak load with margin. Pressure"
+        " Q = ṁ·cp·ΔT; equipment capacity ≥ peak load plus any required margin. Pressure"
         " drop ΔP = f·(L/D)·(ρ·v²/2) (Darcy); pump power P = ρ·g·H·Q/η"
         " checked against the pump curve; cooling tower approach ="
         " cold-water temperature − wet bulb. Apply ASHRAE 90.1 efficiencies"
@@ -311,29 +359,34 @@ def multi_guidance_for(instruction, paths=()):
     secondary = detect_secondary(instruction, paths)
     if secondary and secondary in _PACKS and secondary != primary:
         parts.append("Cross-discipline check — " + _PACKS[secondary])
+    if parts:
+        parts.insert(0, PRECEDENCE_NOTE)
     parts.append(PLE_GATE_NOTE.strip())
     return "\n\n".join(parts)
 
 
+PRECEDENCE_NOTE = (
+    "The notes below are generic reminders. The task instruction, its"
+    " criteria, and the project documents override them wherever they differ."
+)
+
 PLE_GATE_NOTE = (
-    " Two-stage scoring gate (s = 0.4*p + 0.6*G*O'): "
-    "Stage 1 — satisfy EVERY hard safety, code, clearance, and unit constraint "
-    "so G=1 (one broken hard constraint caps the score at 0.4). Record each "
-    "hard/soft check with check_constraint. "
-    "Stage 2 — once G=1 holds, optimize the objective (cost, margin, efficiency, "
-    "completeness) toward the best feasible solution (O' -> 1.0). "
-    "Verify whether deliverables must be packaged into submission.zip."
+    " Scoring: follow the criteria this task states. On design and"
+    " optimization tasks, first satisfy EVERY hard safety, code, clearance,"
+    " and unit constraint (some tasks score s = 0.4*p + 0.6*G*O'; G=1 needs all, and one"
+    " broken hard constraint caps the score at 0.4), then optimize exactly"
+    " the objective the task names. When that objective is least cost, mass,"
+    " or length, extra margin beyond the requirement loses points. Record"
+    " checks with check_constraint. On review, audit, or reply tasks, a"
+    " violation in the existing design is a finding to report"
+    " (kind=finding), not something to fix. Verify whether deliverables"
+    " must be packaged into submission.zip."
 )
 
 
 def ranked(instruction, paths=()):
     """Returns disciplines sorted by signal score descending."""
-    text = _normalize_text(" ".join((instruction,) + tuple(paths)))
-    flat = text.replace("-", " ")
-    scores = {
-        d: sum(weight for term, weight in signals if _matches(term, text, flat))
-        for d, signals in _SIGNALS
-    }
+    scores = _scores(instruction, paths)
     return sorted(
         ((s, d) for d, s in scores.items() if s > 0),
         key=lambda item: (-item[0], item[1]),

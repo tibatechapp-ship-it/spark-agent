@@ -181,6 +181,43 @@ def _wanted(instruction):
     return wanted
 
 
+_READ_VERBS = frozenset(
+    "read get list search find view fetch lookup describe inspect count"
+    " browse schema show query retrieve".split())
+_WRITE_VERBS = frozenset(
+    "create add update delete remove set edit write insert append send reply"
+    " forward move copy rename replace clear drop import export upload apply"
+    " modify merge split sort fill duplicate reorder exec execute run save"
+    " post put patch submit assign close archive mark share change login"
+    " logout admin or and".split())
+_CORE = frozenset(
+    "file files folder directory tree mail mails email emails message messages"
+    " tab tabs content document documents pdf page pages csv text sheet"
+    " spreadsheet work packages project projects events tables deck"
+    " completedeck individualslide slide slides".split())
+_MINOR = frozenset("formatting metadata style styles info server roles".split())
+
+
+def _ordered_tokens(name):
+    parts = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", str(name))
+    return re.findall(r"[a-z0-9]+", parts.lower())
+
+
+def is_read_tool(name):
+    """Whether an MCP tool's name says it only reads."""
+    tokens = _ordered_tokens(name)
+    if not tokens or _WRITE_VERBS & set(tokens):
+        return False
+    return tokens[0] in _READ_VERBS or tokens[-1] == "schema"
+
+
+def _core_rank(name):
+    ordered = _ordered_tokens(name)
+    tokens = set(ordered)
+    verb = {"list": 0, "read": 0, "search": 1, "get": 1}.get(ordered[0], 2)
+    return (0 if tokens & _CORE and not tokens & _MINOR else 1, verb, len(tokens))
+
+
 def select(tools, instruction, k=None):
     """Picks the ``k`` tools most relevant to ``instruction``."""
     if k is None:
@@ -204,10 +241,41 @@ def select(tools, instruction, k=None):
         )
         scored.append((-score, index, server, tool))
     scored.sort(key=lambda item: (item[0], item[1]))
-    return [(server, tool) for _, _, server, tool in scored[:k]]
+    if len(scored) <= k or k < 8:
+        return [(server, tool) for _, _, server, tool in scored[:k]]
+    # Keyword overlap alone crowds out the basic readers of whole apps.
+    # Reserve up to two thirds of the slots, one reader per app per round.
+    readers = {}
+    for neg, index, server, tool in scored:
+        name = tool.get("_spark_original") or tool.get("name") or ""
+        if is_read_tool(name):
+            readers.setdefault(server, []).append((_core_rank(name), index))
+    order = list(readers)
+    for server in order:
+        readers[server].sort()
+    picked = []
+    for depth in range(3):
+        for server in order:
+            if depth < len(readers[server]) and len(picked) < k * 2 // 3:
+                if depth and readers[server][depth][0][0]:
+                    continue
+                picked.append(readers[server][depth][1])
+    chosen = set(picked)
+    by_index = {item[1]: item for item in scored}
+    out = [by_index[i] for i in picked]
+    out += [item for item in scored if item[1] not in chosen]
+    return [(server, tool) for _, _, server, tool in out[:k]]
 
 
-def catalog_text(tools, max_chars=8000):
+def select_readers(tools, instruction, k=None):
+    """Picks read-only tools for the planning and review stages."""
+    readers = [p for p in tools if isinstance(p, tuple) and len(p) == 2
+               and isinstance(p[1], dict) and is_read_tool(
+                   p[1].get("_spark_original") or p[1].get("name") or "")]
+    return select(readers, instruction, k=k)
+
+
+def catalog_text(tools, max_chars=16000):
     """Renders a compact index of all MCP tool names grouped by server."""
     grouped = {}
     for server, tool in tools:
@@ -286,7 +354,44 @@ def _parameters(tool):
 
 def find(tools, query, k=10):
     """Searches the whole catalog by query, returning the best matches."""
-    return select(tools, query, k=k)
+    wanted = _wanted(query)
+    exact = str(query or "").strip().lower()
+    scored = []
+    for index, pair in enumerate(tools):
+        if not (isinstance(pair, tuple) and len(pair) == 2
+                and isinstance(pair[1], dict)):
+            continue
+        server, tool = pair
+        name = str(tool.get("_spark_original") or tool.get("name") or "")
+        names = _name_tokens(name) | _name_tokens(server or "")
+        desc = _tokens(tool.get("description") or "")
+        score = sum(3 if w in names else 2 for w in wanted
+                    if w in names or w in desc)
+        if exact and exact in (name.lower(), f"{server}.{name}".lower()):
+            score += 1000
+        scored.append((-score, index, server, tool))
+    scored.sort(key=lambda item: (item[0], item[1]))
+    return [(s, t) for _, _, s, t in scored[:k]]
+
+
+def describe(hits, budget=18000):
+    """JSON specs with parameter schemas, as many as fit in `budget`."""
+    out, used = [], 0
+    for server, tool in hits:
+        name = tool.get("_spark_original") or tool.get("name")
+        spec = {"server": server, "tool": name, "name": name,
+                "description": str(tool.get("description") or "")[:600],
+                "parameters": _parameters(tool)}
+        size = len(json.dumps(spec, ensure_ascii=False, default=str))
+        if out and used + size > budget:
+            spec = {"server": server, "tool": name,
+                    "note": "search mcp_find for this exact name to see its parameters"}
+            size = 150
+            if used + size > budget:
+                break
+        out.append(spec)
+        used += size
+    return json.dumps(out, ensure_ascii=False, default=str)
 
 
 def to_openai_tools(tools, session=None):

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Turnkey runner to generate, verify, and package all 29 official PLE dev-set artifacts
-# for tibatechapp-ship-it/spark-agent (candidate: eval/ple-candidate-v0.3.10).
+# for tibatechapp-ship-it/spark-agent (candidate: eval/ple-candidate-v0.3.17).
 #
 # Executed inside Dockerfile.eval. On the host, use scripts/docker_eval.sh.
 # Host requirements: Linux x86_64, Docker Engine 28+, >=6 CPUs, >=16.25 GiB
@@ -24,7 +24,7 @@ WORK_DIR="${PLE_WORK_DIR:-$HOME/ple-workspace}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLE_REPO_URL="https://github.com/google-research/ple.git"
 HARNESS_REPO_URL="https://github.com/tibatechapp-ship-it/spark-agent.git"
-HARNESS_BRANCH="${HARNESS_BRANCH:-eval/ple-candidate-v0.3.10}"
+HARNESS_BRANCH="${HARNESS_BRANCH:-eval/ple-candidate-v0.3.17}"
 PLE_DIR="$WORK_DIR/ple"
 HARNESS_DIR="$WORK_DIR/spark-agent"
 ENV_FILE="${PLE_ENV_FILE:-$PLE_DIR/local.env}"
@@ -155,7 +155,7 @@ git -C "$HARNESS_DIR" fetch --prune origin "+refs/heads/$HARNESS_BRANCH:refs/rem
 git -C "$HARNESS_DIR" config core.autocrlf input
 
 # The manifest pins the exact harness commit used for reproducible evaluation.
-EXPECTED_HARNESS_COMMIT="b113c1e6cd7217159a159ff16d31bae36e89708d"
+EXPECTED_HARNESS_COMMIT="69d5eaf6daccb247c1651acfde08544477eead99"
 REMOTE_HARNESS_COMMIT="$(git -C "$HARNESS_DIR" rev-parse "origin/$HARNESS_BRANCH")"
 if [[ "$REMOTE_HARNESS_COMMIT" != "$EXPECTED_HARNESS_COMMIT" ]]; then
   echo "ERROR: Candidate branch $HARNESS_BRANCH points to $REMOTE_HARNESS_COMMIT, not the pinned commit $EXPECTED_HARNESS_COMMIT." >&2
