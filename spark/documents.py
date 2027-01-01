@@ -9,7 +9,7 @@ import json
 import shlex
 
 _SCRIPT = r'''
-import json, os, re, shutil, subprocess, sys, zipfile
+import datetime, json, os, re, shutil, subprocess, sys, zipfile
 import xml.etree.ElementTree as ET
 cfg = json.loads(sys.argv[1])
 path, out = cfg["path"], []
@@ -18,9 +18,15 @@ ext = os.path.splitext(path)[1].lower()
 def tag(e):
     return e.tag.rsplit("}", 1)[-1]
 
+spent = [0]
+
 def xml(z, name):
-    if z.getinfo(name).file_size > 60_000_000:
+    size = z.getinfo(name).file_size
+    if size > 60_000_000:
         raise ValueError(name + " is too large")
+    spent[0] += size
+    if spent[0] > 256_000_000:
+        raise ValueError("the archive's XML parts are too large in total")
     data = z.read(name)
     if b"<!DOCTYPE" in data or b"<!ENTITY" in data:
         raise ValueError("refusing XML with a DTD")
@@ -78,6 +84,65 @@ def comments(z, names, pattern):
                     if s:
                         out.append("[comment " + (c.get("ref") or c.get("author") or "") + "] " + s)
 
+BUILTIN = {9: "0%", 10: "0.00%", 14: "m/d/yyyy", 15: "d-mmm-yy", 16: "d-mmm",
+           17: "mmm-yy", 18: "h:mm AM/PM", 19: "h:mm:ss AM/PM", 20: "h:mm",
+           21: "h:mm:ss", 22: "m/d/yyyy h:mm", 45: "mm:ss", 46: "[h]:mm:ss",
+           47: "mm:ss.0"}
+
+def kind_of(code):
+    first = code.split(";")[0]
+    if re.search(r"\[(h+|m+|s+)\]", first, re.I):
+        return "span"
+    bare = re.sub(r'"[^"]*"|\\.|_.|\*.|\[[^\]]*\]', "", first).lower()
+    bare = bare.replace("general", "")
+    if "%" in bare:
+        return "pct"
+    clock = bool(re.search(r"[hs]|am/pm|a/p", bare))
+    day = bool(re.search(r"[yd]", bare)) or ("m" in bare and not clock)
+    if day or clock:
+        return ("date" if day else "") + ("time" if clock else "")
+    return ""
+
+def styles(z, names):
+    if "xl/styles.xml" not in names:
+        return []
+    try:
+        root = xml(z, "xl/styles.xml")
+        codes, out = dict(BUILTIN), []
+        for e in root.iter():
+            if tag(e) == "numFmt":
+                codes[int(e.get("numFmtId", "0"))] = e.get("formatCode", "")
+        for group in root:
+            if tag(group) == "cellXfs":
+                out = [kind_of(codes.get(int(x.get("numFmtId", "0")), "")) for x in group]
+        return out
+    except Exception:
+        return []
+
+def shown(val, kind, is1904):
+    try:
+        v = float(val)
+    except ValueError:
+        return ""
+    if kind == "pct":
+        return f"{v * 100:.10g}%"
+    if not 0 <= v < 2_958_466:
+        return ""
+    secs = round(v * 86400)
+    if kind == "span":
+        return f"{secs // 3600}:{secs // 60 % 60:02d}:{secs % 60:02d}"
+    if kind == "time":
+        secs %= 86400
+        return f"{secs // 3600:02d}:{secs // 60 % 60:02d}:{secs % 60:02d}"
+    if is1904:
+        base = datetime.datetime(1904, 1, 1)
+    elif v < 1 or 60 <= v < 61:
+        return ""
+    else:
+        base = datetime.datetime(1899, 12, 31 if v < 60 else 30)
+    when = base + datetime.timedelta(seconds=secs)
+    return when.isoformat(sep=" ") if kind == "datetime" else when.date().isoformat()
+
 try:
     if ext == ".pdf":
         first, last = cfg["first"], cfg["last"]
@@ -98,6 +163,8 @@ try:
             out.append(f"## page {first + i}\n" + (p.strip() or "(no text layer; use inspect_visual)"))
     else:
         z = zipfile.ZipFile(path)
+        if len(z.infolist()) > 20_000:
+            raise ValueError("the archive has too many members")
         names = sorted(z.namelist(), key=num)
         if ext in (".docx", ".docm"):
             for n in names:
@@ -124,7 +191,10 @@ try:
                 shared = ["".join(e.text or "" for e in si.iter() if tag(e) == "t")
                           for si in xml(z, "xl/sharedStrings.xml")]
             rels = {r.get("Id"): r.get("Target", "") for r in xml(z, "xl/_rels/workbook.xml.rels")}
-            for sh in xml(z, "xl/workbook.xml").iter():
+            book, fmts = xml(z, "xl/workbook.xml"), styles(z, names)
+            is1904 = any(tag(e) == "workbookPr" and e.get("date1904") in ("1", "true")
+                         for e in book)
+            for sh in book.iter():
                 if tag(sh) != "sheet":
                     continue
                 rid = next((v for k, v in sh.attrib.items() if k.endswith("}id")), "")
@@ -149,6 +219,12 @@ try:
                                 val = "".join(x.text or "" for x in e.iter() if tag(x) == "t")
                         if kind == "s" and val.isdigit() and int(val) < len(shared):
                             val = shared[int(val)]
+                        elif kind in (None, "n") and val and fmts:
+                            s = c.get("s", "0")
+                            fk = fmts[int(s)] if s.isdigit() and int(s) < len(fmts) else ""
+                            note = shown(val, fk, is1904) if fk else ""
+                            if note:
+                                val = f"{val} ({note})"
                         if f:
                             val = f"{val} [={f}]".strip()
                         if val:
@@ -156,8 +232,14 @@ try:
                     if cells:
                         out.append("\t".join(cells))
             comments(z, names, r"xl/(comments/)?comment\d*s?\d*\.xml$")
-    with open(cfg["dest"], "w", encoding="utf-8", errors="replace") as fh:
-        fh.write("\n".join(out)[:8_000_000])
+    full = "\n".join(out)
+    data = full[:8_000_000].encode("utf-8", "replace")
+    if len(full) > 8_000_000 or len(data) > 9_900_000:
+        kept = data[:9_900_000].decode("utf-8", "ignore")
+        mark = f"[truncated: only the first {len(kept)} of {len(full)} characters were extracted]\n"
+        data = (mark + kept + "\n" + mark).encode("utf-8")
+    with open(cfg["dest"], "wb") as fh:
+        fh.write(data)
     print(json.dumps({"ok": True}))
 except Exception as exc:
     print(json.dumps({"ok": False, "error": f"{type(exc).__name__}: {exc}"}))

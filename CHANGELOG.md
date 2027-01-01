@@ -6,12 +6,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [0.3.19] - 2027-01-02
 
-Last-resort deliverables. Candidate pin: `eval/ple-candidate-v0.3.19`.
-Tested offline only; `artifacts/` still comes from the 0.3.13 run and must be
-regenerated on this candidate before submission. Suite: `619 passed,
-5 subtests passed`.
+Last-resort deliverables and the fixes taken from an external review.
+Candidate pin: `eval/ple-candidate-v0.3.19`. Tested offline only;
+`artifacts/` still comes from the 0.3.13 run and must be regenerated on
+this candidate before submission. Suite: `633 passed, 5 subtests passed`.
 
 ### Added
+- A bounded structural check after the last fix round, recorded in the log.
+- `read_document` annotates XLSX dates, times, and percentages.
+- Solver cross-checks for `N_gamma`, `q_net`, Reynolds number, discharge
+  coefficient, heat duty, and LMTD.
 - Last-resort deliverables: when a run ends with an instruction-named
   deliverable path missing or empty, the harness writes a minimal valid file
   of the right format there (Markdown, text, JSON, CSV/TSV, DOCX, XLSX, PDF)
@@ -22,9 +26,20 @@ regenerated on this candidate before submission. Suite: `619 passed,
 - The generated Office and PDF files are opened with real readers in the
   suite: openpyxl, python-docx, and pypdf are now development dependencies.
 
+### Fixed
+- `read_document` caps archive members and total XML size and marks
+  truncated output.
+- Deliverables named only in the plan are restored when a fix empties or
+  breaks them; deleting one is still allowed.
+- The PLE runner verifies each task folder's SHA-256.
+- Pinned state says how many constraints were left out.
+- ROADMAP baseline and targets refreshed; post-competition milestones are
+  labeled as such.
+
 ### Changed
 - The evaluation candidate is re-pinned to `eval/ple-candidate-v0.3.19`
   (runner, wrapper, manifest, runbook).
+
 
 ## [0.3.18] - 2027-01-01
 

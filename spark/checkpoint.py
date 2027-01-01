@@ -52,11 +52,17 @@ async def take(session, paths):
     return saved
 
 
-async def restore(session, saved):
-    """Puts back saved files that broke since; returns their paths."""
+async def restore(session, saved, may_delete=False):
+    """Puts back saved files that broke since; returns their paths.
+
+    With `may_delete`, a removed file stays removed: paths only the plan
+    guessed may be dropped on purpose.
+    """
     restored = []
     for path, data in (saved or {}).items():
         try:
+            if may_delete and (await verify._stat(session, [path]))[path][0] == "missing":  # pylint: disable=protected-access
+                continue
             if await _broken(session, path):
                 await session.write_file(path, data)
                 restored.append(path)
@@ -65,3 +71,29 @@ async def restore(session, saved):
         except Exception:  # pylint: disable=broad-exception-caught  # nosec B112
             continue
     return restored
+
+
+async def inspect(session, paths, required=()):
+    """Structural findings for `paths`; None when they could not be read.
+
+    A missing file counts only when it is in `required`.
+    """
+    paths = list(dict.fromkeys(os.path.normpath(p) for p in paths))[:MAX_FILES]
+    required = {os.path.normpath(p) for p in required}
+    found = []
+    try:
+        status = await verify._stat(session, paths)  # pylint: disable=protected-access
+        for path in paths:
+            state = status.get(path, ("unknown", 0))[0]
+            if state == "unknown":
+                return None
+            if state == "empty" or (state == "missing" and path in required):
+                found.append(f"{state}: {path}")
+            elif state == "ok":
+                gaps = await verify._check_format(session, path, recalc=False)  # pylint: disable=protected-access
+                found += [g for g in gaps if not verify._soft_format(g)]  # pylint: disable=protected-access
+    except taskbridge.Cancelled:
+        raise
+    except Exception:  # pylint: disable=broad-exception-caught
+        return None
+    return found
