@@ -39,7 +39,7 @@ import re
 
 import taskbridge
 
-from . import engineering, units
+from . import disciplines, engineering, units
 
 
 def _enabled():
@@ -443,6 +443,118 @@ _PSEUDO_TOOLCALL_RX = re.compile(r'"tool_calls"\s*:')
 
 
 def final_message_usable(text):
+    """Whether `text` can stand as the grader-facing final message.
+
+    Args:
+      text: The candidate final message.
+
+    Returns:
+      True for ordinary prose. False for an empty body, a leaked
+      tool-call JSON blob (the model answered with tool calls at the
+      wrap-up and the transport surfaced them as text), or a body made
+      only of fenced code blocks carrying a tool-call payload with no
+      prose around it — all three observed once as a grader-facing
+      summary; the evidence footer is the better message in each case.
+    """
+    s = (text or "").strip()
+    if not s:
+        return False
+    if _TOOLCALL_LEAD_RX.match(s):
+        return False
+    outside = re.sub(r"```[\s\S]*?```", "", s).strip()
+    if not outside and _PSEUDO_TOOLCALL_RX.search(s):
+        return False
+    return True
+
+
+# ---------------------------------------------------------------------------
+# Gate 6: citation existence (research tasks)
+# ---------------------------------------------------------------------------
+_CITE_FILE_RX = re.compile(
+    # No spaces in the name: a space-allowing class swallows prose ("30 MPa
+    # per spec.md" would match "0 MPa per spec.md" as a "file").
+    r"\b[\w][\w.\-]*\.(?:txt|csv|md|json|pdf|xlsx?|xlsm|docx?|pptx?|eml"
+    r"|ifc|dxf|xml|html|zip)\b",
+    re.I,
+)
+_RESEARCH_FLAG_RX = re.compile(
+    r"\b(?:cite|citation|sources|cross-reference|which document"
+    r"|correspondence|document review|questions below|answer each)\b"
+    r"|استشهاد|المراسلات|مراجعة الوثائق",
+    re.I,
+)
+_MAX_CITATION_GAPS = 5
+
+
+async def citation_gaps(session, paths, instruction, text):
+    """Cited files in a research deliverable must exist in the project.
+
+    A research answer cites its sources; a citation naming a file that is
+    not in the container is a fabricated reference — exactly the class of
+    failure the rubric judge punishes hardest (an answer built on a
+    document the project never had). Fires only when the task is
+    research-flagged (instruction terms or the ``research`` discipline)
+    and the deliverable actually cites file names; silence otherwise.
+
+    Args:
+      session: Active ``taskbridge.Session`` (one bounded exec listing).
+      paths: Deliverable paths (for the gap message).
+      instruction: The task instruction text.
+      text: Concatenated text of the text-format deliverables.
+
+    Returns:
+      Gap strings, capped at :data:`_MAX_CITATION_GAPS`; empty when the
+      task is not research-flagged, the deliverables cite nothing, or
+      every cited file exists.
+    """
+    if not _enabled():
+        return []
+    if not (instruction and text):
+        return []
+    flagged = bool(_RESEARCH_FLAG_RX.search(instruction))
+    if not flagged:
+        try:
+            flagged = disciplines.detect(instruction) == "research"
+        except Exception:  # pylint: disable=broad-exception-caught
+            flagged = False
+    if not flagged:
+        return []
+    cited = []
+    for m in _CITE_FILE_RX.finditer(text[:400000]):
+        name = m.group(0).strip().lower()
+        if name not in cited:
+            cited.append(name)
+    if not cited:
+        return []
+    try:
+        res = await session.exec(
+            "find . -type f -not -path './.git/*' 2>/dev/null | head -200",
+            timeout_sec=30,
+        )
+        out = (res.get("output") or "") if isinstance(res, dict) else ""
+        known = {ln.strip().lstrip("./").lower() for ln in out.splitlines()
+                 if ln.strip()}
+        known = {os.path.basename(p) for p in known}
+    except taskbridge.Cancelled:
+        raise
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        return [f"citation: could not list project files to check citations"
+                f" ({type(exc).__name__}: {exc})"]
+    if not known:
+        return []
+    gaps = []
+    deliverable_names = {os.path.basename(p).lower() for p in (paths or [])}
+    for name in cited:
+        if len(gaps) >= _MAX_CITATION_GAPS:
+            break
+        if name in known or name in deliverable_names:
+            continue
+        gaps.append(
+            f"citation: \"{name}\" is cited in the deliverables but no such"
+            " file exists in the project; fix the citation (a fabricated"
+            " reference fails the underlying claim)"
+        )
+    return gaps
     """Whether `text` can stand as the grader-facing final message.
 
     Args:

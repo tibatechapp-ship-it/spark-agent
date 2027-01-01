@@ -106,7 +106,8 @@ def test_detect_uses_paths_as_signal():
 
 def test_detect_return_domain():
     assert set(DISCIPLINES) == {
-        "civil", "structural", "electrical", "mechanical"
+        "civil", "structural", "electrical", "mechanical", "coding",
+        "research"
     }
     for instruction, _ in CASES:
         assert detect(instruction) in DISCIPLINES + ("general",)

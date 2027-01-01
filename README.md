@@ -125,6 +125,9 @@ Environment variables (all optional):
 | `SPARK_STREAM` | `1` | stream model responses (`0` for endpoints without streaming) |
 | `SPARK_DEBUG` | off | `1` logs full tracebacks at every degradation point |
 | `SPARK_PHASE1_GATES` | `1` | phase-1 verification gates (standard-calc coverage, verified-value cross-check, red-tests, JSON types, final-message hygiene); `0` disables |
+| `SPARK_VERIFY_EFFORT` | worker's | run the verifier at a different reasoning effort (e.g. `high` under a `max` worker) to break shared blind spots |
+| `SPARK_MEMORY_FILE` | off | JSONL ledger of finished runs; lessons from failed runs are prepended to the next worker's prompt |
+| `SPARK_SHARED_BACKOFF_FILE` | off | shared 429 state file: concurrent tasks on one host extend each other's retry waits instead of piling onto the storm |
 
 The model endpoint comes from the evaluator at runtime (`MODEL_NAME`,
 `OPENAI_BASE_URL`, `OPENAI_API_KEY`) — the harness itself contains no keys

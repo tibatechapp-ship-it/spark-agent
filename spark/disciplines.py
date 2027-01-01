@@ -15,7 +15,8 @@ import re
 
 from .agentx.language import strip_diacritics
 
-DISCIPLINES = ("civil", "structural", "electrical", "mechanical")
+DISCIPLINES = ("civil", "structural", "electrical", "mechanical",
+               "coding", "research")
 
 # Weighted signal words: (discipline, ((term, weight), ...)). Terms holding
 # a space, digit, dot, or hyphen match as substrings; terms of at most four
@@ -114,6 +115,23 @@ _SIGNALS = (
         ("دكت", 3), ("مبادل حراري", 3), ("برج تبريد", 3), ("حمل حراري", 3),
         ("تدفئة", 3), ("ضغط", 2), ("تدفق", 2), ("انابيب", 2),
         ("غلاية", 3), ("ضاغط", 3), ("تشيلر", 3), ("محاكاة حريق", 3),
+    )),
+    ("coding", (
+        ("python", 3), ("pytest", 3), ("unittest", 3), ("unit test", 3),
+        ("test suite", 3), ("edge case", 3), ("regex", 2), ("parse", 2),
+        ("parser", 3), ("module", 2), ("library", 2), ("api", 2),
+        ("script", 2), ("function", 1), ("class", 1), ("code", 1),
+        ("stdlib", 3), ("برمجة", 3), ("كود", 2),
+        ("وحدة برمجية", 3), ("اختبار", 1),
+    )),
+    ("research", (
+        ("which document", 3), ("cite", 3), ("citation", 3), ("sources", 3),
+        ("cross-reference", 3), ("superseded", 3),
+        ("per the register", 3), ("rfi", 3), ("transmittal", 3),
+        ("submittal log", 3), ("correspondence", 3), ("email", 2),
+        ("memorandum", 2), ("questions below", 3), ("answer each", 3),
+        ("document review", 3), ("استشهاد", 3), ("مصدر", 2),
+        ("مراسلات", 3), ("أي مستند", 3), ("الوثائق", 2),
     )),
 )
 
@@ -245,6 +263,36 @@ _PACKS = {
         " templates; keep Office deliverables valid. Safety-critical: flush"
         " and passivation chemistry limits, interlocks, pressure and"
         " temperature ratings."
+    ),
+    "coding": (
+        "Coding discipline. stdlib-only Python 3 unless the task says"
+        " otherwise; every claim about behavior backed by a test that"
+        " exercises it. Structure: small pure functions, explicit returns,"
+        " no bare except, no global state. Test-first order: write the"
+        " tests from the specification (including edge cases: empty input,"
+        " escaped characters, ragged/oversized rows, no-match inputs),"
+        " watch them fail, then implement. Run the suite in the container"
+        " (python3 -m unittest) and capture its output; a delivered test"
+        " suite that does not pass fails the red-test gate. Deliverable"
+        " pitfalls: exact requested paths; the module imports cleanly on a"
+        " fresh interpreter; no debug prints; report the test command and"
+        " its exit status. Safety-critical: never claim tests pass without"
+        " running them in this container."
+    ),
+    "research": (
+        "Document-research discipline. Every answer carries its citation:"
+        " the exact file name and the place in it (section, subject line,"
+        " row, item number). Dates decide: when documents conflict, the"
+        " most recent one governs — check dates before answering, and say"
+        " which document establishes currency when a register lags behind"
+        " correspondence. Distinguish provided input files (read from,"
+        " given, per) from deliverables the task asks you to produce."
+        " Cross-check related documents (register vs emails vs RFI log)"
+        " and note supersessions explicitly. Deliverable pitfalls: answer"
+        " every question asked, in order, at the exact requested path;"
+        " never cite a file you did not open; quote the decisive sentence"
+        " when wording decides. Safety-critical: an answer without a"
+        " verifiable citation is not engineered."
     ),
 }
 
