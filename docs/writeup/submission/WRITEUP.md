@@ -12,7 +12,7 @@ Because of my circumstances, I have no machine or environment of my own on which
 - **Coverage.** Seven of the 29 dev tasks were fully downloaded before the download was rate-limited. I ran the lightest one, `data-center-site-model`, which has six text inputs and a deterministic grader, so no judge model was involved. The other 28 tasks are omitted.
 - **Model.** IBM Granite 4.0 H Tiny (Q4_K_M GGUF), served on CPU by llama.cpp (build b13865) with a 32,768-token context. An earlier attempt with Qwen3-4B-Instruct-2507 generated only about 3 tokens per second and was stopped after roughly 20 minutes, before it wrote anything.
 - **Dev-only settings.** A 30-minute clock, 3,000 output tokens per call, compaction at 20,000 tokens, 20% of the clock reserved for checking, one fix round, and no reasoning-effort parameter. The submitted commit keeps the full task clock and the Stage 2 settings.
-- **Provenance.** The unmodified artifact in `artifacts/` came from the official `eval/run.py` (kit commit `40357c9`) and harness commit `6cf3af87ae29dd09dafe7192e51e3b41b6f41c5b`. The submitted commit adds the four guards described below, with their later corrections, and restores the full `submission.yaml` settings, so its harness differs from the one that produced the artifact.
+- **Provenance.** The unmodified artifact in `artifacts/` came from the official `eval/run.py` (kit commit `40357c9`) and harness commit `6cf3af87ae29dd09dafe7192e51e3b41b6f41c5b`. The submitted commit adds the four guards described below, with their later corrections and the audit fixes, and restores the full `submission.yaml` settings, so its harness differs from the one that produced the artifact.
 
 ## System design
 
@@ -23,7 +23,7 @@ One WebSocket session per task runs five stages.
 1. **Orient.** Inventory the files, detect the discipline, rank relevant files with BM25 and rank fusion, and discover task MCP servers.
 2. **Plan.** A planner lists deliverables, exact paths, sources, and methods. It wraps up at 15% of the budget.
 3. **Work.** The worker computes with code and records key values with units and sources in a ledger that flags conflicts. It can call 25 deterministic solvers, a 3D clash check, and simulation error metrics, and it can crop and inspect drawings. It wraps up with 25% of the budget left.
-4. **Verify and fix.** A fresh verifier conversation reopens the deliverables. Programmatic checks then inspect paths, formats, and file structure. Gaps return to the worker for at most two fix rounds.
+4. **Verify and fix.** A fresh verifier conversation reopens the deliverables. Programmatic checks inspect paths, formats, and file structure. Gaps return to the worker for at most two fix rounds.
 5. **Deliver.** Each stage degrades on failure, so files already written still count.
 
 ## Insight and failure analysis
@@ -62,13 +62,15 @@ So in this run the engineering workflow did not happen. The harness detected an 
 - A verifier PASS given without opening any file is sent back once. A repeated one is recorded as unconfirmed.
 - The planner's shell refuses commands that appear to write files. This is a static filter and can be bypassed.
 - A worker that finishes without opening input files named in the instruction is sent back once. Tasks with MCP tools are exempt, and indirect reads are credited generously.
-- A fix round that changes no deliverable is sent back once, and a round that stays unchanged is noted in the final message.
+- A fix round that changes no deliverable is sent back once, and a round that stays unchanged is logged.
 
 The review found that these guards could hurt a stronger model. A one-line reply to a reminder replaced the full summary, which some graders read. The shell filter refused ordinary inspection such as `pip list` and in-memory pandas formatting. Long unbroken text made parsing quadratic, and some indirect reads drew false reminders. The corrections keep the earlier summary, allow those inspections, bound the parsing, and credit more indirect reads.
 
 **Limits of self-checking.** The duct-friction solver used the rectangular duct's velocity with Huebscher's equivalent diameter, and its cross-check repeated the same choice, so wrong results were labeled verified. For a 10 m duct at 6 m/s, the old pressure drop was 11% low at 0.5 x 0.5 m and 28% low at 0.8 x 0.2 m. The clash check also counted boxes that only share a face as hard clashes. Both are fixed. The lesson is that a second computation helps only when its assumptions are independent.
 
-**Offline evidence.** 559 unit and integration tests pass. The checker catches all 18 injected synthetic defects and reports nothing on 8 clean controls. These measure components only.
+**Audit fixes, also unmeasured.** A later audit found that fixed rules could mislead a strong model. The hard-constraint gate treated a correctly reported violation in a review task as a defect, and one scoring formula was applied to every task. Heuristic checks now go to the verifier as hints, task instructions override generic guidance, and diagnostics stay out of the final message. Compaction accounts for hidden reasoning so it does not repeat every turn. The planner and verifier can inspect images and read-only MCP tools, and long files can be read in pages.
+
+**Offline evidence.** 581 unit and integration tests pass. The checker catches all 18 injected synthetic defects and reports nothing on 8 clean controls. These measure components only.
 
 ## Cross-model generalizability
 
@@ -93,7 +95,7 @@ The budget controls in the submitted harness are:
 - Wrap-up and summary calls at medium effort, at most two fix rounds, and bounded image context.
 - An optional parallel research pre-pass, off by default.
 
-These settings are reasoned defaults and have not been tuned on scores. With compute, I would run the 12 deterministic tasks on two model families, then ablate fix rounds and the programmatic gates.
+These settings are reasoned defaults and have not been tuned on scores. With compute, I would run the 12 deterministic tasks on two model families, then ablate planning, verification, and strict gates with the included `scripts/ablation.py`.
 
 ## Validation
 

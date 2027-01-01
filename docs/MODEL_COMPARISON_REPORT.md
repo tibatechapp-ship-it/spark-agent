@@ -43,7 +43,7 @@ Ready-to-use presets live under `configs/models/` (root `submission.yaml` remain
 
 ## Repository Readiness Snapshot
 
-- Verified offline suite: **559 passed, 1 skipped, 5 subtests passed** on this branch; `main` at `9a451b7` was 486/2 before the runbook and checklist checks.
+- Verified offline suite: **581 passed, 1 skipped, 5 subtests passed** on this branch; `main` at `9a451b7` was 486/2 before the runbook and checklist checks.
 - Deterministic engineering catalog: **25 solvers + `aabb_clash_check` + `sim_error_metrics`** (`docs/TOOL_GAP_ANALYSIS.md`).
 - Visual & deliverable verification: PDF region `crop` zoom up to `300 DPI` (`read_file` 10 MB path), standalone Office ZIP/CRC/XLSX/DOCX forensics, optional headless LibreOffice formula recalculation, and hard-constraint gate (`G=0/G=1`).
 - Dev tasks measured with a sponsored model: **`0/29`**. One local partial run with Granite 4.0 H Tiny is described in `docs/writeup/submission/WRITEUP.md`.

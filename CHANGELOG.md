@@ -4,6 +4,31 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.16] - 2027-01-01
+
+Fixes from a full audit. Candidate pin: `eval/ple-candidate-v0.3.16`.
+Tested offline only; `artifacts/` still comes from the 0.3.13 run.
+Suite: `581 passed, 1 skipped, 5 subtests passed`.
+
+### Changed
+- Constraint, solver-coverage, and value cross-check findings go to the
+  verifier as hints. `SPARK_STRICT_GATES=1` restores blocking gates.
+- Task instructions take precedence over generic guidance and solvers.
+- The final message lists written files only; diagnostics go to the log.
+
+### Fixed
+- Compaction accounts for hidden reasoning, writes notes inside the live
+  conversation, and no longer repeats every turn.
+- MCP selection reserves readers per app; `mcp_find` returns schemas.
+- Planner gets image inspection; planner and verifier get read-only MCP tools.
+- Rejected model calls get bounded recovery; empty cut-off replies lower effort.
+- Paged `read_file`, appending `write_file`, and folder-aware file listing.
+- Formatted PASS verdicts, cache marks after images, ledger conflicts,
+  plan-only paths, and selectable clearance modes.
+
+### Added
+- `scripts/ablation.py` for paired comparisons with bootstrap intervals.
+
 ## [0.3.15] - 2027-01-01
 
 Final review of the 0.3.14 guards. Candidate pin:
