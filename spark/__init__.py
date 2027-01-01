@@ -23,4 +23,4 @@ Package layout (one owner per module; public signatures are contracts):
 - ``agentx``     determinism, circuit breaker, secure channel, language, trace
 """
 
-__version__ = "0.3.8"
+__version__ = "0.3.9"

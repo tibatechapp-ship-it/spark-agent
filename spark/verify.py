@@ -57,8 +57,8 @@ MAX_ZIP_UNCOMPRESSED_BYTES = 256 * 1024 * 1024
 MAX_ZIP_RATIO = 100
 
 _PATH_RE = re.compile(
-    r"[\w./-]+\.(?:md|txt|csv|json|ya?ml|py|xlsx?|docx?|pptx?|pdf|ifc|dxf"
-    r"|dwg|xml|html|eml|zip)",
+    r"[\w./-]+\.(?:md|txt|csv|json|jsonl|ya?ml|py|xlsx?|xlsm|xlsb|docx?"
+    r"|docm|pptx?|pptm|pdf|ifc|dxf|dwg|xml|html|eml|zip)(?!\w)",
     re.IGNORECASE,
 )
 

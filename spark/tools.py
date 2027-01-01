@@ -390,7 +390,7 @@ async def run_tool(session, fn, mcp_map=None, ledger=None, state=None,
                     "checks": checks,
                 }, ensure_ascii=False))
             except (units.UnitError, engineering.EngineeringError, ValueError,
-                    TypeError, KeyError) as exc:
+                    TypeError, KeyError, ArithmeticError) as exc:
                 _record_fail(exc)
                 return f"error: {type(exc).__name__}: {exc}"
         if name == "check_units":

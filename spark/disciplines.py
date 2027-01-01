@@ -280,7 +280,7 @@ PLE_GATE_NOTE = (
 
 def ranked(instruction, paths=()):
     """Returns disciplines sorted by signal score descending."""
-    text = strip_diacritics(" ".join((instruction,) + tuple(paths))).lower()
+    text = _normalize_text(" ".join((instruction,) + tuple(paths)))
     flat = text.replace("-", " ")
     scores = {
         d: sum(weight for term, weight in signals if _matches(term, text, flat))

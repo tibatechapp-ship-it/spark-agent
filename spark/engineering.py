@@ -370,9 +370,24 @@ def npv_euac(C0, A, S, r, n):
         crf = 1.0 / float(n)
         disc = 1.0
     else:
-        disc = (1.0 + r) ** n
-        pvf = (1.0 - 1.0 / disc) / r
-        crf = r * disc / (disc - 1.0)
+        # Numerically stable form: expm1/log1p keep pvf and crf accurate for
+        # tiny rates where (1+r)**n would round to 1.0 (pvf must approach n,
+        # not collapse to 0).
+        log_disc = n * math.log1p(r)
+        try:
+            disc = math.exp(log_disc)
+            disc_minus_1 = math.expm1(log_disc)
+        except OverflowError as exc:
+            raise EngineeringError(
+                "r and n produce a discount factor beyond the float range;"
+                " reduce n or r"
+            ) from exc
+        pvf = disc_minus_1 / (r * disc)
+        if disc_minus_1 == 0.0:
+            # unreachable for validated r > 0 (expm1 underflow guard only)
+            crf = 1.0 / float(n)
+        else:
+            crf = r * disc / disc_minus_1
     npv_cost = C0 + A * pvf - S / disc
     euac = npv_cost * crf
     return {"pv_factor": pvf, "crf": crf, "npv_cost": npv_cost, "euac": euac}
@@ -571,7 +586,8 @@ def sim_error_metrics(observed, predicted):
     bias = sum(err) / n
     mae = sum(abs_err) / n
     max_abs = max(abs_err)
-    if rmse < abs(bias) - 1e-9 or max_abs < rmse - 1e-9:
+    tol = 1e-9 * max(1.0, abs(bias), rmse, max_abs)
+    if rmse < abs(bias) - tol or max_abs < rmse - tol:
         raise EngineeringError("metric invariants violated")
     mean_abs_obs = sum(abs(o) for o in obs) / n
     if not all(math.isfinite(value) for value in (rmse, bias, mae, max_abs, mean_abs_obs)):

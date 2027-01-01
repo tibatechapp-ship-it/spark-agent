@@ -1,8 +1,8 @@
 # Third-Party Notices
 
-This repository is proprietary software (see [LICENSE](LICENSE)), except for
-the third-party components listed below, which remain under their own
-licenses.
+This repository is licensed under the Apache License 2.0 (see
+[LICENSE](LICENSE)), except for the third-party components listed below,
+which remain under their own licenses.
 
 ## taskbridge.py
 
@@ -14,8 +14,9 @@ licenses.
 The file `taskbridge.py` in this repository is a verbatim copy of the
 competition's protocol implementation and remains the property of its
 authors under the Apache License, Version 2.0. The full license text is
-reproduced below as required by that license. The proprietary license of
-this repository does not apply to that file.
+reproduced below as required by that license. This repository's Apache
+License, Version 2.0 grant governs its own original files and does not
+alter the copyright of that file's authors.
 
 ## spark/agentx/ (transferred techniques)
 
@@ -28,8 +29,9 @@ this repository does not apply to that file.
 
 The files under `spark/agentx/` are adapted from the AgentX project, which
 is distributed under the MIT License. They keep the MIT copyright and
-permission notice below; this repository's proprietary license does not
-apply to that adaptation's origin. The full MIT license text follows.
+permission notice below; this repository's Apache License, Version 2.0
+grant does not alter the MIT license of that adaptation's origin. The
+full MIT license text follows.
 
 ---
 
