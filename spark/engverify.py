@@ -552,10 +552,11 @@ def v_pv_backfeed(p, o):
 def v_trapezoidal_spillway(p, o):
     """Independent numerical quadrature of trapezoidal weir strip discharge."""
     c_w, L, z, H = p["C_w"], p["L"], p["z"], p["H"]
-    q_num = _trap(lambda h: 1.5 * c_w * math.sqrt(h) * (L + 2.0 * z * h), 0.0, H, 4000)
+    # Depth below free surface at elevation h above crest is (H - h).
+    q_num = _trap(lambda h: 1.5 * c_w * math.sqrt(H - h) * (L + 2.0 * z * h), 0.0, H, 4000)
     a_num = _trap(lambda h: L + 2.0 * z * h, 0.0, H, 200)
     return [
-        _chk("quadrature_discharge", _close(o["Q_total"], q_num, 1e-3), "int 1.5*C_w*sqrt(h)*(L+2zh) dh"),
+        _chk("quadrature_discharge", _close(o["Q_total"], q_num, 1e-3), "int 1.5*C_w*sqrt(H-h)*(L+2zh) dh"),
         _chk("superposition_sum", _close(o["Q_total"], o["Q_rect"] + o["Q_sides"], 1e-9), "Q_rect+Q_sides"),
         _chk("quadrature_area", _close(o["A_flow"], a_num, 1e-6), "int (L+2zh) dh"),
         _chk("continuity_velocity", _close(o["v_avg"] * o["A_flow"], o["Q_total"], 1e-9), "v*A=Q"),

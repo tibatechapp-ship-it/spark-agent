@@ -678,14 +678,15 @@ def pv_backfeed(P_pv, V_LL, I_bus_rating, I_main_breaker, f_cont=1.25):
 
 
 def trapezoidal_spillway(C_w, L, z, H):
-    """Free unsubmerged trapezoidal (including Cipolletti) weir discharge."""
+    """Free unsubmerged sharp-crested trapezoidal weir discharge."""
     _pos(C_w=C_w, L=L, H=H)
     if not (z >= 0) or math.isnan(z) or math.isinf(z):
         raise EngineeringError("parameter z must be finite >= 0, got %r" % (z,))
     Q_rect = C_w * L * (H ** 1.5)
-    # Integrating dQ = (3/2)*C_w*sqrt(h)*(L + 2*z*h) dh from 0 to H yields
-    # Q_sides = (6/5)*C_w*z*H^(5/2).
-    Q_sides = 1.2 * C_w * z * (H ** 2.5)
+    # Sharp-crested weir velocity at height h above crest uses depth (H - h)
+    # below the free surface: dQ = (3/2)*C_w*sqrt(H - h)*(L + 2*z*h) dh.
+    # Integrating from h = 0 to H yields Q_sides = (4/5)*C_w*z*H^(5/2).
+    Q_sides = 0.8 * C_w * z * (H ** 2.5)
     Q_total = Q_rect + Q_sides
     A_flow = (L + z * H) * H
     v_avg = Q_total / A_flow
@@ -1097,13 +1098,14 @@ TOOLS = {
         },
         "formulas": [
             "Q_rect=C_w*L*H^(3/2)",
-            "Q_sides=1.2*C_w*z*H^(5/2)",
+            "Q_sides=0.8*C_w*z*H^(5/2)",
             "Q_total=Q_rect+Q_sides",
             "A_flow=(L+z*H)*H",
         ],
         "assumptions": [
-            "free unsubmerged trapezoidal weir with side slope zH:1V (z=0.25 for Cipolletti, z=0 for rectangular)",
-            "C_w in SI (m^0.5/s), matching weir_discharge (~1.84 sharp-crested, ~1.70 broad-crested)",
+            "sharp-crested free unsubmerged trapezoidal weir with side slope zH:1V (z=0 for rectangular)",
+            "for contracted Cipolletti weirs (z=0.25), end-contraction compensation uses Q = C_w*L*H^(3/2)",
+            "C_w = (2/3)*Cd*sqrt(2g) in SI (m^0.5/s), matching weir_discharge (~1.84 sharp-crested)",
         ],
     },
 }

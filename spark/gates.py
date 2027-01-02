@@ -35,7 +35,6 @@ JSON key) is never a failure. All gates switch off together with
 
 import json
 import math
-import math
 import os
 import re
 import shlex

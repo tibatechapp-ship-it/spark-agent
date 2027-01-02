@@ -82,7 +82,7 @@ class TestNewEngineeringSolvers(unittest.TestCase):
         inp = {"C_w": 1.84, "L": 2.0, "z": 0.25, "H": 0.5}
         out = engineering.trapezoidal_spillway(**inp)
         q_rect = 1.84 * 2.0 * (0.5 ** 1.5)
-        q_sides = 1.2 * 1.84 * 0.25 * (0.5 ** 2.5)
+        q_sides = 0.8 * 1.84 * 0.25 * (0.5 ** 2.5)
         a_expected = (2.0 + 0.25 * 0.5) * 0.5
         self.assertAlmostEqual(out["Q_rect"], q_rect, places=9)
         self.assertAlmostEqual(out["Q_sides"], q_sides, places=9)
@@ -99,7 +99,20 @@ class TestNewEngineeringSolvers(unittest.TestCase):
         self.assertEqual(rect_out["Q_sides"], 0.0)
         self.assertTrue(engverify.verify("trapezoidal_spillway", {"C_w": 1.84, "L": 2.0, "z": 0.0, "H": 0.5}, rect_out)[1])
 
-        # Sabotage check must fail independent quadrature.
+        # Classic V-notch limit (L -> 0): Q_V = (8/15)*Cd*sqrt(2g)*z*H^(5/2).
+        cd, g, z_v, h_v = 0.60, 9.80665, 1.0, 0.4
+        cw_v = (2.0 / 3.0) * cd * math.sqrt(2.0 * g)
+        v_limit = engineering.trapezoidal_spillway(cw_v, 1e-9, z_v, h_v)
+        q_v_exact = (8.0 / 15.0) * cd * math.sqrt(2.0 * g) * z_v * (h_v ** 2.5)
+        self.assertAlmostEqual(v_limit["Q_sides"], q_v_exact, places=9)
+        self.assertAlmostEqual(v_limit["Q_total"], q_v_exact, delta=1e-6)
+        # Sabotage check: the old 1.2 coefficient must fail independent quadrature.
+        wide_inp = {"C_w": 1.70, "L": 6.0, "z": 2.0, "H": 1.5}
+        wide_out = engineering.trapezoidal_spillway(**wide_inp)
+        self.assertTrue(engverify.verify("trapezoidal_spillway", wide_inp, wide_out)[1])
+        old_q_sides = 1.2 * 1.70 * 2.0 * (1.5 ** 2.5)
+        old_buggy = dict(wide_out, Q_sides=old_q_sides, Q_total=wide_out["Q_rect"] + old_q_sides)
+        self.assertFalse(engverify.verify("trapezoidal_spillway", wide_inp, old_buggy)[1])
         bad = dict(out, Q_total=out["Q_total"] * 1.1)
         self.assertFalse(engverify.verify("trapezoidal_spillway", inp, bad)[1])
 
