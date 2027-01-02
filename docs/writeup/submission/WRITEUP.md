@@ -1,7 +1,7 @@
 # SPARK Agent: a staged, self-checking harness for physical engineering
 
 Repository: https://github.com/tibatechapp-ship-it/spark-agent
-Frozen code commit: `b515134bc240c74f8cc0a65d68dd19645d368e51` (40-character SHA; this writeup-only revision is separate).
+Frozen code commit: `8db6fe98e94dc8586fc1f469abd667bd730e12c2` (40-character SHA; this writeup-only revision is separate).
 
 SPARK surveys task documents, plans, computes with code, independently checks results, and repairs detected gaps. It is covered by offline tests, but **performance with the declared model, `google-cloud/claude-opus-5-5`, has not been measured.** Two live runs on one dev task used a small local model and both scored 0. In both, a same-model verifier approved bad work without inspection, while deterministic checks caught defects. This writeup distinguishes offline tests from live evidence.
 
@@ -64,7 +64,7 @@ The guards initially risked harming stronger models: reminders replaced full sum
 
 **Input digest, also unmeasured.** Before the planner first runs, the harness quotes supersession and revision lines found in the extracted input text into the planner's and worker's preamble (`SPARK_INPUT_DIGEST=0` disables it); the scan and its wiring are covered by offline tests, and its effect on scores has not been measured.
 
-**Offline evidence.** 662 unit and integration tests pass. The checker catches all 18 injected synthetic defects and reports nothing on 8 clean controls. These measure components only.
+**Offline evidence.** 689 unit and integration tests pass. The checker catches all 18 injected synthetic defects and reports nothing on 8 clean controls. These measure components only.
 
 ## Cross-model generalizability
 
