@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- The worker prompt directs the model to consult a task's MCP tools for
+  the sources they cover before parsing those files raw (`mcp_find` lists
+  what is offered; the untrusted-data rule still governs the answers).
+  Prompt-only change; effect on scores is unmeasured.
 - Deliverable format gate: an Office deliverable must be a real OOXML
   package, not merely a valid zip. `.docx` requires `[Content_Types].xml`
   (with `word/document.xml`, which the docx scanner already required) and
