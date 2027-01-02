@@ -4,6 +4,37 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.21] - 2027-01-02
+
+Deliverable fixes. Candidate pin: `eval/ple-candidate-v0.3.21`. Tested
+offline only; `artifacts/` still comes from the 0.3.13 run and must be
+regenerated on this candidate before submission. Suite: `662 passed,
+1 skipped, 5 subtests passed`.
+
+### Added
+- The worker and verifier prompts ask that key numbers shared across
+  deliverables and the final message agree, allowing for rounding and unit
+  conversion, and that the worker generate them from one source.
+
+### Fixed
+- Last-resort files are no longer written, or reported as undelivered, for
+  files packed in a delivered zip or for bare file names the project holds
+  in a subfolder.
+- `write_spreadsheet` refuses a formula without its computed result, and a
+  formula sent as plain text, instead of writing a cell that readers which
+  do not recalculate see as empty or literal.
+- Quoted number formats and sheet names, and control characters in text, no
+  longer produce invalid XML. Workbooks link their style sheet, omit an
+  empty column list, and accept rows wider than the header.
+- Word tables size each column by its own content and fit the page, and
+  line breaks inside a paragraph are kept.
+- PDF reports spell out common engineering symbols such as the minus sign,
+  wrap long titles and long words in linear time, and continue a table row
+  taller than a page on the next page.
+- The table-row schema of the document tools declares its cell items.
+- The worker prompt and tool descriptions no longer conflict on how to build
+  Office files, and keep provided templates on the python3 path.
+
 ## [0.3.20] - 2027-01-02
 
 Deliverable builders. Candidate pin: `eval/ple-candidate-v0.3.20`. Tested

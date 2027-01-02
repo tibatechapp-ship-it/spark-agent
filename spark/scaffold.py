@@ -256,6 +256,35 @@ def note(paths):
     )
 
 
+async def _held_elsewhere(session, paths, declared, produced):
+    """Missing `paths` whose file the project already holds somewhere else.
+
+    Real tasks name the members of a delivered zip, or a file that lives in
+    a subfolder, by bare name. The verifier counts those as present, so
+    writing a stand-in and reporting them undelivered would be false.
+    """
+    if not paths:
+        return set()
+    workdir = getattr(session, "workdir", "") or ""
+    root = verify.instruction_root(getattr(session, "instruction", "") or "", workdir)
+    roots = {os.path.normpath(b or ".") for b in (root, workdir)}
+    bare = [p for p in paths if os.path.normpath(os.path.dirname(p) or ".") in roots]
+    known = await verify._project_files(session, workdir) if bare else []
+    archives = [p for p in dict.fromkeys([*declared, *produced, *(
+        k for k in known if verify._OUTPUT_DIR_RE.search(verify._rel(k, workdir) or k))])
+        if p.lower().endswith(".zip")]
+    held = set()
+    if archives:
+        status = await verify._stat(session, archives)
+        present = [p for p in archives if status.get(p, ("",))[0] == "ok"]
+        members = await verify._zip_members(session, present)
+        held = {p for p in paths if os.path.basename(p) in members}
+        if present and not members:
+            held.update(bare)  # an unreadable archive may hold them
+    names = {os.path.basename(k) for k in known}
+    return held | {p for p in bare if os.path.basename(p) in names}
+
+
 async def fill(session, paths, produced=()):
     """Writes a last-resort file at each of `paths` that is missing or empty.
 
@@ -266,6 +295,8 @@ async def fill(session, paths, produced=()):
 
   Returns:
     The paths written, in order. Paths that hold a non-empty file, whose
+    file sits in a delivered zip or (for a bare name) elsewhere in the
+    project, whose
     status the container could not report, or whose format has no builder
     are left alone. A write the container rejects is skipped, not raised.
 
@@ -273,15 +304,20 @@ async def fill(session, paths, produced=()):
     taskbridge.Cancelled: If the session is cancelled while listing or
       writing; callers decide whether anything can still be delivered.
   """
-    wanted = [p for p in dict.fromkeys(str(p) for p in paths)
+    declared = list(dict.fromkeys(str(p) for p in paths))
+    produced = [str(p) for p in produced]
+    wanted = [p for p in declared
               if os.path.splitext(p.rstrip("/"))[1].lower() in SUPPORTED]
     if not wanted:
         return []
     status = await verify._stat(session, wanted)
+    held = await _held_elsewhere(
+        session, [p for p in wanted if status.get(p, ("",))[0] == "missing"],
+        declared, produced)
     written = []
     for path in wanted:
         state, _size = status.get(path, ("unknown", 0))
-        if state not in ("missing", "empty"):
+        if state not in ("missing", "empty") or path in held:
             continue
         data = build(path, produced)
         if data is None:

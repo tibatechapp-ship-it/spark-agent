@@ -14,6 +14,7 @@ precise message instead of a corrupt file.
 import io
 import math
 import re
+import unicodedata
 import zipfile
 
 MAX_SHEETS = 30
@@ -43,10 +44,23 @@ class BuilderError(ValueError):
     """A description the builders refuse; the message names the fix."""
 
 
+# Characters XML 1.0 cannot carry; one of them makes the whole file unreadable.
+_XML_INVALID = re.compile("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
+# Text that is unmistakably an Excel formula: =SUM(B2:B9), =B2*C2, =$D$4.
+_BARE_FORMULA = re.compile(
+    r"^=\s*(?:[A-Za-z][A-Za-z0-9.]*\(.*\)|\$?[A-Z]{1,3}\$?\d+(?:\s*[-+*/^]\s*\S+)?)\s*$",
+    re.S)
+
+
 def _xml(text):
     """Escapes text for an XML element body."""
-    return (str(text).replace("&", "&amp;").replace("<", "&lt;")
-            .replace(">", "&gt;"))
+    return (_XML_INVALID.sub("", str(text)).replace("&", "&amp;")
+            .replace("<", "&lt;").replace(">", "&gt;"))
+
+
+def _attr(text):
+    """Escapes text for a double-quoted XML attribute."""
+    return _xml(text).replace('"', "&quot;")
 
 
 def _text(value, where, limit=MAX_TEXT):
@@ -182,13 +196,23 @@ def _cell(ref, value, style):
     if isinstance(value, str):
         if len(value) > MAX_TEXT:
             raise BuilderError(f"{where} has {len(value)} characters; the limit is {MAX_TEXT}")
+        if _BARE_FORMULA.match(value):
+            raise BuilderError(
+                f"{where}: {value[:80]!r} as text would be stored as literal text;"
+                ' send {"formula": "...", "value": <computed result>}')
         return (f'<c r="{ref}"{style_attr} t="inlineStr"><is><t xml:space="preserve">'
                 f"{_xml(value)}</t></is></c>")
     if isinstance(value, dict) and "formula" in value:
-        formula = _text(str(value["formula"]).lstrip("="), f"{where}.formula")
+        formula = _text(str(value["formula"] or "").strip().lstrip("="),
+                        f"{where}.formula")
         cached = value.get("value")
         if cached is None:
-            return f'<c r="{ref}"{style_attr}><f>{_xml(formula)}</f></c>'
+            raise BuilderError(
+                f"{where}: formula ={formula[:80]} needs its computed result as"
+                ' "value", because readers that do not recalculate see an empty'
+                " cell; or send the plain result instead")
+        if isinstance(cached, (dict, list)):
+            raise BuilderError(f"{where}.value must be a number, text, or true/false")
         if isinstance(cached, bool):
             return (f'<c r="{ref}"{style_attr} t="b"><f>{_xml(formula)}</f>'
                     f"<v>{int(cached)}</v></c>")
@@ -211,7 +235,7 @@ def spreadsheet_bytes(sheets):
         the header row), ``rows`` (lists of cells), and ``number_formats``
         (column index or letter to an Excel format code such as ``0.00``).
         A cell is a number, text, boolean, null, or ``{"formula": "=...",
-        "value": 42}`` where ``value`` is the result, so readers that do not
+        "value": 42}`` where ``value`` is the required result, so readers that do not
         recalculate still see it.
 
     Returns:
@@ -258,7 +282,11 @@ def spreadsheet_bytes(sheets):
         if cells > MAX_CELLS:
             raise BuilderError(f"the workbook would hold over {MAX_CELLS} cells")
         column_formats = {}
-        for key, code in (sheet.get("number_formats") or {}).items():
+        given = sheet.get("number_formats") or {}
+        if not isinstance(given, dict):
+            raise BuilderError(
+                f"{where}.number_formats must map a column to a format code")
+        for key, code in given.items():
             if not width:
                 raise BuilderError(f"{where}.number_formats needs columns or rows")
             code = _text(str(code), f"{where}.number_formats[{key!r}]")
@@ -274,11 +302,14 @@ def spreadsheet_bytes(sheets):
 
         sheet_rows, widths = [], [9.0] * width
         if columns:
+            names_row = [_display(c) for c in columns]
             header = "".join(
-                _cell(f"{_letters(c)}1", _display(columns[c]), 1) for c in range(width))
+                f'<c r="{_letters(c)}1" s="1" t="inlineStr"><is><t xml:space="preserve">'
+                f"{_xml(n)}</t></is></c>" if n else ""
+                for c, n in enumerate(names_row))
             sheet_rows.append(f'<row r="1">{header}</row>')
-            for c in range(width):
-                widths[c] = max(widths[c], 1.15 * len(_display(columns[c])) + 2)
+            for c, n in enumerate(names_row):
+                widths[c] = max(widths[c], min(255.0, 1.15 * len(n) + 2))
         first_data = 2 if columns else 1
         for r, row in enumerate(rows):
             number = first_data + r
@@ -299,7 +330,8 @@ def spreadsheet_bytes(sheets):
             for c in range(width))
         parts.append(XML_DECL + (
             f'<worksheet xmlns="{NS_MAIN}"><dimension ref="{ref}"/>{view}'
-            f'<sheetFormatPr defaultRowHeight="15"/><cols>{cols}</cols><sheetData>'
+            '<sheetFormatPr defaultRowHeight="15"/>'
+            + (f"<cols>{cols}</cols>" if cols else "") + "<sheetData>"
             + "".join(sheet_rows) + "</sheetData></worksheet>"))
     style_xfs = ['<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>',
                  '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0"'
@@ -310,7 +342,7 @@ def spreadsheet_bytes(sheets):
             fmt_id = BUILTIN_FORMATS[code]
         else:
             fmt_id = 164 + custom.index(code)
-            num_fmts.append(f'<numFmt numFmtId="{fmt_id}" formatCode="{_xml(code)}"/>')
+            num_fmts.append(f'<numFmt numFmtId="{fmt_id}" formatCode="{_attr(code)}"/>')
         style_xfs.append(
             f'<xf numFmtId="{fmt_id}" fontId="0" fillId="0" borderId="0" xfId="0"'
             ' applyNumberFormat="1"/>')
@@ -332,7 +364,7 @@ def spreadsheet_bytes(sheets):
         '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
         "</styleSheet>")
     sheet_entries = "".join(
-        f'<sheet name="{_xml(s["name"])}" sheetId="{i + 1}" r:id="rId{i + 1}"/>'
+        f'<sheet name="{_attr(s["name"])}" sheetId="{i + 1}" r:id="rId{i + 1}"/>'
         for i, s in enumerate(sheets))
     workbook = XML_DECL + (
         f'<workbook xmlns="{NS_MAIN}" xmlns:r="{NS_REL}"><sheets>{sheet_entries}'
@@ -341,7 +373,8 @@ def spreadsheet_bytes(sheets):
         f'<Relationships xmlns="{NS_PKG_REL}">' + "".join(
             f'<Relationship Id="rId{i + 1}" Type="{NS_REL}/worksheet"'
             f' Target="worksheets/sheet{i + 1}.xml"/>' for i in range(len(parts)))
-        + "</Relationships>")
+        + f'<Relationship Id="rId{len(parts) + 1}" Type="{NS_REL}/styles"'
+        ' Target="styles.xml"/></Relationships>')
     root_rels = XML_DECL + (
         f'<Relationships xmlns="{NS_PKG_REL}"><Relationship Id="rId1"'
         f' Type="{NS_REL}/officeDocument" Target="xl/workbook.xml"/></Relationships>')
@@ -374,7 +407,10 @@ def _zip(parts):
 
 def _run(text, bold=False):
     props = "<w:rPr><w:b/></w:rPr>" if bold else ""
-    return f'<w:r>{props}<w:t xml:space="preserve">{_xml(text)}</w:t></w:r>'
+    # Word shows a raw newline inside <w:t> as a space.
+    lines = str(text).replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    body = "<w:br/>".join(f'<w:t xml:space="preserve">{_xml(ln)}</w:t>' for ln in lines)
+    return f"<w:r>{props}{body}</w:r>"
 
 
 def _para(text, style=None, bold=False, extra=""):
@@ -384,10 +420,12 @@ def _para(text, style=None, bold=False, extra=""):
 
 def _doc_table(columns, rows):
     """A Word table with a repeating, shaded header row."""
-    weights = [max([len(c) for c in columns] + [len(r[i]) for r in rows] + [6])
+    weights = [min(60, max([len(columns[i])] + [len(r[i]) for r in rows] + [6]))
                for i in range(len(columns))]
-    total = sum(weights) or 1
-    widths = [max(1200, int(9360 * w / total)) for w in weights]
+    # Every column gets a floor and the rest is shared, so the table fits the page.
+    floor = min(1200, 9360 // len(columns))
+    spare, total = 9360 - floor * len(columns), sum(weights)
+    widths = [floor + int(spare * w / total) for w in weights]
     grid = "".join(f'<w:gridCol w:w="{w}"/>' for w in widths)
 
     def row(cells, header=False):
@@ -499,39 +537,92 @@ def _tw(text, size, bold=False):
     return total / 1000.0 * size * (1.06 if bold else 1.0)
 
 
+# Engineering symbols outside WinAnsi, spelled out so "-5" never reads "?5".
+_SYMBOLS = {
+    "\u2212": "-", "\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2015": "-",
+    "\u2264": "<=", "\u2265": ">=", "\u2260": "!=", "\u2248": "~", "\u2243": "~",
+    "\u226a": "<<", "\u226b": ">>", "\u2192": "->", "\u2190": "<-",
+    "\u2194": "<->", "\u21d2": "=>", "\u221e": "inf", "\u221a": "sqrt",
+    "\u2206": "Delta", "\u2205": "dia ", "\u2300": "dia ", "\u2126": "ohm",
+    "\u2103": "\u00b0C", "\u2109": "\u00b0F", "\u2032": "'", "\u2033": '"',
+    "\u2713": "yes", "\u2714": "yes", "\u2717": "no", "\u2718": "no",
+    "\u208b": "-", "\u208a": "+",
+    **{'α': 'alpha', 'β': 'beta', 'γ': 'gamma', 'δ': 'delta', 'ε': 'epsilon', 'ζ': 'zeta', 'η': 'eta', 'θ': 'theta', 'ι': 'iota', 'κ': 'kappa', 'λ': 'lambda', 'μ': 'mu', 'ν': 'nu', 'ξ': 'xi', 'ο': 'omicron', 'π': 'pi', 'ρ': 'rho', 'σ': 'sigma', 'ς': 'sigma', 'τ': 'tau', 'υ': 'upsilon', 'φ': 'phi', 'χ': 'chi', 'ψ': 'psi', 'ω': 'omega', 'Α': 'Alpha', 'Β': 'Beta', 'Γ': 'Gamma', 'Δ': 'Delta', 'Ε': 'Epsilon', 'Ζ': 'Zeta', 'Η': 'Eta', 'Θ': 'Theta', 'Ι': 'Iota', 'Κ': 'Kappa', 'Λ': 'Lambda', 'Μ': 'Mu', 'Ν': 'Nu', 'Ξ': 'Xi', 'Ο': 'Omicron', 'Π': 'Pi', 'Ρ': 'Rho', 'Σ': 'Sigma', 'Τ': 'Tau', 'Υ': 'Upsilon', 'Φ': 'Phi', 'Χ': 'Chi', 'Ψ': 'Psi', 'Ω': 'ohm'},
+}
+
+
+_SUPERSCRIPT = re.compile("[\u00b2\u00b3\u00b9\u2070-\u207f]+")
+_PLAIN_SUPER = str.maketrans({"\u207b": "-", "\u207a": "+"})
+
+
+def _exponent(match):
+    run = match.group()
+    if all(ch in "\u00b2\u00b3\u00b9" for ch in run):
+        return run
+    return "^" + unicodedata.normalize("NFKD", run.translate(_PLAIN_SUPER))
+
+
+def _latin(text):
+    """`text` in characters the PDF font can show."""
+    out = []
+    text = _SUPERSCRIPT.sub(_exponent, str(text).replace("\r\n", "\n"))
+    for ch in text:
+        if ch in "\t\r":
+            out.append(" " if ch == "\t" else "\n")
+            continue
+        try:
+            ch.encode("cp1252")
+            out.append(ch)
+            continue
+        except UnicodeEncodeError:
+            pass
+        if ch in _SYMBOLS:
+            out.append(_SYMBOLS[ch])
+            continue
+        # Sub- and superscripts, thin spaces, and ligatures have plain forms.
+        plain = unicodedata.normalize("NFKD", ch)
+        plain = "".join(c for c in plain if not unicodedata.combining(c))
+        try:
+            plain.encode("cp1252")
+            out.append(plain or "?")
+        except UnicodeEncodeError:
+            out.append("?")
+    return "".join(out)
+
+
 def _wrap(text, width, size, bold=False):
     """Greedy word wrap; a word longer than `width` is split by character."""
     lines = []
-    for paragraph in str(text).split("\n"):
-        words, line = paragraph.split(" "), ""
-        for word in words:
-            candidate = f"{line} {word}".strip()
-            if _tw(candidate, size, bold) <= width or not line:
-                while _tw(word, size, bold) > width and len(word) > 1:
-                    cut = max(1, int(len(word) * width / _tw(word, size, bold)))
-                    lines.append(word[:cut])
-                    word = word[cut:]
-                line = f"{line} {word}".strip() if line else word
-            else:
+    space = _tw(" ", size, bold)
+    for paragraph in _latin(text).split("\n"):
+        line, used = "", 0.0
+        for word in paragraph.split(" "):
+            if not word:
+                continue
+            size_w = _tw(word, size, bold)
+            if line and used + space + size_w <= width:
+                line, used = f"{line} {word}", used + space + size_w
+                continue
+            if line:
                 lines.append(line)
-                line = word
+            start, used = 0, 0.0
+            if size_w > width:
+                for at, ch in enumerate(word):
+                    step = _tw(ch, size, bold)
+                    if at > start and used + step > width:
+                        lines.append(word[start:at])
+                        start, used = at, 0.0
+                    used += step
+            else:
+                used = size_w
+            line = word[start:]
         lines.append(line)
     return lines
 
 
 def _pdf_text(text):
-    """A PDF literal string in WinAnsi; characters outside it become '?'."""
-    out = []
-    for ch in str(text):
-        if ch == "\n":
-            out.append(" ")
-            continue
-        try:
-            ch.encode("cp1252")
-        except UnicodeEncodeError:
-            ch = "?"
-        out.append(ch)
-    body = "".join(out).replace("\\", r"\\").replace("(", r"\(").replace(")", r"\)")
+    """A PDF literal string in WinAnsi; unmappable characters become '?'."""
+    body = _latin(text).replace("\n", " ").replace("\\", r"\\").replace("(", r"\(").replace(")", r"\)")
     return "(" + body + ")"
 
 
@@ -547,7 +638,8 @@ def report_bytes(title, blocks):
 
     Letter pages, Helvetica, wrapped text, shaded table headers that repeat
     when a table crosses a page, and a ``Page n of N`` footer. Text must be
-    Latin; characters outside WinAnsi are replaced by ``?``.
+    Latin; common engineering symbols are spelled out and other characters
+    outside WinAnsi are replaced by ``?``.
 
     Args:
       title: Report title.
@@ -587,21 +679,48 @@ def report_bytes(title, blocks):
         page.y -= 14
 
     def draw_table(columns, rows):
-        weights = [max([_tw(columns[i], 9.5, True)]
-                        + [_tw(_display(r[i]), 9.5) for r in rows] + [40]) + 14
+        weights = [max([_tw(_latin(columns[i]), 9.5, True)]
+                        + [_tw(_latin(r[i]), 9.5) for r in rows] + [40]) + 14
                    for i in range(len(columns))]
-        scale = min(1.0, width / sum(weights))
-        widths = [w * scale for w in weights]
+        if sum(weights) <= width:
+            widths = weights
+        else:
+            # One long column must not squeeze the others below their padding.
+            floor = min(54.0, width / len(columns))
+            extra = [max(0.0, min(w, width) - floor) for w in weights]
+            spare, total = width - floor * len(columns), sum(extra)
+            widths = [floor + (spare * e / total if total else spare / len(columns))
+                      for e in extra]
         line_h, pad = 13.0, 4.0
+        head = [_wrap(c, widths[i] - 2 * pad, 9.5, True) for i, c in enumerate(columns)]
+        head_h = max(len(w) for w in head) * line_h + 2 * pad
+        repeat = head_h <= (TOP - BOTTOM) / 2
 
         def draw_row(cells, header=False):
-            wrapped = [_wrap(c, widths[i] - 2 * pad, 9.5, header)
-                       for i, c in enumerate(cells)]
-            height = max(len(w) for w in wrapped) * line_h + 2 * pad
-            if page.y - height < BOTTOM and page.ops:
+            wrapped = head if header else [
+                _wrap(c, widths[i] - 2 * pad, 9.5) for i, c in enumerate(cells)]
+            count = max(len(w) for w in wrapped)
+            room = TOP - BOTTOM - (head_h if repeat and not header else 0)
+            height = count * line_h + 2 * pad
+            if page.y - height < BOTTOM and page.ops and (
+                    height <= room or page.y - BOTTOM < 4 * line_h):
                 new_page()
-                if not header:
-                    draw_row(columns, True)
+                if not header and repeat:
+                    draw_part(head, True)
+            # A row taller than a page continues on the next one.
+            while count * line_h + 2 * pad > page.y - BOTTOM:
+                fit = max(1, int((page.y - BOTTOM - 2 * pad) // line_h))
+                if fit >= count:
+                    break
+                draw_part([w[:fit] for w in wrapped], header)
+                wrapped, count = [w[fit:] for w in wrapped], count - fit
+                new_page()
+                if not header and repeat:
+                    draw_part(head, True)
+            draw_part(wrapped, header)
+
+        def draw_part(wrapped, header):
+            height = max(len(w) for w in wrapped) * line_h + 2 * pad
             top = page.y
             if header:
                 page.ops.append(
@@ -626,7 +745,8 @@ def report_bytes(title, blocks):
             draw_row(row)
         page.y -= 10
 
-    text_line(title, 19, True, leading=26)
+    for line in _wrap(title, width, 19, True):
+        text_line(line, 19, True, leading=26)
     rule()
     for block in items:
         kind = block["type"]
