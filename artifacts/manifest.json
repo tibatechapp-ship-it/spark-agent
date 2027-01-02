@@ -1,7 +1,7 @@
 {
   "format": 1,
   "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
-  "created": "2027-01-02T09:12:19Z",
+  "created": "2027-01-02T10:56:26Z",
   "harness": {
     "name": "spark-agent",
     "model_api": "openai-compatible/grok-4.7",
@@ -190,16 +190,30 @@
       "skipped": []
     },
     "wind-diaphragm-shear": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "run": "spark-agent-20270102-080535",
       "trial": "wind-diaphragm-shear__2cEM3Vg",
       "ended": "ok",
       "reward": 0.195238,
       "tree": "aa7987c52d6556d54c584fe6e7cbcc7b46e17f579663a152337f70d7636842a5",
-      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "files": {
         "filesystem/final_batch4__structural_task5_wind_diaphragm_shear__blind/output/submission.zip": "17a644c9a77efa38fec144de7d2c85580c4ef6be"
       },
       "final_message": "8f0be30f8ceff05d80a20b474c52c4387a0b9b3c",
+      "deleted": [],
+      "skipped": []
+    },
+    "mv-conveyance-study": {
+      "run": "spark-agent-20270102-092123",
+      "trial": "mv-conveyance-study__yLSzvfg",
+      "ended": "ok",
+      "reward": 0.240197,
+      "tree": "aa7987c52d6556d54c584fe6e7cbcc7b46e17f579663a152337f70d7636842a5",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "filesystem/final_batch4__electrical_task12_conveyance_study__blind/output/submission.zip": "145ed30cfb7640474132955825ec7b02bf6524c2"
+      },
+      "final_message": "bbd4c21db58b7ad1dde5175aba6cc3992e862452",
       "deleted": [],
       "skipped": []
     }

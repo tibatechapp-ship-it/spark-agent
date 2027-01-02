@@ -12,7 +12,7 @@ SPARK surveys task documents, plans, computes with code, independently checks re
 - **Dev-only settings.** A 15M-token cap per task (`SPARK_TOKEN_BUDGET=15000000`), one trial and one attempt per task, on a 4-CPU, 16 GB cloud VM. Other settings match `submission.yaml`, which keeps the default 90M cap.
 - **Provenance.** `artifacts/` is the unmodified export of `eval/run.py` from harness commit `ae6efda` (v0.3.21). `artifacts/manifest.json` records a local commit that changed only `submission.yaml` and removed the earlier Granite artifact. This commit also contains later harness changes made on `main` after v0.3.21 (including a DTD guard fix, three solvers, a cross-file consistency gate, and the input digest), which were not part of these runs.
 <!-- coverage -->
-- **Coverage.** 3 of 29 dev tasks measured. Local mean 0.514 over measured tasks and 0.053 over all 29. Billed cost $16 including judging, 2.9 hours in total. `data-center-site-model` 1.00, `engineers-estimate-check` 0.35, `wind-diaphragm-shear` 0.20.
+- **Coverage.** 4 of 29 dev tasks measured. Local mean 0.446 over measured tasks and 0.061 over all 29. Billed cost $29 including judging, 4.5 hours in total. `data-center-site-model` 1.00, `engineers-estimate-check` 0.35, `wind-diaphragm-shear` 0.20, `mv-conveyance-study` 0.24.
 <!-- /coverage -->
 - **Earlier runs.** Runs 1 and 2 below used IBM Granite 4.0 H Tiny (Q4_K_M) on CPU through llama.cpp, with a 30-minute clock and one fix round. Their artifact has been replaced.
 
@@ -64,7 +64,9 @@ The guards initially risked harming stronger models: reminders replaced full sum
 
 **Audit fixes.** The audit corrected a gate that misread reported violations as defects and a scoring formula applied too broadly. Heuristic checks are now hints, task instructions take priority, diagnostics stay out of final messages, compaction accounts for hidden reasoning, and planner/verifier can inspect images, read-only MCP tools, and paged files. Structured builders create spreadsheets, documents, and PDF reports without container libraries.
 
-**Offline evidence.** 662 unit and integration tests pass. The checker catches all 18 injected synthetic defects and reports nothing on 8 clean controls. These measure components only.
+**Input digest (unmeasured).** Before the planner first runs, the harness quotes supersession and revision lines found in the extracted input text into the planner's and worker's preamble (`SPARK_INPUT_DIGEST=0` disables it); the scan and its wiring are covered by offline tests, and its effect on scores has not been measured.
+
+**Offline evidence.** 690 unit and integration tests pass. The checker catches all 18 injected synthetic defects and reports nothing on 8 clean controls. These measure components only.
 
 ## Cross-model generalizability
 
