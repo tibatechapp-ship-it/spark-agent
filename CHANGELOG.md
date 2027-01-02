@@ -8,7 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Deliverable builders. Candidate pin: `eval/ple-candidate-v0.3.20`. Tested
 offline only; `artifacts/` still comes from the 0.3.13 run and must be
-regenerated on this candidate before submission. Suite: `646 passed,
+regenerated on this candidate before submission. Suite: `649 passed,
 5 subtests passed`.
 
 ### Added
@@ -24,6 +24,15 @@ regenerated on this candidate before submission. Suite: `646 passed,
   as acting on the deliverables in a fix round.
 - The worker prompt prefers the builders for xlsx, docx, and pdf deliverables
   and keeps the python3 recipes for what they lack.
+
+### Fixed
+- Nested Office archives inside a delivered zip share one uncompressed-size
+  cap, so a zip bomb cannot stall the format checks.
+- A number-with-unit check reads each numeric run once instead of re-scanning
+  long digit strings, and model errors logged by the runner are redacted of
+  secrets.
+- Model presets and the comparison report no longer carry reference scores
+  that had no recorded source.
 
 ## [0.3.19] - 2027-01-02
 

@@ -443,6 +443,22 @@ def scan_xlsx_errors(raw_bytes, label="workbook.xlsx", max_entries=120):
     return problems
 
 
+def _nested_scan_size(raw_bytes, name):
+    """Bytes the Office scanners would parse inside one nested archive."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+            if name.endswith(".docx"):
+                parts = ["word/document.xml"]
+            else:
+                parts = [n for n in zf.namelist()
+                         if n.startswith("xl/worksheets/sheet")
+                         and n.endswith(".xml")][:120]
+            sizes = [zf.getinfo(n).file_size for n in parts]
+    except Exception:  # pylint: disable=broad-exception-caught
+        return 0  # the scanner reports the malformed archive
+    return sum(s for s in sizes if s <= 10 * 1024 * 1024)
+
+
 def scan_placeholders(text, path):
     """Flags unfinished draft markers (TODO/TBD/FIXME/[INSERT ...]) in deliverables."""
     if not text:
@@ -460,8 +476,9 @@ def scan_placeholders(text, path):
 
 
 # A unit written next to a number: "25 kPa", "1.2 m", "480 V", "95 %".
+_NUMBER_RUN_RX = re.compile(r"[\d.,:]+")
 _UNIT_TOKEN_RX = re.compile(
-    r"\d[\d.,:]*\s*(?:kN|kips?|lbf?|kPa|MPa|GPa|Pa|ksi|psi|psf|ksf|kW|MW"
+    r"\s*(?:kN|kips?|lbf?|kPa|MPa|GPa|Pa|ksi|psi|psf|ksf|kW|MW"
     r"|kVA|kV|V\b|kA|A\b|kWh|BTU|kg|km|mm|cm|ft|in\b|deg|%|°C|°F"
     r"|(?-i:m[23²³]?|N|W|L|Hz|bar|gpm|cfm|rpm|gal|tons?|tonnes?|acres?|ha"
     r"|meters?|metres?|feet|foot|inches|hours?|minutes?|seconds?|days?"
@@ -481,6 +498,15 @@ _NAMED_UNIT_RX = re.compile(
 _PROSE_FORMATS = (".md", ".txt", ".html")
 # A deliverable shorter than this is a note, not a memo: content checks off.
 _MIN_CONTENT_SCAN_CHARS = 2000
+
+
+def _has_unit_token(text):
+    """Whether a unit follows a number; each numeric run is read once."""
+    for run in _NUMBER_RUN_RX.finditer(text):
+        if (_UNIT_TOKEN_RX.match(text, run.end())
+                and re.search(r"\d", run.group())):
+            return True
+    return False
 
 
 def content_gap_problems(text, path, instruction=""):
@@ -514,7 +540,7 @@ def content_gap_problems(text, path, instruction=""):
     low = (instruction or "").lower()
     if str(path).lower().endswith(_PROSE_FORMATS) and any(
             k in low for k in ("calculat", "sizing", "capacity", "load", "design")):
-        if not (_UNIT_TOKEN_RX.search(snippet) or _NAMED_UNIT_RX.search(snippet)
+        if not (_has_unit_token(snippet) or _NAMED_UNIT_RX.search(snippet)
                 or re.search(r"[$€£]\s?\d", snippet)):
             return [
                 f"content: {path} states numbers without any unit; add units to"
@@ -692,21 +718,23 @@ async def _check_format(session, path, recalc=True):
                             elif ext == ".docx":
                                 problems += scan_docx_placeholders(data, path)
                             elif ext == ".zip":
+                                nested = 0
                                 for info in zf.infolist()[:120]:
                                     lname = info.filename.lower()
-                                    if lname.endswith(".xlsx") and 0 < info.file_size <= 12 * 1024 * 1024:
+                                    if lname.endswith((".xlsx", ".docx")) and 0 < info.file_size <= 12 * 1024 * 1024:
                                         try:
-                                            problems += scan_xlsx_errors(
-                                                zf.read(info.filename), f"{path}:{info.filename}"
-                                            )
-                                        except Exception:  # pylint: disable=broad-exception-caught  # nosec B110
-                                            # One unreadable inner archive member must not abort checks on sibling deliverables.
-                                            pass
-                                    elif lname.endswith(".docx") and 0 < info.file_size <= 12 * 1024 * 1024:
-                                        try:
-                                            problems += scan_docx_placeholders(
-                                                zf.read(info.filename), f"{path}:{info.filename}"
-                                            )
+                                            inner = zf.read(info.filename)
+                                            # Inner archives share the outer cap.
+                                            nested += _nested_scan_size(inner, lname)
+                                            if nested > MAX_ZIP_UNCOMPRESSED_BYTES:
+                                                problems.append(
+                                                    f"format: {path} skipped remaining nested"
+                                                    f" checks (uncompressed size {nested}"
+                                                    " bytes exceeds safety cap)")
+                                                break
+                                            scan = (scan_xlsx_errors if lname.endswith(".xlsx")
+                                                    else scan_docx_placeholders)
+                                            problems += scan(inner, f"{path}:{info.filename}")
                                         except Exception:  # pylint: disable=broad-exception-caught  # nosec B110
                                             # One unreadable inner archive member must not abort checks on sibling deliverables.
                                             pass

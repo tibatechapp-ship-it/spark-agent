@@ -1,5 +1,5 @@
 # Preset for comparison only — copy into root submission.yaml before running eval/run.py
-# Reference benchmark (OPERATIONS.md): 0.47-0.49 | Default effort: max | Measured: pending (0/29)
+# Default effort: max | Measured: pending (0/29)
 name: spark-agent
 model_api: google-cloud/claude-opus-5-5
 install: >-

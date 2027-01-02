@@ -111,7 +111,7 @@ def _exc_note(where, exc):
     note = f"{where} ({type(exc).__name__}: {exc})"
     if DEBUG:
         note += "\n" + traceback.format_exc()
-    return note
+    return llm._redact_secrets(note)  # pylint: disable=protected-access
 
 
 def _hidden_tokens(messages):

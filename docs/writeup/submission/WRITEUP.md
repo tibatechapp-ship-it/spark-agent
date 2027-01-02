@@ -70,7 +70,7 @@ The review found that these guards could hurt a stronger model. A one-line reply
 
 **Audit fixes, also unmeasured.** A later audit found that fixed rules could mislead a strong model. The hard-constraint gate treated a correctly reported violation in a review task as a defect, and one scoring formula was applied to every task. Heuristic checks now go to the verifier as hints, task instructions override generic guidance, and diagnostics stay out of the final message. Compaction accounts for hidden reasoning so it does not repeat every turn. The planner and verifier can inspect images and read-only MCP tools, and long files can be read in pages. Structured builders write valid spreadsheets, documents, and PDF reports without container libraries (unmeasured).
 
-**Offline evidence.** 646 unit and integration tests pass. The checker catches all 18 injected synthetic defects and reports nothing on 8 clean controls. These measure components only.
+**Offline evidence.** 649 unit and integration tests pass. The checker catches all 18 injected synthetic defects and reports nothing on 8 clean controls. These measure components only.
 
 ## Cross-model generalizability
 
