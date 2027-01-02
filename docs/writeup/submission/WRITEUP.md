@@ -1,7 +1,7 @@
 # SPARK Agent: a staged, self-checking harness for physical engineering
 
 Repository: https://github.com/tibatechapp-ship-it/spark-agent
-Commit: PASTE_THE_40_CHARACTER_SHA_HERE
+Frozen code commit: `b515134bc240c74f8cc0a65d68dd19645d368e51` (40-character SHA; this writeup-only revision is separate).
 
 SPARK organizes each task the way an engineering office runs a small project: survey the documents, plan, compute with code, have the result checked independently, and repair what the check finds. The harness is built and covered by offline tests. **Its performance with the declared model, `google-cloud/claude-opus-5-5`, has not been measured.** The only live evidence is one dev task run with a small local model, which scored 0. My headline observation: in both runs a same-model verifier approved bad work without inspecting it, and deterministic checks caught it. This writeup separates what was built, what was tested offline, and what was observed live.
 
@@ -16,7 +16,7 @@ Because of my circumstances, I have no machine or environment of my own on which
 
 ## System design
 
-[Figure 1: architecture.png]
+[Figure 1: cover.png]
 
 One WebSocket session per task runs five stages.
 
@@ -74,24 +74,27 @@ The review found that these guards could hurt a stronger model. A one-line reply
 
 ## Cross-model generalizability
 
-I have no cross-model comparison, so I cannot provide the requested table. The design choices meant to transfer are these:
+I have no cross-model performance comparison. The table below reports the evidence available, not a ranking or a claim of comparable performance.
 
-- One OpenAI-compatible client serves every model. It adapts when an endpoint rejects a parameter, lowers an output cap the endpoint refuses, and falls back to text when images are rejected.
-- Reasoning effort and the compaction threshold have per-family defaults, and presets exist for Claude Opus 5.5, Gemini 4 Neon, Gemini Helium, and GLM 5.2.
-- Solvers, unit checks, retrieval, and format checks do not depend on the model.
+| Model | Role in the experiment | What is established | What is not established |
+|---|---|---|---|
+| IBM Granite 4.0 H Tiny (Q4_K_M) | Local CPU model; two live runs on one dev task | Both runs completed; each scored 0.000. Run 1 used 27,704 tokens in 4.7 minutes; Run 2 used 48,573 tokens in 13.3 minutes. | Generalization beyond one task, frontier-model performance, and whether the later guards improve scores. A small local model's zero scores do not by themselves establish that the harness alone caused the failures. |
+| Qwen3-4B-Instruct-2507 | Earlier local-model attempt | Generation was about 3 tokens/second; the attempt was stopped after roughly 20 minutes before producing a deliverable. | A completed task, score, cost comparison, or reliable quality estimate. |
+| Claude Opus 5.5 (`google-cloud/claude-opus-5-5`) | Declared submission model | It remains the declared model in `submission.yaml`. | No live run, score, cost, cross-model comparison, or measured effect of the guards on this model. |
 
-The live runs show that the harness can drive a small open-weight model end to end. They also show that planning, verification, and repair depend heavily on the model. Claude Opus 5.5 was the project's existing default, and I kept it without a measured comparison.
+The design choices intended to transfer are model-independent solvers, unit checks, retrieval, and format checks. One OpenAI-compatible client handles transport and endpoint-specific parameter fallbacks, but that compatibility does not establish equal model behavior. Planning, verification, and repair remain model-dependent.
 
 ## Efficiency and scaling
 
 [Figure 3: score_vs_cost.png]
 
-Two zero scores on one task cannot show where accuracy plateaus or how much headroom remains.
+Two zero scores on one task cannot show where accuracy plateaus or how much headroom remains. Both runs used a local model, so their measured model cost was **$0**; this is not a zero-cost comparison for the declared hosted model.
 
 The budget controls in the submitted harness are:
 
 - A 90M-token cap per task, counting cached input, shared by every call and split across stages in the same proportions as time. Each call reserves its estimated cost first.
-- Compaction at 150,000 tokens for Claude. At that size, 90M tokens covers about 600 turns.
+- Compaction at 150,000 tokens for Claude. The arithmetic ratio 90M / 150k is 600 threshold-sized token blocks at most; this is only a theoretical scale estimate, not an observed turn or compaction count. The task clock is capped at six hours, so elapsed time is the practical limit before this token ceiling is demonstrated.
+- The two recorded local runs used 27,704 tokens in 4.7 minutes and 48,573 tokens in 13.3 minutes; both scored 0.000 and had $0 model cost because inference was local. With only two zero-score observations on one task, no accuracy-versus-cost curve can be drawn.
 - Wrap-up and summary calls at medium effort, at most two fix rounds, and bounded image context.
 - An optional parallel research pre-pass, off by default.
 
