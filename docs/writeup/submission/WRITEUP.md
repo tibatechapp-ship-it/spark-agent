@@ -11,9 +11,7 @@ SPARK surveys task documents, plans, computes with code, independently checks re
 - **Judge.** Tasks were graded locally with the official kit (commit `40357c9`). `rubric` and `checks-judge` tasks used `grok-4.7` as judge, so those local scores only approximate the official judge.
 - **Dev-only settings.** A 15M-token cap per task (`SPARK_TOKEN_BUDGET=15000000`), one trial and one attempt per task, on a 4-CPU, 16 GB cloud VM. Other settings match `submission.yaml`, which keeps the default 90M cap.
 - **Provenance.** `artifacts/` is the unmodified export of `eval/run.py` from harness commit `ae6efda` (v0.3.21). `artifacts/manifest.json` records a local commit that changed only `submission.yaml` and removed the earlier Granite artifact. This commit also contains later harness changes made on `main` after v0.3.21 (including a DTD guard fix, three solvers, a cross-file consistency gate, and the input digest), which were not part of these runs.
-<!-- coverage -->
 - **Coverage.** 5 of 29 dev tasks measured. Local mean 0.409 over measured tasks and 0.071 over all 29. Billed cost $37 including judging, 5.5 hours in total. `data-center-site-model` 1.00, `engineers-estimate-check` 0.35, `wind-diaphragm-shear` 0.20, `mv-conveyance-study` 0.24, `cooling-water-flush-plan` 0.26.
-<!-- /coverage -->
 - **Earlier runs.** Runs 1 and 2 below used IBM Granite 4.0 H Tiny (Q4_K_M) on CPU through llama.cpp, with a 30-minute clock and one fix round. Their artifact has been replaced.
 
 ## System design
@@ -66,7 +64,9 @@ The guards initially risked harming stronger models: reminders replaced full sum
 
 **Input digest (unmeasured).** Before the planner first runs, the harness quotes supersession and revision lines found in the extracted input text into the planner's and worker's preamble (`SPARK_INPUT_DIGEST=0` disables it); the scan and its wiring are covered by offline tests, and its effect on scores has not been measured.
 
-**Offline evidence.** 690 unit and integration tests pass. The checker catches all 18 injected synthetic defects and reports nothing on 8 clean controls. These measure components only.
+**Format gate (unmeasured).** A deliverable's extension must match its bytes: Office files must be real OOXML packages (`.docx` needs `[Content_Types].xml` and `word/document.xml`, `.xlsx` adds `xl/workbook.xml`, matching the structured builders' output), PDFs start with `%PDF-`, and JSON, CSV, and IFC are parsed. Mismatch messages name what the bytes actually are, such as plain UTF-8 text saved as `.docx`. `SPARK_FORMAT_GATE=0` keeps the earlier, structure-agnostic check. It is covered by offline tests; its effect on scores has not been measured.
+
+**Offline evidence.** 700 unit and integration tests pass. The checker catches all 18 injected synthetic defects and reports nothing on 8 clean controls. These measure components only.
 
 ## Cross-model generalizability
 

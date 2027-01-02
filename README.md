@@ -3,7 +3,7 @@
 <img src="docs/assets/hero.svg" alt="SPARK Agent: a self-checking agent harness for physical engineering" width="100%">
 
 [![CI](https://github.com/tibatechapp-ship-it/spark-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/tibatechapp-ship-it/spark-agent/actions/workflows/ci.yml)
-![Tests](https://img.shields.io/badge/tests-690%20passing-2ea043)
+![Tests](https://img.shields.io/badge/tests-700%20passing-2ea043)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![Benchmark](https://img.shields.io/badge/benchmark-PLE--Bench-ff8a2a)](https://ple-bench.com)

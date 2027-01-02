@@ -58,6 +58,16 @@ MAX_DELIVERABLE_BYTES = 95 * 1024 * 1024
 MAX_ZIP_ENTRIES = 5000
 MAX_ZIP_UNCOMPRESSED_BYTES = 256 * 1024 * 1024
 MAX_ZIP_RATIO = 100
+# An Office deliverable must be a real OOXML package, not merely a zip
+# renamed: graders open these parts directly, and a text file zipped and
+# saved as .docx still reads back as bytes that only look plausible. The
+# docx scanner below already requires word/document.xml; these parts are
+# the ones it never opens. SPARK_FORMAT_GATE=0 keeps the earlier,
+# structure-agnostic checks for before/after comparisons.
+OFFICE_REQUIRED_PARTS = {
+    ".docx": ("[Content_Types].xml",),
+    ".xlsx": ("[Content_Types].xml", "xl/workbook.xml"),
+}
 
 _PATH_RE = re.compile(
     r"[\w./-]+\.(?:md|txt|csv|json|jsonl|ya?ml|py|xlsx?|xlsm|xlsb|docx?"
@@ -650,6 +660,57 @@ async def recalc_xlsx_errors(session, path):
                 pass
 
 
+def _format_gate_enabled():
+    """Whether the Office-package structure gate runs (default on).
+
+  ``SPARK_FORMAT_GATE=0`` restores the earlier behavior, where any valid
+  zip passed the magic-byte check for Office deliverables.
+  """
+    return os.environ.get("SPARK_FORMAT_GATE", "1") not in ("", "0", "false", "no")
+
+
+def _looks_like(data):
+    """What the bytes actually are, so mismatch messages name the format."""
+    if not data:
+        return "empty"
+    if data.startswith(PDF_MAGIC):
+        return "a PDF"
+    if data.startswith(ZIP_MAGIC):
+        return "a zip archive"
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return "binary data"
+    return "plain UTF-8 text"
+
+
+def _office_structure_gaps(path, ext, infos):
+    """Office deliverables must be actual OOXML packages, not bare zips.
+
+  Args:
+    path: The deliverable path, for the message.
+    ext: The lower-case extension, like ``.docx``.
+    infos: The opened archive's ``ZipInfo`` entries.
+
+  Returns:
+    Problem strings; empty when the required package parts are present.
+  """
+    if not _format_gate_enabled():
+        return []
+    required = OFFICE_REQUIRED_PARTS.get(ext)
+    if not required:
+        return []
+    names = {info.filename for info in infos}
+    missing = [part for part in required if part not in names]
+    if not missing:
+        return []
+    return [
+        f"format: {path} is a valid zip but not a {ext} Office package"
+        f" (missing {', '.join(missing)}); rewrite it as a real {ext} file,"
+        " or save its content under the extension it truly is"
+    ]
+
+
 async def _check_format(session, path, recalc=True):
     """Validates one deliverable's format by magic bytes or stdlib parsing.
 
@@ -681,7 +742,8 @@ async def _check_format(session, path, recalc=True):
     if ext in ZIP_FORMATS:
         if not data.startswith(ZIP_MAGIC):
             problems.append(f"format: {path} is not a zip-based {ext} file"
-                            " (wrong magic bytes)")
+                            " (wrong magic bytes; looks like"
+                            f" {_looks_like(data)})")
         else:
             try:
                 with zipfile.ZipFile(io.BytesIO(data)) as zf:
@@ -693,6 +755,7 @@ async def _check_format(session, path, recalc=True):
                             f"format: {path} has too many zip entries ({len(infos)})"
                         )
                     else:
+                        problems += _office_structure_gaps(path, ext, infos)
                         total_uncomp = sum(i.file_size for i in infos)
                         suspicious = any(
                             i.file_size > 10 * 1024 * 1024
@@ -752,7 +815,8 @@ async def _check_format(session, path, recalc=True):
                 )
     elif ext in PDF_FORMATS:
         if not data.startswith(PDF_MAGIC):
-            problems.append(f"format: {path} is not a PDF (wrong magic bytes)")
+            problems.append(f"format: {path} is not a PDF (wrong magic"
+                            f" bytes; looks like {_looks_like(data)})")
         elif len(data) > 1024 and b"%%EOF" not in data[-2048:]:
             problems.append(f"format: {path} appears truncated (missing %%EOF trailer)")
     else:  # a text deliverable

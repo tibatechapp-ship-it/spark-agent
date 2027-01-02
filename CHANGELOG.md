@@ -6,6 +6,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- Deliverable format gate: an Office deliverable must be a real OOXML
+  package, not merely a valid zip. `.docx` requires `[Content_Types].xml`
+  (with `word/document.xml`, which the docx scanner already required) and
+  `.xlsx` requires `[Content_Types].xml` plus `xl/workbook.xml`, matching
+  the structured builders' output, so a bare zip renamed `.xlsx` — which
+  passed silently before — is now a fix-round gap.
+- Format mismatch messages name what the bytes actually look like
+  (`plain UTF-8 text`, `a PDF`, `binary data`), so the fix round says what
+  is wrong instead of a generic warning. `SPARK_FORMAT_GATE=0` restores
+  the earlier, structure-agnostic checks for before/after comparisons.
+
 ### Changed
 - `artifacts/` now holds output produced by SPARK v0.3.21 with `grok-4.7`
   (15M-token cap per task), graded locally with `grok-4.7` as judge.

@@ -102,6 +102,7 @@ async def test_verify_magic_bytes(tmp_path):
     session = FakeSession(workdir=tmp_path)
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
         archive.writestr(
             "word/document.xml",
             '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'

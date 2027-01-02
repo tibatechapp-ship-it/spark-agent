@@ -36,6 +36,9 @@ def _make_xlsx(cell_xml):
     )
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("[Content_Types].xml", "<Types/>")
+        zf.writestr("xl/workbook.xml",
+                    '<workbook xmlns="http://schemas.openxmlformats.org/'
+                    'spreadsheetml/2006/main"/>')
         zf.writestr("xl/worksheets/sheet1.xml", sheet)
     return buf.getvalue()
 
