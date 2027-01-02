@@ -12,7 +12,7 @@ SPARK surveys task documents, plans, computes with code, independently checks re
 - **Dev-only settings.** A 15M-token cap per task (`SPARK_TOKEN_BUDGET=15000000`), one trial and one attempt per task, on a 4-CPU, 16 GB cloud VM. Other settings match `submission.yaml`, which keeps the default 90M cap.
 - **Provenance.** `artifacts/` is the unmodified export of `eval/run.py` from harness commit `ae6efda` (v0.3.21). `artifacts/manifest.json` records a local commit that changed only `submission.yaml` and removed the earlier Granite artifact. This commit also contains the later v0.3.22 and v0.3.23 changes (a DTD guard fix, three solvers, and a cross-file consistency gate), which were not part of these runs.
 <!-- coverage -->
-- **Coverage.** 2 of 29 dev tasks measured. Local mean 0.674 over measured tasks and 0.046 over all 29. Billed cost $7 including judging, 1.8 hours in total. `data-center-site-model` 1.00, `engineers-estimate-check` 0.35.
+- **Coverage.** 3 of 29 dev tasks measured. Local mean 0.514 over measured tasks and 0.053 over all 29. Billed cost $16 including judging, 2.9 hours in total. `data-center-site-model` 1.00, `engineers-estimate-check` 0.35, `wind-diaphragm-shear` 0.20.
 <!-- /coverage -->
 - **Earlier runs.** Runs 1 and 2 below used IBM Granite 4.0 H Tiny (Q4_K_M) on CPU through llama.cpp, with a 30-minute clock and one fix round. Their artifact has been replaced.
 
