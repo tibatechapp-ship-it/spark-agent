@@ -10,8 +10,9 @@ shipped items move there, upcoming items live here.
 
 Offline M1 work (checklists, builder recipes, injected-defect catch rate,
 chaos tests, manifest-level tool-gap tabulation) is already on `main`.
-`artifacts/` currently holds one genuine task (`data-center-site-model`,
-score 0) from a local Granite 4.0 H Tiny run on an earlier harness commit.
+`artifacts/` currently holds dev-task output produced by SPARK v0.3.21 with
+`grok-4.7` (15M-token cap per task) and graded locally with `grok-4.7` as
+judge; see `docs/writeup/submission/WRITEUP.md`.
 A full, measured entry still needs:
 
 1. Run the 29 public tasks with the official kit and commit the resulting

@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- `artifacts/` now holds output produced by SPARK v0.3.21 with `grok-4.7`
+  (15M-token cap per task), graded locally with `grok-4.7` as judge.
+
 ## [0.3.21] - 2027-01-02
 
 Deliverable fixes. Candidate pin: `eval/ple-candidate-v0.3.21`. Tested
