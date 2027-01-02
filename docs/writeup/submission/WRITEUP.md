@@ -16,7 +16,7 @@ I had no personal evaluation machine or paid model access. The review, fixes, an
 
 ## System design
 
-[Figure 1: cover.png]
+[Figure 1: architecture.png]
 
 One WebSocket session per task runs five stages: **Orient** inventories files and discovers MCP servers; **Plan** lists deliverables and ranks relevant files with BM25 and rank fusion; **Work** computes with code, records sourced values and units, and uses deterministic solvers and geometry/simulation checks; **Verify and fix** reopens deliverables, runs structural checks, and allows up to two repairs; **Deliver** preserves files already written when a stage fails. Planning wraps at 15% of the budget; work wraps with 25% remaining.
 
