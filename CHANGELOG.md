@@ -9,7 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Last-resort deliverables and the fixes taken from an external review.
 Candidate pin: `eval/ple-candidate-v0.3.19`. Tested offline only;
 `artifacts/` still comes from the 0.3.13 run and must be regenerated on
-this candidate before submission. Suite: `633 passed, 5 subtests passed`.
+this candidate before submission. Suite: `636 passed, 5 subtests passed`.
 
 ### Added
 - A bounded structural check after the last fix round, recorded in the log.
@@ -25,6 +25,11 @@ this candidate before submission. Suite: `633 passed, 5 subtests passed`.
   disables it).
 - The generated Office and PDF files are opened with real readers in the
   suite: openpyxl, python-docx, and pypdf are now development dependencies.
+
+- An animated README banner: a pulse travels the five-stage pipeline and
+  a belt scrolls through what the harness does and what the benchmark
+  carries; `scripts/make_hero.py` regenerates it and a test keeps the two
+  in step.
 
 ### Fixed
 - `read_document` caps archive members and total XML size and marks
