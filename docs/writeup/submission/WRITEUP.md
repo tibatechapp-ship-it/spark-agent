@@ -62,6 +62,8 @@ The guards initially risked harming stronger models: reminders replaced full sum
 
 **Audit fixes, also unmeasured.** The audit corrected a gate that misread reported violations as defects and a scoring formula applied too broadly. Heuristic checks are now hints, task instructions take priority, diagnostics stay out of final messages, compaction accounts for hidden reasoning, and planner/verifier can inspect images, read-only MCP tools, and paged files. Structured builders create spreadsheets, documents, and PDF reports without container libraries (unmeasured).
 
+**Input digest, also unmeasured.** Before the planner first runs, the harness quotes supersession and revision lines found in the extracted input text into the planner's and worker's preamble (`SPARK_INPUT_DIGEST=0` disables it); the scan and its wiring are covered by offline tests, and its effect on scores has not been measured.
+
 **Offline evidence.** 662 unit and integration tests pass. The checker catches all 18 injected synthetic defects and reports nothing on 8 clean controls. These measure components only.
 
 ## Cross-model generalizability
