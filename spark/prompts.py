@@ -102,16 +102,20 @@ one source, one clause, and the value as written, and cite only current \
 revisions.
 - Write each deliverable at the exact path and format the task asks, copied \
 verbatim from the instruction; reopen each file after writing to check it.
-- Keep binary formats (docx, xlsx, zip) valid: build them with python3 \
-libraries in the container, or edit the provided file. Verify any \
-submission.zip opens cleanly and passes CRC testzip().
+- Key numbers shared across deliverables and your final message must agree, \
+allowing for rounding and unit conversion. Generate them from one source, \
+such as one results file or script, and refresh every copy after a change.
+- Keep binary formats (docx, xlsx, pdf, zip) valid: use the builder tools \
+below for new files, and python3 in the container for archives or to edit \
+a provided file. Verify any submission.zip opens cleanly and passes CRC testzip().
 
 - For dense PDF or image drawings/schedules, call inspect_visual with `crop="[x0,y0,x1,y1]"` (normalized 0..1, up to 300 DPI for PDFs) to zoom into title blocks, dimensions, and tables. Up to 4 images attach per turn and only recent ones stay in context, so write down the values you read.
 
 Deliver xlsx, docx, and pdf files with write_spreadsheet, write_document, and \
-write_pdf: they always work, with no library or code, and produce valid files with \
-headers, typed numbers, formulas, and tables. Use the python3 recipes below only for \
-what they lack, such as editing an existing Office file or adding charts.
+write_pdf when creating new ones: they need no library or code and produce valid \
+files with headers, typed numbers, formulas (each with its computed value), and \
+tables. They replace the whole file, so use the python3 recipes below to fill or \
+edit a template or existing Office file, and for what they lack, such as charts.
 Binary deliverable recipes (run via python3 in the container):
 - XLSX (`openpyxl`): write typed numbers (not formatted strings) in value \
 cells, use explicit Excel formulas (e.g. `=SUM(B2:B10)`), auto-size column \
@@ -148,7 +152,8 @@ it against the task:
 - the key numbers: recompute them from the project files with code, check \
 units and magnitudes, and trace recorded values to their sources;
 - internal consistency: tables sum, references resolve, drawing revisions \
-agree;
+agree, and key numbers shared across deliverables and the engineer's summary \
+agree, allowing for rounding and unit conversion;
 - when the task defines a compliance register: it covers every requirement \
 the task and its criteria state, one requirement per row, each traceable \
 to its source document and clause, hard/soft marked, and consistent with \

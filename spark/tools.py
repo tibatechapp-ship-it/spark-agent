@@ -48,7 +48,7 @@ def _tool(name, _description, /, *, required=None, **params):
     }
 
 
-_BLOCK_SCHEMA = {"type": "object", "properties": {"type": {"type": "string", "enum": ["title", "heading", "subheading", "paragraph", "bullets", "numbered", "table", "page_break"]}, "text": {"type": "string", "description": "For heading, subheading, paragraph."}, "items": {"type": "array", "items": {"type": "string"}, "description": "For bullets, numbered."}, "columns": {"type": "array", "items": {"type": "string"}, "description": "For table."}, "rows": {"type": "array", "items": {"type": "array"}, "description": "For table: one list of cells per row."}}}
+_BLOCK_SCHEMA = {"type": "object", "properties": {"type": {"type": "string", "enum": ["title", "heading", "subheading", "paragraph", "bullets", "numbered", "table", "page_break"]}, "text": {"type": "string", "description": "For heading, subheading, paragraph."}, "items": {"type": "array", "items": {"type": "string"}, "description": "For bullets, numbered."}, "columns": {"type": "array", "items": {"type": "string"}, "description": "For table."}, "rows": {"type": "array", "items": {"type": "array", "items": {"description": "A number, text, true/false, or null."}}, "description": "For table: one list of cells per row."}}}
 BUILDERS = {
     "write_spreadsheet": (".xlsx", "sheets"),
     "write_document": (".docx", "blocks"),
@@ -68,15 +68,15 @@ def _builder_tools():
         "number_formats": {"type": "object", "description": "Column index or"
                            " letter to an Excel format code, e.g. {\"3\": \"0.00\"}."}},
         "required": ["name"]}
-    common = (" Always available: no library or code is needed, and the file opens"
-              " in Excel, LibreOffice, pandas, and Word. Reopen the file afterwards"
-              " to check its content.")
+    common = (" Needs no library or code. It replaces any file at the path, so"
+              " edit a provided template with python3 instead. Reopen the file"
+              " afterwards with read_document to check its content.")
     return [
         {"type": "function", "function": {
             "name": "write_spreadsheet",
             "description": ("Write a valid .xlsx workbook from structured data."
-                " Use it for every spreadsheet deliverable. Send numbers as JSON"
-                " numbers, not text. Give formulas a value:"
+                " Use it for new spreadsheet deliverables. Send numbers as JSON"
+                " numbers, not text. Every formula needs a value:"
                 " {\"formula\": \"=SUM(D2:D10)\", \"value\": 150} where value"
                 " is the result you computed, so readers that do not recalculate"
                 " still see it." + common),
@@ -88,8 +88,8 @@ def _builder_tools():
             "name": "write_document",
             "description": ("Write a valid .docx document from a title and blocks:"
                 " heading, subheading, paragraph, bullets, numbered, table (columns"
-                " and rows), page_break. Use it for every memo, letter, or report"
-                " deliverable in Word format." + common),
+                " and rows), page_break. Use it for new memos, letters, and reports"
+                " in Word format." + common),
             "parameters": {"type": "object", "properties": {
                 "path": {"type": "string", "description": "Destination ending in .docx."},
                 "title": {"type": "string"},
@@ -100,7 +100,7 @@ def _builder_tools():
             "description": ("Write a valid multi-page .pdf report from a title and"
                 " the same blocks as write_document: wrapped text, bullets, and"
                 " tables with repeating headers. Text must be Latin. Use it for"
-                " every PDF deliverable." + common),
+                " new text-and-table PDF deliverables." + common),
             "parameters": {"type": "object", "properties": {
                 "path": {"type": "string", "description": "Destination ending in .pdf."},
                 "title": {"type": "string"},
