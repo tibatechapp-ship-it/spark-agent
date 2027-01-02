@@ -357,3 +357,10 @@ async def test_solve_logs_fix_round_economics(tmp_path, monkeypatch):
         "total_reported": 2,
         "final_disposition": "pass",
     }
+
+
+def test_worker_prompt_directs_mcp_first_for_covered_sources():
+    """W3: WORKER prompt says to consult task MCP tools before raw reads."""
+    text = prompts.WORKER
+    assert "mcp_find" in text
+    assert "before parsing those files raw" in text
