@@ -518,6 +518,50 @@ def v_short_circuit(inp, out):
     ]
 
 
+
+def v_detention_storage(p, o):
+    """Independent volume balance and reduction ratio check."""
+    v_in = p["Q_in"] * p["t_duration"]
+    v_out = p["Q_out"] * p["t_duration"]
+    s_req = max(0.0, v_in - v_out)
+    red = 0.0 if s_req == 0.0 else s_req / v_in
+    return [
+        _chk("inflow_volume_balance", _close(o["V_in"], v_in, 1e-9), "V_in=Q_in*t"),
+        _chk("outflow_volume_balance", _close(o["V_out"], v_out, 1e-9), "V_out=Q_out*t"),
+        _chk("storage_mass_balance", _close(o["S_required"], s_req, 1e-9), "S=max(0,V_in-V_out)"),
+        _chk("peak_reduction_ratio", _close(o["peak_reduction"], red, 1e-9), "red=S/V_in"),
+    ]
+
+
+def v_pv_backfeed(p, o):
+    """Independent power-current back-substitution and NEC 120% check."""
+    p_back = math.sqrt(3.0) * p["V_LL"] * o["I_inv"]
+    ocpd_ok = _close(o["I_pv_ocpd"] / p["f_cont"], o["I_inv"], 1e-9)
+    allow_bus = 1.20 * p["I_bus_rating"]
+    allow_pv = allow_bus - p["I_main_breaker"]
+    sum_bus = p["I_main_breaker"] + o["I_pv_ocpd"]
+    return [
+        _chk("power_back_substitution", _close(p_back, p["P_pv"], 1e-9), "P=sqrt(3)*V*I"),
+        _chk("ocpd_continuous_factor", ocpd_ok, "I_ocpd/f_cont=I_inv"),
+        _chk("allowable_bus_rule", _close(o["allowable_pv_ocpd"], allow_pv, 1e-9), "1.2*I_bus-I_main"),
+        _chk("bus_margin_balance", _close(o["bus_margin"], allow_pv - o["I_pv_ocpd"], 1e-9), "allow-I_ocpd"),
+        _chk("bus_utilization_balance", _close(o["bus_utilization"] * allow_bus, sum_bus, 1e-9), "util*1.2*I_bus"),
+    ]
+
+
+def v_trapezoidal_spillway(p, o):
+    """Independent numerical quadrature of trapezoidal weir strip discharge."""
+    c_w, L, z, H = p["C_w"], p["L"], p["z"], p["H"]
+    q_num = _trap(lambda h: 1.5 * c_w * math.sqrt(h) * (L + 2.0 * z * h), 0.0, H, 4000)
+    a_num = _trap(lambda h: L + 2.0 * z * h, 0.0, H, 200)
+    return [
+        _chk("quadrature_discharge", _close(o["Q_total"], q_num, 1e-3), "int 1.5*C_w*sqrt(h)*(L+2zh) dh"),
+        _chk("superposition_sum", _close(o["Q_total"], o["Q_rect"] + o["Q_sides"], 1e-9), "Q_rect+Q_sides"),
+        _chk("quadrature_area", _close(o["A_flow"], a_num, 1e-6), "int (L+2zh) dh"),
+        _chk("continuity_velocity", _close(o["v_avg"] * o["A_flow"], o["Q_total"], 1e-9), "v*A=Q"),
+    ]
+
+
 INDEP = {
     "beam_udl": v_beam,
     "cantilever_udl": v_cantilever,
@@ -544,6 +588,9 @@ INDEP = {
     "diaphragm_force": v_diaphragm,
     "cable_ampacity": v_cable_ampacity,
     "short_circuit_current": v_short_circuit,
+    "detention_storage": v_detention_storage,
+    "pv_backfeed": v_pv_backfeed,
+    "trapezoidal_spillway": v_trapezoidal_spillway,
 }
 
 
