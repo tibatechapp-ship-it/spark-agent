@@ -38,10 +38,10 @@ def test_harness_pin_matches_manifest():
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
     runner = RUNNER.read_text(encoding="utf-8")
     assert _pin(runner, "EXPECTED_HARNESS_COMMIT") == manifest["harness_commit"]
-    assert manifest["harness_branch"] == "eval/ple-candidate-v0.3.26"
-    assert 'HARNESS_BRANCH="${HARNESS_BRANCH:-eval/ple-candidate-v0.3.26}"' in runner
+    assert manifest["harness_branch"] == "eval/ple-candidate-v0.3.27"
+    assert 'HARNESS_BRANCH="${HARNESS_BRANCH:-eval/ple-candidate-v0.3.27}"' in runner
     wrapper = (ROOT / "scripts" / "docker_eval.sh").read_text(encoding="utf-8")
-    assert 'HARNESS_BRANCH=${HARNESS_BRANCH:-eval/ple-candidate-v0.3.26}' in wrapper
+    assert 'HARNESS_BRANCH=${HARNESS_BRANCH:-eval/ple-candidate-v0.3.27}' in wrapper
 
 
 def test_ple_evaluator_pin_matches_manifest():
