@@ -1,7 +1,7 @@
 {
   "format": 1,
   "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
-  "created": "2027-01-02T10:56:26Z",
+  "created": "2027-01-02T12:43:13Z",
   "harness": {
     "name": "spark-agent",
     "model_api": "openai-compatible/grok-4.7",
@@ -204,16 +204,30 @@
       "skipped": []
     },
     "mv-conveyance-study": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "run": "spark-agent-20270102-092123",
       "trial": "mv-conveyance-study__yLSzvfg",
       "ended": "ok",
       "reward": 0.240197,
       "tree": "aa7987c52d6556d54c584fe6e7cbcc7b46e17f579663a152337f70d7636842a5",
-      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
       "files": {
         "filesystem/final_batch4__electrical_task12_conveyance_study__blind/output/submission.zip": "145ed30cfb7640474132955825ec7b02bf6524c2"
       },
       "final_message": "bbd4c21db58b7ad1dde5175aba6cc3992e862452",
+      "deleted": [],
+      "skipped": []
+    },
+    "cooling-water-flush-plan": {
+      "run": "spark-agent-20270102-113831",
+      "trial": "cooling-water-flush-plan__4wwnJLA",
+      "ended": "ok",
+      "reward": 0.263889,
+      "tree": "aa7987c52d6556d54c584fe6e7cbcc7b46e17f579663a152337f70d7636842a5",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "filesystem/final_batch4__mechanical_task5_pcw_flush_mop__blind/output/submission.zip": "923f6926e23ddb3faca81a5e6346eca4e24ce5a9"
+      },
+      "final_message": "403ffbd06f29e1f5f74e638268a10c7deae0a040",
       "deleted": [],
       "skipped": []
     }
