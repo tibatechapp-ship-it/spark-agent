@@ -227,3 +227,16 @@ def test_new_checks_accept_edge_inputs():
     _scaled("lmtd_heat_exchanger", {**HX, "counterflow": 0.0})
     _scaled("terzaghi_bearing", {**SOIL, "c": 0.0, "phi_deg": 0.0})
     _scaled("terzaghi_bearing", {**SOIL, "phi_deg": 1e-6})
+
+
+@pytest.mark.parametrize("decl", [
+    b"<!DOCTYPE foo>",
+    b"<!doctype foo>",
+    b"<!  ENTITY x \"1\">",
+    b"<!\tentity x \"1\">",
+])
+def test_documents_refuse_dtd_case_and_whitespace(tmp_path, decl):
+    with zipfile.ZipFile(tmp_path / "dtd.docx", "w") as z:
+        z.writestr("word/document.xml", decl + f"<w:document {W}/>".encode())
+    with pytest.raises(ValueError, match="refusing XML with a DTD"):
+        extract(tmp_path, "dtd.docx")
