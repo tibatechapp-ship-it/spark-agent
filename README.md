@@ -67,7 +67,7 @@ PORT=8900 MODEL_NAME=claude-opus-5-5 python serve.py
 ## Evaluation
 
 > [!NOTE]
-> **Status.** The harness is validated offline. Its score with the declared model, `google-cloud/claude-opus-5-5`, has not been measured. The only live runs used a small local model on one dev task and scored 0. The [writeup](docs/writeup/submission/WRITEUP.md) has the details.
+> **Status.** The harness is validated offline. Its score with the declared model, `google-cloud/claude-opus-5-5`, has not been measured. The committed `artifacts/` were produced with `grok-4.7` (15M-token cap per task) and graded locally with `grok-4.7` as judge. The [writeup](docs/writeup/submission/WRITEUP.md) has the details.
 
 The full dev set needs Docker, the gated [Hugging Face dataset](https://huggingface.co/datasets/google/physical-engineerings-last-exam), and model access. See [OPERATIONS.md](OPERATIONS.md) and [docs/DOCKER_EVALUATION.md](docs/DOCKER_EVALUATION.md).
 

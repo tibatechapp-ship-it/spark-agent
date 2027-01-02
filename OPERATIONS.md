@@ -11,21 +11,22 @@ State of this bundle (verified offline): `submission.yaml` passes
 `import serve` succeeds with only `requirements.txt` + stdlib;
 `scripts/serve_smoke.sh` proves the server binds, speaks the protocol,
 attempts the model call, and degrades cleanly (`RESULT: PASS (7/7 checks)`).
-What is NOT done here (no paid model access): `kit check` against a
-`google-cloud` model, the full 29-task dev-set run, and the Kaggle Writeup
-submission.
+What is NOT done here: `kit check` against a `google-cloud` model, a dev-set
+run with that model, and the Kaggle Writeup submission.
 
-## Current partial submission
+## Current submission artifacts
 
-`artifacts/` holds one genuine task (`data-center-site-model`) produced with
-a local Granite 4.0 H Tiny model on harness commit `6cf3af8`. The guard
-changes in 0.3.14 to 0.3.21 came later and have not been re-run live. The
-Writeup, figures, and cover image are in `docs/writeup/submission/`;
-`architecture.png` is one level up in `docs/writeup/`. To submit as is,
-follow section 7 with the SHA of the commit that contains them, and skip
-the figure generation. The Kaggle evaluation page and the organizers' FAQ
-allow artifacts made with a local model, partial coverage, and documented
-late edits. The steps below describe the full 29-task run.
+`artifacts/` holds the unmodified export of `eval/run.py` (kit `40357c9`),
+produced by SPARK v0.3.21 (`ae6efda`) with `grok-4.7` through a personal API
+key and a 15M-token cap per task. Tasks were graded locally, with `grok-4.7`
+as judge for `rubric` and `checks-judge` tasks. `submission.yaml` keeps the
+official `google-cloud/claude-opus-5-5` and the default token cap. The
+earlier Granite artifact was replaced. The Writeup in
+`docs/writeup/submission/` records coverage and local scores; its figures
+still show only the earlier Granite runs. To submit, follow section 7 with
+the SHA of the commit that contains the artifacts. The Kaggle evaluation
+page allows artifacts made with a personal API model when the Writeup names
+the model and judge. The steps below describe a run with a sponsored model.
 
 ## 0. Deadline and submission budget (read first)
 
@@ -137,7 +138,7 @@ uv run python eval/run.py ../spark-agent --env-file local.env
 - Writes `runs/spark-agent-<time>/` inside the `ple` clone (never inside
   the entry) and exports `../spark-agent/artifacts/`.
 - A subset run (`--tasks`) keeps earlier task folders, so a folder from the
-  local Granite run can survive. Check `artifacts/manifest.json` afterwards.
+  `grok-4.7` run can survive. Check `artifacts/manifest.json` afterwards.
 - Follow progress: `tail -f runs/<run>/attempt1/harbor.log`.
 - Rerun one task: `uv run python eval/run.py ../spark-agent --env-file
   local.env --tasks <task-id>`. Re-grade only (after a judge failure):

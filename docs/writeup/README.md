@@ -1,8 +1,10 @@
 # Kaggle Writeup kit
 
 The prepared submission is in [`submission/WRITEUP.md`](submission/WRITEUP.md),
-with its figures, cover image, and the raw local run results. It covers one
-dev task run with a small local model. The generator below is for a fuller run.
+with its figures, cover image, and the raw results of the earlier local runs.
+It documents the artifacts produced with `grok-4.7` (15M-token cap per task,
+graded locally with `grok-4.7` as judge). The figures and `submission/runs/`
+cover only the earlier Granite runs.
 
 ![SPARK architecture](architecture.png)
 
