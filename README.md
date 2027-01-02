@@ -3,7 +3,7 @@
 <img src="docs/assets/hero.svg" alt="SPARK Agent: a self-checking agent harness for physical engineering" width="100%">
 
 [![CI](https://github.com/tibatechapp-ship-it/spark-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/tibatechapp-ship-it/spark-agent/actions/workflows/ci.yml)
-![Tests](https://img.shields.io/badge/tests-662%20passing-2ea043)
+![Tests](https://img.shields.io/badge/tests-690%20passing-2ea043)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![Benchmark](https://img.shields.io/badge/benchmark-PLE--Bench-ff8a2a)](https://ple-bench.com)
@@ -117,6 +117,7 @@ Environment variables (all optional):
 | `SPARK_STREAM` | `1` | stream model responses (`0` for endpoints without streaming) |
 | `SPARK_DEBUG` | off | `1` logs full tracebacks at every degradation point |
 | `SPARK_PHASE1_GATES` | `1` | phase-1 verification gates (standard-calc coverage, verified-value cross-check, red-tests, JSON types, final-message hygiene); `0` disables |
+| `SPARK_INPUT_DIGEST` | `1` | quote supersession/revision lines found in the extracted input text into the planner's and worker's preamble (no second read, nothing excluded); `0` disables |
 | `SPARK_STRICT_GATES` | off | `1` makes heuristic gates force fix rounds and restores the diagnostic footer |
 | `SPARK_NO_ROLLBACK` | off | `1` stops restoring deliverables that a fix round broke |
 | `SPARK_NO_RESTART` | off | `1` disables the single fresh-conversation restart after a worker failure |

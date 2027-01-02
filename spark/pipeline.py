@@ -33,6 +33,7 @@ from . import (
     discovery,
     gates,
     guards,
+    input_digest,
     ledger,
     llm,
     mcp,
@@ -704,11 +705,86 @@ async def solve(session):
         vision.clear_cache()
 
 
+async def _project_texts(session, paths, task):
+    """Extracts the sample of project texts the digest and retrieval share.
+
+    One preview per sampled text file and one extraction per sampled rich
+    file — the exact reads the retrieval index has always been built
+    from, gathered here in one pass so the input digest can scan the same
+    texts without a second read. Small projects (15 files or fewer)
+    extract nothing, exactly as before.
+
+    Args:
+      session: Active ``taskbridge.Session``.
+      paths: Inventory file paths.
+      task: The task instruction, used to pick the sample.
+
+    Returns:
+      A ``{path: text}`` dict of extracted texts (placeholders and
+      unreadable files omitted); ``{}`` for small projects.
+    """
+    text_paths = [
+        p for p in paths
+        if p.lower().endswith(tuple(discovery.TEXT_EXT))
+    ]
+    rich_paths = [
+        p for p in paths
+        if p.lower().endswith(tuple(discovery.EXTRACT_EXT))
+    ]
+    if len(paths) <= 15 or not (text_paths or rich_paths):
+        return {}
+    texts = {}
+    for path in discovery.spread(text_paths, 60, task):
+        try:
+            text = await discovery.preview(session, path, limit=1500)
+        except Exception:  # pylint: disable=broad-exception-caught
+            text = ""
+        if text and not discovery.is_placeholder(text):
+            texts[path] = text
+    for path in discovery.spread(rich_paths, 40, task):
+        is_sheet = path.lower().endswith((".xlsx", ".xlsm", ".xls"))
+        try:
+            text = await discovery.text_extract(
+                session, path, limit=6000 if is_sheet else 2500
+            )
+        except Exception:  # pylint: disable=broad-exception-caught
+            text = ""
+        if text and not discovery.is_placeholder(text):
+            texts[path] = text
+    return texts
+
+
 async def _run_pipeline(
     session, client, task, paths, files_note,
     extra_tools, mcp_map, mcp_catalog, lg, clg, state,
     until, time_for, verifier_client=None,
 ):
+    # Input digest: quote supersession and revision lines found in the
+    # extracted input text into the planner's and the worker's preamble,
+    # so work never rests on a cancelled document without the model being
+    # told. The scan reuses the retrieval extraction (gathered here, once,
+    # before the plan); SPARK_INPUT_DIGEST=0 leaves the original flow —
+    # extraction after the plan, no injected notice — untouched.
+    pre_texts = None
+    digest_note = ""
+    if input_digest.enabled():
+        try:
+            pre_texts = await _project_texts(session, paths, task)
+            signals = input_digest.scan_inputs(pre_texts.items())
+            digest_note = input_digest.render_digest(signals)
+            if digest_note:
+                superseded = sum(1 for s in signals if s.kind == "supersede")
+                await _safe_log(
+                    session, f"input digest: {len(signals)} quoted status"
+                    f" line(s), {superseded} supersede"
+                )
+        except taskbridge.Cancelled:
+            raise
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            pre_texts = None
+            digest_note = ""
+            await _safe_log(session, _exc_note("input digest: skipped", exc))
+
     # Plan (a failed planner degrades to planless work).
     plan = ""
     try:
@@ -722,9 +798,12 @@ async def _run_pipeline(
                  " and any work done in those apps." if look_tools else "")
     if client is not None and not _off("SPARK_NO_PLAN"):
         try:
+            planner_user = task + files_note + look_note
+            if digest_note:
+                planner_user = digest_note + "\n\n" + planner_user
             plan_ctx = context.Context(
                 prompts.PLANNER.replace("{workdir}", str(session.workdir)),
-                task + files_note + look_note,
+                planner_user,
             )
             plan_ctx.token_share = 1 - PLAN_SHARE
             plan_ctx.read_only = True
@@ -750,6 +829,8 @@ async def _run_pipeline(
     # Rank the project files for the worker when the project is large.
     # Indexing covers extractable types too (PDF, Office, IFC): most PLE
     # projects carry their engineering content in those, not in plain text.
+    # With the input digest on, `_project_texts` above already gathered
+    # these texts before the plan; reuse them so no file is read twice.
     relevant = []
     try:
         text_paths = [
@@ -761,6 +842,8 @@ async def _run_pipeline(
             if p.lower().endswith(tuple(discovery.EXTRACT_EXT))
         ]
         if len(paths) > 15 and (text_paths or rich_paths):
+            texts = (pre_texts if pre_texts is not None
+                     else await _project_texts(session, paths, task))
             index = retrieval.ProjectIndex()
             sampled = discovery.spread(text_paths, 60, task)
             chosen = set(sampled)
@@ -768,11 +851,8 @@ async def _run_pipeline(
                 if p not in chosen:
                     index.add_doc(p, retrieval.name_words(p))
             for p in sampled:
-                try:
-                    text = await discovery.preview(session, p, limit=1500)
-                except Exception:  # pylint: disable=broad-exception-caught
-                    text = ""
-                if text and not discovery.is_placeholder(text):
+                text = texts.get(p)
+                if text:
                     index.add_doc(p, text + "\n" + retrieval.name_words(p))
                 else:
                     index.add_doc(p, retrieval.name_words(p))
@@ -782,19 +862,13 @@ async def _run_pipeline(
                     index.add_doc(p, retrieval.name_words(p))
             for p in indexed:
                 is_sheet = p.lower().endswith((".xlsx", ".xlsm", ".xls"))
-                try:
-                    text = await discovery.text_extract(
-                        session, p, limit=6000 if is_sheet else 2500
-                    )
-                except Exception:  # pylint: disable=broad-exception-caught
-                    text = ""
-                if not text or discovery.is_placeholder(text):
+                text = texts.get(p)
+                if not text:
                     index.add_doc(p, retrieval.name_words(p))
+                elif is_sheet and hasattr(index, "add_sheet_docs"):
+                    index.add_sheet_docs(p, text)
                 else:
-                    if is_sheet and hasattr(index, "add_sheet_docs"):
-                        index.add_sheet_docs(p, text)
-                    else:
-                        index.add_doc(p, text + "\n" + retrieval.name_words(p))
+                    index.add_doc(p, text + "\n" + retrieval.name_words(p))
             # Sheets of one workbook share hits; ask for extra, keep 12.
             relevant = _ranked_files(index, [task, plan[:1500]], k=60)[:12]
             if relevant:
@@ -822,7 +896,7 @@ async def _run_pipeline(
     # Work (a failed worker keeps its last summary; verification still runs).
     guidance = ("" if _off("SPARK_NO_GUIDANCE")
                 else disciplines.multi_guidance_for(task, paths))
-    work_prompt = task
+    work_prompt = (digest_note + "\n\n" + task) if digest_note else task
     if guidance:
         work_prompt += "\n\n## Discipline guidance\n" + guidance
     lessons = memory.lessons_block(discipline=state.get("discipline"))
