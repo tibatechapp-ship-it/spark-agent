@@ -23,6 +23,7 @@ from spark import (  # pylint: disable=wrong-import-position
 )
 from spark import ledger as ledger_mod  # pylint: disable=wrong-import-position
 from spark import llm as llm_mod  # pylint: disable=wrong-import-position
+from spark import pipeline as pipeline_mod  # pylint: disable=wrong-import-position
 from spark.agent import (  # pylint: disable=wrong-import-position
     MAX_FIX_ROUNDS,
     TOOLS,
@@ -959,3 +960,59 @@ async def test_no_traceback_without_spark_debug(monkeypatch, tmp_path):
     joined = "\n".join(session.logs)
     assert "model: unavailable (RuntimeError" in joined
     assert "Traceback" not in joined
+
+
+@pytest.mark.asyncio
+async def test_verifier_context_keeps_pinned_contract_facts(
+        tmp_path, monkeypatch):
+    """The verifier's fresh context pins the harness-held contract facts.
+
+    The worker records one hard constraint; the verifier's own context must
+    carry the same pinned facts the worker's context does (expected
+    deliverables and recorded constraints), so an accidental compaction of
+    the verifier conversation cannot drop the contract.
+    """
+    (tmp_path / "loads.csv").write_text("load_kW\n42\n")
+    session = FakeSession(
+        "Write report.md with the total load in kW; keep utilization <= 1.0.",
+        workdir=str(tmp_path),
+    )
+    model = FakeModel([
+        reply("PLAN: 1. write report.md"),  # planner
+        reply(calls=[tool_call("c1", "write_file", path="report.md",
+                               content="Total load: 42 kW")]),
+        reply(calls=[{
+            "id": "c2", "type": "function",
+            "function": {"name": "check_constraint",
+                         "arguments": json.dumps({
+                             "cid": "U1",
+                             "description": "Utilization must stay at or"
+                                            " below 1.0",
+                             "kind": "hard", "status": "pass",
+                             "evidence": "42/50 kW panel"})}}]),
+        reply("Done: report.md holds the total load 42 kW."),  # worker final
+        reply(calls=[tool_call("v1", "read_file", path="report.md")]),
+        reply("PASS"),  # verifier
+    ])
+    monkeypatch.setattr(llm_mod, "make_client", lambda: model)
+
+    verdict_ctxs = []
+    real_run_role = pipeline_mod.run_role
+
+    async def spy_run_role(sess, client, ctx, tools, until, **kw):
+        sysmsg = str(ctx.messages[0].get("content", "")) if ctx.messages else ""
+        if sysmsg.startswith("You are an independent reviewer"):
+            verdict_ctxs.append(ctx)
+        return await real_run_role(sess, client, ctx, tools, until, **kw)
+
+    monkeypatch.setattr(pipeline_mod, "run_role", spy_run_role)
+    await solve(session)
+
+    assert verdict_ctxs, "verifier context was never built"
+    pinned = verdict_ctxs[0].pinned
+    assert callable(pinned)
+    facts = pinned()
+    assert "Expected deliverables" in facts
+    assert "report.md" in facts
+    assert "Recorded constraints" in facts
+    assert "U1" in facts

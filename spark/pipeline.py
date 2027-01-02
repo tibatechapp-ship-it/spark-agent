@@ -1231,6 +1231,10 @@ async def _run_pipeline(
             verdict_ctx = context.Context(
                 prompts.VERIFIER.replace("{workdir}", str(session.workdir)), review
             )
+            # The verifier sees the ledger renders in `review` above; pinning
+            # the same harness-held facts keeps them verbatim if this fresh
+            # context itself ever compacts.
+            verdict_ctx.pinned = pinned
             verifier_state = {"files": set(), "solves": [], "pending_images": [],
                               "mcp_read_only": True}
             verdict_ctx.token_share = CHECK_SHARE / 2
