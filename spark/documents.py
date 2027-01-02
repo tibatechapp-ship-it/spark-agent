@@ -28,7 +28,7 @@ def xml(z, name):
     if spent[0] > 256_000_000:
         raise ValueError("the archive's XML parts are too large in total")
     data = z.read(name)
-    if b"<!DOCTYPE" in data or b"<!ENTITY" in data:
+    if re.search(rb"<!\s*(DOCTYPE|ENTITY)", data, re.I):
         raise ValueError("refusing XML with a DTD")
     return ET.fromstring(data)
 
