@@ -35,6 +35,7 @@ JSON key) is never a failure. All gates switch off together with
 
 import json
 import math
+import math
 import os
 import re
 import shlex
@@ -239,6 +240,9 @@ _PROBLEM_QUANTITIES = {
     "cable_ampacity": ("required", "available"),
     "short_circuit_current": ("I_sc", "I_peak"),
     "lmtd_heat_exchanger": ("LMTD", "Q", "A_req"),
+    "detention_storage": ("S_required",),
+    "pv_backfeed": ("I_inv", "bus_margin"),
+    "trapezoidal_spillway": ("Q_total",),
 }
 
 _QUANTITY_LABELS = {
@@ -279,6 +283,10 @@ _QUANTITY_LABELS = {
     "I_peak": re.compile(r"peak (?:short[- ]circuit |fault )?current|I_peak", re.I),
     "LMTD": re.compile(r"\bLMTD\b|log mean temperature", re.I),
     "A_req": re.compile(r"required (?:heat transfer )?area|A_req", re.I),
+    "S_required": re.compile(r"detention(?: storage)?(?: volume)?|required storage|S_required|حجم التخزين", re.I),
+    "I_inv": re.compile(r"inverter (?:output )?current|I_inv|تيار العاكس", re.I),
+    "bus_margin": re.compile(r"bus(?:bar)? margin|backfeed margin|bus_margin", re.I),
+    "Q_total": re.compile(r"(?:total )?spillway discharge|total discharge|Q_total|التصرف الكلي", re.I),
 }
 
 def _bounded(rx):
@@ -754,4 +762,167 @@ async def citation_gaps(session, paths, instruction, text, known_members=()):
             " file exists in the project; fix the citation (a fabricated"
             " reference fails the underlying claim)"
         )
+    return gaps
+
+
+_CROSS_FILE_EXTS = (".md", ".txt", ".json", ".csv")
+_MAX_CROSS_FILE_FILES = 12
+_MAX_CROSS_FILE_BYTES = 200_000
+_MAX_CROSS_FILE_GAPS = 6
+_JSON_UNIT_SUFFIX_TO_UNIT = (
+    ("_m3_s", "m^3/s"), ("_m3s", "m^3/s"), ("_l_s", "L/s"),
+    ("_knm", "kN*m"), ("_mpa", "MPa"), ("_kpa", "kPa"),
+    ("_mm", "mm"), ("_cm", "cm"), ("_m3", "m^3"), ("_m2", "m^2"),
+    ("_kn", "kN"), ("_pa", "Pa"), ("_kw", "kW"), ("_mw", "MW"),
+    ("_kv", "kV"), ("_ka", "kA"), ("_m", "m"), ("_w", "W"),
+    ("_v", "V"), ("_a", "A"),
+)
+
+
+def _flatten_json_claims(node, dims, prefix="", out=None):
+    """Collects ``(canonical_key, si_value)`` from unambiguous numeric JSON leaves."""
+    if out is None:
+        out = {}
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if isinstance(v, (dict, list)):
+                _flatten_json_claims(v, dims, f"{prefix}.{k}" if prefix else k, out)
+            elif isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
+                kl = k.lower()
+                if _NEIGHBOR_RX.search(re.sub(r"[_-]+", " ", kl)):
+                    continue
+                unit_hint, base = "", kl
+                for suf, u_str in _JSON_UNIT_SUFFIX_TO_UNIT:
+                    if kl.endswith(suf):
+                        unit_hint = u_str
+                        base = kl[: -len(suf)]
+                        break
+                if not unit_hint:
+                    continue
+                try:
+                    si, dim = units.to_si(float(v), units.clean_unit(unit_hint))
+                except units.UnitError:
+                    continue
+                human = re.sub(r"[_-]+", " ", base).strip()
+                matched_key = None
+                for qk, label_rx in _QUANTITY_LABELS.items():
+                    q_dims = dims.get(qk)
+                    if not q_dims or not any(units.dim_ok(dim, d) for d in q_dims):
+                        continue
+                    qkl = qk.lower()
+                    if (kl == qkl or base == qkl or kl.startswith(qkl + "_")
+                            or label_rx.search(human)):
+                        matched_key = qk
+                        break
+                if matched_key is None:
+                    continue
+                out.setdefault(matched_key, []).append((si, float(v), unit_hint, dim))
+    elif isinstance(node, list):
+        for i, item in enumerate(node):
+            _flatten_json_claims(item, dims, f"{prefix}[{i}]", out)
+    return out
+
+
+def _single_file_claims(path, text):
+    """Returns ``{qty_key: (si, raw_value, unit, dim)}`` for unambiguous values."""
+    from . import engineering
+    dims = {}
+    for prob, keys in _PROBLEM_QUANTITIES.items():
+        outs = (engineering.TOOLS.get(prob) or {}).get("outputs") or {}
+        for k in keys:
+            if k in outs:
+                dims.setdefault(k, set()).add(outs[k])
+
+    by_key = {}
+    ext = os.path.splitext(path)[1].lower()
+    if ext == ".json":
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return {}
+        raw_claims = _flatten_json_claims(data, dims)
+        for qk, vals in raw_claims.items():
+            uniq = []
+            for item in vals:
+                if not any(_close(item[0], prev[0], 0.02) for prev in uniq):
+                    uniq.append(item)
+            if len(uniq) == 1:
+                by_key[qk] = uniq[0]
+        return by_key
+
+    for qk, label_rx in _QUANTITY_LABELS.items():
+        q_dims = dims.get(qk)
+        if not q_dims or len(q_dims) != 1:
+            continue
+        dim = next(iter(q_dims))
+        cands = _candidates_near(text[:200_000], label_rx, dim=dim)
+        if not cands:
+            continue
+        triples = _same_dim_values(cands, dim)
+        if not triples:
+            continue
+        # Only keep unambiguous values (skip files comparing multiple options).
+        uniq = []
+        for si, val, u in triples:
+            if not any(_close(si, prev[0], 0.02) for prev in uniq):
+                uniq.append((si, val, u, dim))
+        if len(uniq) == 1:
+            by_key[qk] = uniq[0]
+    return by_key
+
+
+async def cross_file_consistency_gaps(session, paths, solves=()):
+    """Flags conflicting values for the same quantity across deliverables."""
+    if not _enabled() or not paths:
+        return []
+    _ = solves
+    file_claims = {}
+    selected = [
+        p for p in paths
+        if os.path.splitext(str(p))[1].lower() in _CROSS_FILE_EXTS
+    ][:_MAX_CROSS_FILE_FILES]
+    if len(selected) < 2:
+        return []
+    for path in selected:
+        try:
+            raw = await session.read_file(path)
+        except taskbridge.Cancelled:
+            raise
+        except Exception:  # pylint: disable=broad-exception-caught
+            continue
+        if not raw or len(raw) > _MAX_CROSS_FILE_BYTES:
+            continue
+        text = raw.decode("utf-8", "replace")
+        claims = _single_file_claims(path, text)
+        if claims:
+            file_claims[path] = claims
+
+    all_keys = sorted({k for c in file_claims.values() for k in c}, key=lambda k: (k in ("delta_free", "delta_load"), k))
+    gaps = []
+    seen_pairs = set()
+    for qk in all_keys:
+        if len(gaps) >= _MAX_CROSS_FILE_GAPS:
+            break
+        entries = [(p, c[qk]) for p, c in file_claims.items() if qk in c]
+        if len(entries) < 2:
+            continue
+        # Compare every entry against the first with matching dimension.
+        p0, (si0, v0, u0, dim0) = entries[0]
+        for p1, (si1, v1, u1, dim1) in entries[1:]:
+            if not units.dim_ok(dim0, dim1):
+                continue
+            if not _close(si0, si1, 0.02):
+                pat = _QUANTITY_LABELS[qk].pattern
+                sig = (pat, tuple(sorted((p0, p1))))
+                if sig in seen_pairs:
+                    break
+                seen_pairs.add(sig)
+                denom = max(abs(si0), abs(si1), 1e-12)
+                pct = abs(si0 - si1) / denom * 100.0
+                gaps.append(
+                    f'consistency: "{qk}" differs by {pct:.1f}% across '
+                    f"{os.path.basename(p0)} ({v0:g} {u0}) and "
+                    f"{os.path.basename(p1)} ({v1:g} {u1}); reconcile to one source"
+                )
+                break
     return gaps

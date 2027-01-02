@@ -1262,6 +1262,8 @@ async def verify_deliverables(session, plan, summary, instruction="",
             problems += _route(state, await gates.citation_gaps(
                 session, paths, instruction, gate_text, known_members=members
             ))
+            problems += _route(
+                state, await gates.cross_file_consistency_gaps(session, paths, solves))
         return gate_problems + problems
     except taskbridge.Cancelled:
         raise

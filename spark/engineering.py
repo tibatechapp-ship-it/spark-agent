@@ -28,6 +28,7 @@ STRESS = (-1, 1, -2, 0)
 MOMENT = (2, 1, -2, 0)
 POWER = (2, 1, -3, 0)
 VOLUME = (3, 0, 0, 0)
+TIME = (0, 0, 1, 0)
 FLOW = (3, 0, -1, 0)
 VEL = (1, 0, -1, 0)
 DIMLESS = (0, 0, 0, 0)
@@ -635,6 +636,68 @@ def sim_error_metrics(observed, predicted):
     }
 
 
+
+def detention_storage(Q_in, Q_out, t_duration):
+    """Modified Rational constant-duration detention storage volume."""
+    _pos(Q_in=Q_in, Q_out=Q_out, t_duration=t_duration)
+    V_in = Q_in * t_duration
+    V_out = Q_out * t_duration
+    S_required = max(0.0, V_in - V_out)
+    peak_reduction = max(0.0, 1.0 - Q_out / Q_in)
+    return {
+        "V_in": V_in,
+        "V_out": V_out,
+        "S_required": S_required,
+        "peak_reduction": peak_reduction,
+    }
+
+
+def pv_backfeed(P_pv, V_LL, I_bus_rating, I_main_breaker, f_cont=1.25):
+    """NEC 705.12(B)(3)(2) 120% busbar rule for three-phase PV backfeed."""
+    _pos(
+        P_pv=P_pv,
+        V_LL=V_LL,
+        I_bus_rating=I_bus_rating,
+        I_main_breaker=I_main_breaker,
+        f_cont=f_cont,
+    )
+    if f_cont < 1.0:
+        raise EngineeringError("f_cont must be >= 1.0, got %r" % (f_cont,))
+    I_inv = P_pv / (math.sqrt(3.0) * V_LL)
+    I_pv_ocpd = f_cont * I_inv
+    allowable_pv_ocpd = 1.20 * I_bus_rating - I_main_breaker
+    bus_margin = allowable_pv_ocpd - I_pv_ocpd
+    bus_utilization = (I_main_breaker + I_pv_ocpd) / (1.20 * I_bus_rating)
+    return {
+        "I_inv": I_inv,
+        "I_pv_ocpd": I_pv_ocpd,
+        "allowable_pv_ocpd": allowable_pv_ocpd,
+        "bus_margin": bus_margin,
+        "bus_utilization": bus_utilization,
+    }
+
+
+def trapezoidal_spillway(C_w, L, z, H):
+    """Free unsubmerged trapezoidal (including Cipolletti) weir discharge."""
+    _pos(C_w=C_w, L=L, H=H)
+    if not (z >= 0) or math.isnan(z) or math.isinf(z):
+        raise EngineeringError("parameter z must be finite >= 0, got %r" % (z,))
+    Q_rect = C_w * L * (H ** 1.5)
+    # Integrating dQ = (3/2)*C_w*sqrt(h)*(L + 2*z*h) dh from 0 to H yields
+    # Q_sides = (6/5)*C_w*z*H^(5/2).
+    Q_sides = 1.2 * C_w * z * (H ** 2.5)
+    Q_total = Q_rect + Q_sides
+    A_flow = (L + z * H) * H
+    v_avg = Q_total / A_flow
+    return {
+        "Q_rect": Q_rect,
+        "Q_sides": Q_sides,
+        "Q_total": Q_total,
+        "A_flow": A_flow,
+        "v_avg": v_avg,
+    }
+
+
 TOOLS = {
     "beam_udl": {
         "discipline": "structural",
@@ -961,5 +1024,86 @@ TOOLS = {
                         "I_peak is the first-cycle peak with DC-offset decay",
                         "utility/transformer source only: add motor, generator"
                         " and inverter contributions the task includes"],
+    },
+    "detention_storage": {
+        "discipline": "civil",
+        "fn": detention_storage,
+        "params": {"Q_in": FLOW, "Q_out": FLOW, "t_duration": TIME},
+        "example_units": {"Q_in": "m^3/s", "Q_out": "m^3/s", "t_duration": "s"},
+        "outputs": {
+            "V_in": VOLUME,
+            "V_out": VOLUME,
+            "S_required": VOLUME,
+            "peak_reduction": DIMLESS,
+        },
+        "formulas": [
+            "V_in=Q_in*t_duration",
+            "V_out=Q_out*t_duration",
+            "S_required=max(0, V_in-V_out)",
+            "peak_reduction=max(0, 1-Q_out/Q_in)",
+        ],
+        "assumptions": [
+            "Modified Rational constant-duration hydrograph comparison",
+            "Q_out is constant allowable release rate; S_required=0 when Q_out>=Q_in",
+        ],
+    },
+    "pv_backfeed": {
+        "discipline": "electrical",
+        "fn": pv_backfeed,
+        "params": {
+            "P_pv": POWER,
+            "V_LL": VOLT,
+            "I_bus_rating": AMP,
+            "I_main_breaker": AMP,
+            "f_cont": DIMLESS,
+        },
+        "example_units": {
+            "P_pv": "kW",
+            "V_LL": "V",
+            "I_bus_rating": "A",
+            "I_main_breaker": "A",
+            "f_cont": "",
+        },
+        "outputs": {
+            "I_inv": AMP,
+            "I_pv_ocpd": AMP,
+            "allowable_pv_ocpd": AMP,
+            "bus_margin": AMP,
+            "bus_utilization": DIMLESS,
+        },
+        "formulas": [
+            "I_inv=P_pv/(sqrt(3)*V_LL)",
+            "I_pv_ocpd=f_cont*I_inv",
+            "allowable_pv_ocpd=1.20*I_bus_rating-I_main_breaker",
+            "bus_margin=allowable_pv_ocpd-I_pv_ocpd",
+        ],
+        "assumptions": [
+            "balanced three-phase inverter output at unity power factor",
+            "NEC 705.12(B)(3)(2) 120% busbar rule; opposite-end feed",
+            "bus_margin >= 0 and bus_utilization <= 1.0 indicate compliance",
+        ],
+    },
+    "trapezoidal_spillway": {
+        "discipline": "civil",
+        "fn": trapezoidal_spillway,
+        "params": {"C_w": DIMLESS, "L": LEN, "z": DIMLESS, "H": LEN},
+        "example_units": {"C_w": "", "L": "m", "z": "", "H": "m"},
+        "outputs": {
+            "Q_rect": FLOW,
+            "Q_sides": FLOW,
+            "Q_total": FLOW,
+            "A_flow": AREA,
+            "v_avg": VEL,
+        },
+        "formulas": [
+            "Q_rect=C_w*L*H^(3/2)",
+            "Q_sides=1.2*C_w*z*H^(5/2)",
+            "Q_total=Q_rect+Q_sides",
+            "A_flow=(L+z*H)*H",
+        ],
+        "assumptions": [
+            "free unsubmerged trapezoidal weir with side slope zH:1V (z=0.25 for Cipolletti, z=0 for rectangular)",
+            "C_w in SI (m^0.5/s), matching weir_discharge (~1.84 sharp-crested, ~1.70 broad-crested)",
+        ],
     },
 }
