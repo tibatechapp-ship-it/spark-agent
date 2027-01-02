@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- The verifier's fresh context now pins the same harness-held facts the
+  worker's context pins (expected deliverables, recorded constraints,
+  recorded values), so a compaction of the verifier conversation cannot
+  drop the contract it is re-checking.
 - The worker prompt directs the model to consult a task's MCP tools for
   the sources they cover before parsing those files raw (`mcp_find` lists
   what is offered; the untrusted-data rule still governs the answers).
