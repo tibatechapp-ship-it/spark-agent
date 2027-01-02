@@ -441,7 +441,8 @@ def write_reason(command, depth=0):
 
 def read_only_refusal(name, args):
     """The tool result refusing a file-changing call, or None to allow it."""
-    if name in ("write_file", "edit_file"):
+    if name in ("write_file", "edit_file", "write_spreadsheet",
+                 "write_document", "write_pdf"):
         reason = f"`{name}` changes files"
     elif name == "bash":
         try:

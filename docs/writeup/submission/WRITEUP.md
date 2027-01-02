@@ -68,9 +68,9 @@ The review found that these guards could hurt a stronger model. A one-line reply
 
 **Limits of self-checking.** The duct-friction solver used the rectangular duct's velocity with Huebscher's equivalent diameter, and its cross-check repeated the same choice, so wrong results were labeled verified. For a 10 m duct at 6 m/s, the old pressure drop was 11% low at 0.5 x 0.5 m and 28% low at 0.8 x 0.2 m. The clash check also counted boxes that only share a face as hard clashes. Both are fixed. The lesson is that a second computation helps only when its assumptions are independent.
 
-**Audit fixes, also unmeasured.** A later audit found that fixed rules could mislead a strong model. The hard-constraint gate treated a correctly reported violation in a review task as a defect, and one scoring formula was applied to every task. Heuristic checks now go to the verifier as hints, task instructions override generic guidance, and diagnostics stay out of the final message. Compaction accounts for hidden reasoning so it does not repeat every turn. The planner and verifier can inspect images and read-only MCP tools, and long files can be read in pages.
+**Audit fixes, also unmeasured.** A later audit found that fixed rules could mislead a strong model. The hard-constraint gate treated a correctly reported violation in a review task as a defect, and one scoring formula was applied to every task. Heuristic checks now go to the verifier as hints, task instructions override generic guidance, and diagnostics stay out of the final message. Compaction accounts for hidden reasoning so it does not repeat every turn. The planner and verifier can inspect images and read-only MCP tools, and long files can be read in pages. Structured builders write valid spreadsheets, documents, and PDF reports without container libraries (unmeasured).
 
-**Offline evidence.** 636 unit and integration tests pass. The checker catches all 18 injected synthetic defects and reports nothing on 8 clean controls. These measure components only.
+**Offline evidence.** 646 unit and integration tests pass. The checker catches all 18 injected synthetic defects and reports nothing on 8 clean controls. These measure components only.
 
 ## Cross-model generalizability
 

@@ -4,6 +4,27 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.20] - 2027-01-02
+
+Deliverable builders. Candidate pin: `eval/ple-candidate-v0.3.20`. Tested
+offline only; `artifacts/` still comes from the 0.3.13 run and must be
+regenerated on this candidate before submission. Suite: `646 passed,
+5 subtests passed`.
+
+### Added
+- `write_spreadsheet`, `write_document`, and `write_pdf` build a valid XLSX,
+  DOCX, or PDF from structured data with the standard library alone, so a
+  spreadsheet, memo, or report no longer depends on openpyxl or python-docx
+  being in the task container or on the model writing Office XML by hand
+  (`spark/builders.py`). Cells keep their types, formulas can carry the
+  computed result for readers that do not recalculate, headers freeze, Word
+  headings are real styles, and PDF tables repeat their header across pages.
+  Every invalid description comes back to the model as a message naming the
+  fix; the read-only stages cannot call the builders; a builder call counts
+  as acting on the deliverables in a fix round.
+- The worker prompt prefers the builders for xlsx, docx, and pdf deliverables
+  and keeps the python3 recipes for what they lack.
+
 ## [0.3.19] - 2027-01-02
 
 Last-resort deliverables and the fixes taken from an external review.

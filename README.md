@@ -3,7 +3,7 @@
 <img src="docs/assets/hero.svg" alt="SPARK Agent: a self-checking agent harness for physical engineering" width="100%">
 
 [![CI](https://github.com/tibatechapp-ship-it/spark-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/tibatechapp-ship-it/spark-agent/actions/workflows/ci.yml)
-![Tests](https://img.shields.io/badge/tests-636%20passing-2ea043)
+![Tests](https://img.shields.io/badge/tests-646%20passing-2ea043)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![Benchmark](https://img.shields.io/badge/benchmark-PLE--Bench-ff8a2a)](https://ple-bench.com)
@@ -35,6 +35,10 @@ SPARK Agent runs a language model the way an engineering office runs a project. 
 <tr>
 <td width="50%" valign="top"><b>Engineering toolkit</b><br>25 deterministic solvers with dimensional checks and a second computation, a 3D clash check with three clearance modes, and simulation error metrics.</td>
 <td width="50%" valign="top"><b>Document understanding</b><br>Text extraction from PDF and Office files, BM25 retrieval with rank fusion, paged reads for long files, and zoomable drawing inspection.</td>
+</tr>
+<tr>
+<td valign="top"><b>Deliverable builders</b><br>Spreadsheets, Word documents, and PDF reports written from structured data with the standard library alone: typed cells, formulas with their results, real heading styles, repeating table headers. Valid in every container, with any model.</td>
+<td valign="top"><b>Never ends empty</b><br>Fix rounds restore deliverables they break, and a run that leaves a promised path empty gets an honest file that says so instead of a missing file.</td>
 </tr>
 <tr>
 <td valign="top"><b>Project applications</b><br>Discovers MCP servers, keeps core readers for each app in view, and exposes the rest through schema-aware search. Planner and reviewer get read-only access.</td>
@@ -165,6 +169,7 @@ and makes no network calls beyond the model endpoint it is given.
 | `spark/documents.py` | PDF and Office text extraction, including comments, tracked changes, and hidden sheets |
 | `spark/checkpoint.py` | Restores deliverables broken during a fix round |
 | `spark/scaffold.py` | Writes an honest, format-valid file at a promised deliverable path a run leaves empty |
+| `spark/builders.py` | XLSX, DOCX, and PDF writers behind the `write_spreadsheet`, `write_document`, and `write_pdf` tools |
 | `spark/vision.py` | PDF drawing rendering and multimodal image inspection |
 | `tests/` | Unit, integration, and end-to-end protocol tests |
 
