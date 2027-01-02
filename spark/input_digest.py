@@ -34,9 +34,11 @@ SUPERSEDE_RE = re.compile(
     r"|ملغى|مستبدل",
     re.I,
 )
-# Change language — the kind that amends a governing document.
+# Change language — the kind that amends a governing document. RFI keeps
+# word boundaries so common substrings (farfield, RFID) never fire; every
+# other pattern is the plain professional vocabulary, as before.
 REVISION_RE = re.compile(
-    r"addendum|revision|RFI|record set|تعديل|إصدار",
+    r"addendum|revision|\bRFI\b|record set|تعديل|إصدار",
     re.I,
 )
 

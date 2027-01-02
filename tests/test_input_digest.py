@@ -300,3 +300,16 @@ async def test_solve_with_clean_inputs_injects_nothing(
     assert planner_user.startswith("Summarize the project notes.")
     assert "Input status notices" not in planner_user
     assert not any("input digest" in line for line in session.logs)
+
+
+def test_rfi_requires_word_boundaries():
+    # "rfi" inside farfield (common CFD vocabulary) and RFID must not
+    # fire; the standalone acronym — with any neighbor punctuation —
+    # still reads as a revision reference.
+    signals = input_digest.scan_inputs([
+        ("cfd.txt", "Boundary: farfield freestream on the outer edge.\n"),
+        ("badge.txt", "The RFID badge reader is at the door.\n"),
+        ("rfi.txt", "See RFI 114 for the clarification.\n"),
+    ])
+    assert [s.path for s in signals] == ["rfi.txt"]
+    assert signals[0].kind == "revision"
