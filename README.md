@@ -33,7 +33,7 @@ SPARK Agent runs a language model the way an engineering office runs a project. 
 
 <table>
 <tr>
-<td width="50%" valign="top"><b>Engineering toolkit</b><br>25 deterministic solvers with dimensional checks and a second computation, a 3D clash check with three clearance modes, and simulation error metrics.</td>
+<td width="50%" valign="top"><b>Engineering toolkit</b><br>28 deterministic solvers with dimensional checks and a second computation, a 3D clash check with three clearance modes, and simulation error metrics.</td>
 <td width="50%" valign="top"><b>Document understanding</b><br>Text extraction from PDF and Office files, BM25 retrieval with rank fusion, paged reads for long files, and zoomable drawing inspection.</td>
 </tr>
 <tr>
@@ -163,7 +163,7 @@ and makes no network calls beyond the model endpoint it is given.
 | `scripts/ablation.py` | Paired comparisons of variants on the official evaluator |
 | `spark/gates.py` | Heuristic and structural verification gates |
 | `spark/verify.py` | Programmatic deliverable checks and forensics |
-| `spark/engineering.py` | Deterministic engineering solvers (25 tools + AABB clash check + sim metrics) |
+| `spark/engineering.py` | Deterministic engineering solvers (28 tools + AABB clash check + sim metrics) |
 | `spark/engverify.py` | Independent mathematical checks for engineering solvers |
 | `spark/units.py` | Unit conversion and dimensional helpers |
 | `spark/pngcrop.py` | Standard-library PNG cropping and downscaling |
