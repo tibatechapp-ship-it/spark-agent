@@ -123,7 +123,7 @@ docker run --rm \
   --env "PLE_WORK_DIR=$WORK_DIR" \
   --env "PLE_ENV_FILE=/run/secrets/ple.env" \
   --env "HOME=$WORK_DIR/home" \
-  --env "HARNESS_BRANCH=${HARNESS_BRANCH:-eval/ple-candidate-v0.3.19}" \
+  --env "HARNESS_BRANCH=${HARNESS_BRANCH:-eval/ple-candidate-v0.3.20}" \
   --env "PLE_SUBMISSION_BRANCH=${PLE_SUBMISSION_BRANCH:-}" \
   "${GIT_IDENTITY_ARGS[@]}" \
   --workdir "$WORK_DIR" \

@@ -17,7 +17,9 @@ import time
 
 import taskbridge
 
-from . import context, documents, engineering, engverify, guards, mcp, units, vision
+from . import (builders, context, documents, engineering, engverify, guards, mcp,
+               units, vision)
+
 
 def _tool(name, _description, /, *, required=None, **params):
     """Builds an OpenAI function-tool definition.
@@ -44,6 +46,67 @@ def _tool(name, _description, /, *, required=None, **params):
             },
         },
     }
+
+
+_BLOCK_SCHEMA = {"type": "object", "properties": {"type": {"type": "string", "enum": ["title", "heading", "subheading", "paragraph", "bullets", "numbered", "table", "page_break"]}, "text": {"type": "string", "description": "For heading, subheading, paragraph."}, "items": {"type": "array", "items": {"type": "string"}, "description": "For bullets, numbered."}, "columns": {"type": "array", "items": {"type": "string"}, "description": "For table."}, "rows": {"type": "array", "items": {"type": "array"}, "description": "For table: one list of cells per row."}}}
+BUILDERS = {
+    "write_spreadsheet": (".xlsx", "sheets"),
+    "write_document": (".docx", "blocks"),
+    "write_pdf": (".pdf", "blocks"),
+}
+
+
+def _builder_tools():
+    """The three structured deliverable writers, with nested schemas."""
+    cell = {"description": "A number, text, true/false, null, or an object"
+                       " {formula, value} where value is the computed result."}
+    sheet = {"type": "object", "properties": {
+        "name": {"type": "string"},
+        "columns": {"type": "array", "items": {"type": "string"},
+                    "description": "Header names; they fix the column count and freeze."},
+        "rows": {"type": "array", "items": {"type": "array", "items": cell}},
+        "number_formats": {"type": "object", "description": "Column index or"
+                           " letter to an Excel format code, e.g. {\"3\": \"0.00\"}."}},
+        "required": ["name"]}
+    common = (" Always available: no library or code is needed, and the file opens"
+              " in Excel, LibreOffice, pandas, and Word. Reopen the file afterwards"
+              " to check its content.")
+    return [
+        {"type": "function", "function": {
+            "name": "write_spreadsheet",
+            "description": ("Write a valid .xlsx workbook from structured data."
+                " Use it for every spreadsheet deliverable. Send numbers as JSON"
+                " numbers, not text. Give formulas a value:"
+                " {\"formula\": \"=SUM(D2:D10)\", \"value\": 150} where value"
+                " is the result you computed, so readers that do not recalculate"
+                " still see it." + common),
+            "parameters": {"type": "object", "properties": {
+                "path": {"type": "string", "description": "Destination ending in .xlsx."},
+                "sheets": {"type": "array", "items": sheet}},
+                "required": ["path", "sheets"]}}},
+        {"type": "function", "function": {
+            "name": "write_document",
+            "description": ("Write a valid .docx document from a title and blocks:"
+                " heading, subheading, paragraph, bullets, numbered, table (columns"
+                " and rows), page_break. Use it for every memo, letter, or report"
+                " deliverable in Word format." + common),
+            "parameters": {"type": "object", "properties": {
+                "path": {"type": "string", "description": "Destination ending in .docx."},
+                "title": {"type": "string"},
+                "blocks": {"type": "array", "items": _BLOCK_SCHEMA}},
+                "required": ["path", "title", "blocks"]}}},
+        {"type": "function", "function": {
+            "name": "write_pdf",
+            "description": ("Write a valid multi-page .pdf report from a title and"
+                " the same blocks as write_document: wrapped text, bullets, and"
+                " tables with repeating headers. Text must be Latin. Use it for"
+                " every PDF deliverable." + common),
+            "parameters": {"type": "object", "properties": {
+                "path": {"type": "string", "description": "Destination ending in .pdf."},
+                "title": {"type": "string"},
+                "blocks": {"type": "array", "items": _BLOCK_SCHEMA}},
+                "required": ["path", "title", "blocks"]}}},
+    ]
 
 
 TOOLS = [
@@ -76,6 +139,7 @@ TOOLS = [
         append="boolean",
         required=("path", "content"),
     ),
+    *_builder_tools(),
     _tool(
         "record_fact",
         "Record a key engineering value you took from a project file, so"
@@ -330,6 +394,35 @@ def _thermal_si(name, raw):
     return None
 
 
+async def _build(session, name, args, state):
+    """Writes one structured deliverable; errors come back as text for the model."""
+    ext, key = BUILDERS[name]
+    path = str(args.get("path") or "")
+    if not path.lower().endswith(ext):
+        return f"error: {name} writes {ext} files, and {path!r} does not end with {ext}"
+    if not isinstance(args.get(key), list):
+        return f"error: {name} needs a {key} list"
+    if key == "sheets":
+        data = builders.spreadsheet_bytes(args[key])
+        summary = "; ".join(
+            f"{sheet['name']}: {len(sheet.get('rows') or [])} rows x"
+            f" {len(sheet.get('columns') or []) or max((len(r) for r in sheet.get('rows') or []), default=0)}"
+            " columns" for sheet in args[key][:6])
+    else:
+        title = args.get("title")
+        if not isinstance(title, str) or not title.strip():
+            return f"error: {name} needs a title"
+        data = (builders.document_bytes if ext == ".docx" else builders.report_bytes)(
+            title, args[key])
+        summary = (f"{len(args[key])} blocks,"
+                   f" {sum(1 for b in args[key] if isinstance(b, dict) and b.get('type') == 'table')} tables")
+    wrote = await session.write_file(path, data)
+    vision.clear_cache()
+    if state is not None:
+        state["files"].add(path)
+    return f"wrote {path} ({ext[1:]}: {summary}; {wrote} bytes); reopen it to check the content"
+
+
 async def run_tool(session, fn, mcp_map=None, ledger=None, state=None,
                    mcp_catalog=None, constraint_ledger=None):
     """Executes one tool call in the task container and returns its output.
@@ -436,6 +529,8 @@ async def run_tool(session, fn, mcp_map=None, ledger=None, state=None,
             if state is not None:
                 state["files"].add(args["path"])
             return f"wrote {wrote} bytes to {args['path']}"
+        if name in BUILDERS:
+            return await _build(session, name, args, state)
         if name == "record_fact":
             if ledger is None:
                 return "error: no fact ledger is active in this step"

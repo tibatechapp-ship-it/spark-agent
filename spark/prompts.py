@@ -108,6 +108,10 @@ submission.zip opens cleanly and passes CRC testzip().
 
 - For dense PDF or image drawings/schedules, call inspect_visual with `crop="[x0,y0,x1,y1]"` (normalized 0..1, up to 300 DPI for PDFs) to zoom into title blocks, dimensions, and tables. Up to 4 images attach per turn and only recent ones stay in context, so write down the values you read.
 
+Deliver xlsx, docx, and pdf files with write_spreadsheet, write_document, and \
+write_pdf: they always work, with no library or code, and produce valid files with \
+headers, typed numbers, formulas, and tables. Use the python3 recipes below only for \
+what they lack, such as editing an existing Office file or adding charts.
 Binary deliverable recipes (run via python3 in the container):
 - XLSX (`openpyxl`): write typed numbers (not formatted strings) in value \
 cells, use explicit Excel formulas (e.g. `=SUM(B2:B10)`), auto-size column \

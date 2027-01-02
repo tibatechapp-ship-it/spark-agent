@@ -914,7 +914,8 @@ async def _run_pipeline(
         if name in ("solve_engineering", "check_constraint", "record_fact",
                     "check_aabb_clash", "sim_error_metrics"):
             fix["acted"] = True  # these can close a gap without a file edit
-        elif name in ("write_file", "edit_file"):
+        elif name in ("write_file", "edit_file", "write_spreadsheet",
+                       "write_document", "write_pdf"):
             watched = {os.path.basename(p) for p in fix["before"]}
             if os.path.basename(str(args.get("path") or "")) not in watched:
                 fix["acted"] = True
